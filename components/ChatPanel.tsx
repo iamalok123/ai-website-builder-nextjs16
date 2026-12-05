@@ -29,22 +29,9 @@ import {
     MAX_ATTACHMENTS_PER_REQUEST,
 } from "@/lib/file-attachments";
 import { AttachmentPlusMenu } from "@/components/AttachmentPlusMenu";
-import { createClient } from "@supabase/supabase-js";
+import { getSupabaseClient } from "@/lib/supabase-client";
 import Image from "next/image";
 import { toast } from "sonner";
-
-
-
-let cachedSupabaseClient: ReturnType<typeof createClient> | null = null;
-
-function getSupabaseClient() {
-    if (cachedSupabaseClient) return cachedSupabaseClient;
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (!url || !key) return null;
-    cachedSupabaseClient = createClient(url, key);
-    return cachedSupabaseClient;
-}
 
 interface DiagnosticDetails {
     category: string;
@@ -458,20 +445,16 @@ export function ChatPanel({
                                             <div className={cn("space-y-1.5", isDiag ? "w-full min-w-0 max-w-[94%] sm:max-w-[88%]" : "max-w-[85%]")}>
                                                 {msg.attachedFiles && msg.attachedFiles.length > 0 && (
                                                     <div className="flex flex-wrap gap-2 mb-1.5 justify-end">
-                                                        {msg.attachedFiles.map((file, idx) => (
-                                                            file.base64 && (file.type.startsWith("image/") || /\.(png|jpe?g|webp|svg|gif)$/i.test(file.name)) ? (
+                                                        {msg.attachedFiles.map((file, idx) => {
+                                                            const isImageFile =
+                                                                file.type.startsWith("image/") ||
+                                                                /\.(png|jpe?g|webp|svg|gif)$/i.test(file.name);
+                                                            const imgSrc = file.url || (file.base64 ? `data:${file.type};base64,${file.base64}` : null);
+                                                            return isImageFile && imgSrc ? (
                                                                 // eslint-disable-next-line @next/next/no-img-element
                                                                 <img
                                                                     key={idx}
-                                                                    src={`data:${file.type};base64,${file.base64}`}
-                                                                    alt={file.name}
-                                                                    className="max-h-36 max-w-xs rounded-lg object-cover border border-white/10"
-                                                                />
-                                                            ) : file.url && file.type.startsWith("image/") ? (
-                                                                // eslint-disable-next-line @next/next/no-img-element
-                                                                <img
-                                                                    key={idx}
-                                                                    src={file.url}
+                                                                    src={imgSrc}
                                                                     alt={file.name}
                                                                     className="max-h-36 max-w-xs rounded-lg object-cover border border-white/10"
                                                                 />
@@ -484,8 +467,8 @@ export function ChatPanel({
                                                                     <span className="truncate max-w-35">{file.name}</span>
                                                                     <span className="text-[10px] text-white/40">({formatFileSize(file.size)})</span>
                                                                 </div>
-                                                            )
-                                                        ))}
+                                                            );
+                                                        })}
                                                     </div>
                                                 )}
                                                 {!msg.attachedFiles?.length && msg.imageUrl && (
@@ -660,15 +643,20 @@ export function ChatPanel({
                 {/* Uploaded Files Preview Row */}
                 {pendingFiles.length > 0 && (
                     <div className="flex flex-wrap gap-2 mb-2.5">
-                        {pendingFiles.map((file, idx) => (
+                        {pendingFiles.map((file, idx) => {
+                            const isImageFile =
+                                file.type.startsWith("image/") ||
+                                /\.(png|jpe?g|webp|svg|gif)$/i.test(file.name);
+                            const thumbSrc = file.url || (file.base64 ? `data:${file.type};base64,${file.base64}` : null);
+                            return (
                             <div
                                 key={idx}
                                 className="relative group flex items-center gap-1.5 p-1.5 pr-2.5 rounded-lg bg-white/8 border border-white/10 text-xs font-mono text-white/90"
                             >
-                                {file.base64 && (file.type.startsWith("image/") || /\.(png|jpe?g|webp|svg|gif)$/i.test(file.name)) ? (
+                                {isImageFile && thumbSrc ? (
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img
-                                        src={`data:${file.type};base64,${file.base64}`}
+                                        src={thumbSrc}
                                         alt={file.name}
                                         className="h-7 w-7 rounded object-cover"
                                     />
@@ -686,7 +674,7 @@ export function ChatPanel({
                                     <X className="h-3 w-3" />
                                 </button>
                             </div>
-                        ))}
+                        );})}
                     </div>
                 )}
 

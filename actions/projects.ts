@@ -9,6 +9,15 @@ import type { ProjectSummary } from "@/types/project";
 
 export type { ProjectSummary } from "@/types/project";
 
+const WORKSPACE_SUMMARY_SELECT = {
+    id: true,
+    title: true,
+    firstPrompt: true,
+    messageCount: true,
+    createdAt: true,
+    updatedAt: true,
+} as const;
+
 // ─── Get all workspaces for the current user ──────────────────────────────────
 
 export async function getUserProjects(): Promise<ProjectSummary[]> {
@@ -19,13 +28,7 @@ export async function getUserProjects(): Promise<ProjectSummary[]> {
         where: { clerkId },
         select: {
             workspaces: {
-                select: {
-                    id: true,
-                    title: true,
-                    createdAt: true,
-                    updatedAt: true,
-                    messages: true,
-                },
+                select: WORKSPACE_SUMMARY_SELECT,
                 orderBy: { updatedAt: "desc" },
             },
         },
@@ -38,13 +41,7 @@ export async function getUserProjects(): Promise<ProjectSummary[]> {
             where: { clerkId },
             select: {
                 workspaces: {
-                    select: {
-                        id: true,
-                        title: true,
-                        createdAt: true,
-                        updatedAt: true,
-                        messages: true,
-                    },
+                    select: WORKSPACE_SUMMARY_SELECT,
                     orderBy: { updatedAt: "desc" },
                 },
             },
@@ -54,26 +51,14 @@ export async function getUserProjects(): Promise<ProjectSummary[]> {
     // Return empty array if user has no workspaces (renders EmptyState component cleanly)
     if (!userWithWorkspaces?.workspaces) return [];
 
-    const workspaces = userWithWorkspaces.workspaces;
-
-    return workspaces.map((w) => {
-        const msgs = Array.isArray(w.messages) ? w.messages : [];
-        const firstUserMsg = msgs.find(
-            (m): m is { role: string; content: string } =>
-                typeof m === "object" &&
-                m !== null &&
-                (m as Record<string, unknown>).role === "user"
-        );
-
-        return {
-            id: w.id,
-            title: w.title,
-            firstPrompt: firstUserMsg?.content?.slice(0, 120) ?? null,
-            createdAt: w.createdAt,
-            updatedAt: w.updatedAt,
-            messageCount: Array.isArray(w.messages) ? w.messages.length : 0,
-        };
-    });
+    return userWithWorkspaces.workspaces.map((w) => ({
+        id: w.id,
+        title: w.title,
+        firstPrompt: w.firstPrompt,
+        createdAt: w.createdAt,
+        updatedAt: w.updatedAt,
+        messageCount: w.messageCount,
+    }));
 }
 
 // ─── Delete a workspace ───────────────────────────────────────────────────────

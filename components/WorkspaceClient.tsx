@@ -26,6 +26,7 @@ import { updateWorkspaceFileData } from "@/actions/workspace";
 import type { UserCreditInfo } from "@/actions/user";
 import { buildErrorFixPrompt, formatErrorFixDisplay, parseRawError } from "@/lib/error-fixer";
 import { SUBSCRIPTION_UPDATED_EVENT } from "@/lib/subscription-sync";
+import { sanitizeMessagesForPersistence } from "@/lib/message-sanitizer";
 
 
 
@@ -299,10 +300,12 @@ export function WorkspaceClient({
                                     })
                                 );
                                 setMobileView("preview");
-                                setMessages((prev) => [
-                                    ...prev,
-                                    { role: "assistant", content: event.assistantMessage },
-                                ]);
+                                setMessages((prev) =>
+                                    sanitizeMessagesForPersistence([
+                                        ...prev,
+                                        { role: "assistant", content: event.assistantMessage },
+                                    ])
+                                );
                                 window.history.replaceState(
                                     null,
                                     "",

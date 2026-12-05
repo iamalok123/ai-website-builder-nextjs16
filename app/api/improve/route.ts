@@ -12,6 +12,10 @@ import { validateDependencies } from "@/lib/npm-validator";
 import { resolveAuthorizedUser } from "@/lib/user-sync";
 import { detectWorkspaceStack } from "@/lib/workspace-paths";
 import {
+    extractWorkspaceMessageMeta,
+    sanitizeMessagesForPersistence,
+} from "@/lib/message-sanitizer";
+import {
     applyFileChanges,
     ensureStandardFiles,
     normalizeFilePaths,
@@ -475,11 +479,12 @@ RULES:
                         "content" in m &&
                         typeof (m as { content?: unknown }).content === "string"
                 );
-                const updatedMessages: Message[] = [
+                const updatedMessages: Message[] = sanitizeMessagesForPersistence([
                     ...existingMessages,
                     { role: "user", content: userRequest.trim() },
                     { role: "assistant", content: summaryText },
-                ];
+                ]);
+                const messageMeta = extractWorkspaceMessageMeta(updatedMessages);
 
                 const newFileData: FileData = {
                     files: fullFiles,
@@ -492,6 +497,8 @@ RULES:
                         where: { id_userId: { id: workspaceId, userId } },
                         data: {
                             messages: updatedMessages as never,
+                            firstPrompt: messageMeta.firstPrompt,
+                            messageCount: messageMeta.messageCount,
                             fileData: newFileData as never,
                         },
                     }),

@@ -18,6 +18,10 @@ import { isDiagnosticPrompt, extractDiagnosticSummary } from "@/lib/error-fixer"
 import { isSafeExternalUrl } from "@/lib/security";
 import { validateDependencies } from "@/lib/npm-validator";
 import { resolveAuthorizedUser } from "@/lib/user-sync";
+import {
+    extractWorkspaceMessageMeta,
+    sanitizeMessagesForPersistence,
+} from "@/lib/message-sanitizer";
 
 
 
@@ -491,10 +495,11 @@ export async function POST(req: NextRequest) {
                 enqueue(sseEvent("status", { message: "Saving…" }));
 
                 const finalUserMessage = messages[messages.length - 1];
-                const updatedMessages: Message[] = [
+                const updatedMessages: Message[] = sanitizeMessagesForPersistence([
                     ...messages,
                     { role: "assistant", content: assistantMessage },
-                ];
+                ]);
+                const messageMeta = extractWorkspaceMessageMeta(updatedMessages);
 
                 let finalWorkspaceId = workspaceId;
 
@@ -505,6 +510,8 @@ export async function POST(req: NextRequest) {
                                 where: { id_userId: { id: workspaceId, userId } },
                                 data: {
                                     messages: updatedMessages as never,
+                                    firstPrompt: messageMeta.firstPrompt,
+                                    messageCount: messageMeta.messageCount,
                                     fileData: newFileData as never,
                                 },
                             })
@@ -513,6 +520,8 @@ export async function POST(req: NextRequest) {
                                     userId,
                                     title: aiTitle ?? finalUserMessage.content.slice(0, 80),
                                     messages: updatedMessages as never,
+                                    firstPrompt: messageMeta.firstPrompt,
+                                    messageCount: messageMeta.messageCount,
                                     fileData: newFileData as never,
                                 },
                             }),
@@ -538,6 +547,8 @@ export async function POST(req: NextRequest) {
                             where: { id_userId: { id: workspaceId, userId } },
                             data: {
                                 messages: updatedMessages as never,
+                                firstPrompt: messageMeta.firstPrompt,
+                                messageCount: messageMeta.messageCount,
                                 fileData: newFileData as never,
                             },
                         }).catch((e) => {
@@ -551,6 +562,8 @@ export async function POST(req: NextRequest) {
                                 userId,
                                 title: aiTitle ?? finalUserMessage.content.slice(0, 80),
                                 messages: updatedMessages as never,
+                                firstPrompt: messageMeta.firstPrompt,
+                                messageCount: messageMeta.messageCount,
                                 fileData: newFileData as never,
                             },
                         }).catch((e) => {

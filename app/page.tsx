@@ -35,11 +35,12 @@ import {
   MAX_ATTACHMENTS_PER_REQUEST,
 } from "@/lib/file-attachments";
 import { AttachmentPlusMenu } from "@/components/AttachmentPlusMenu";
+import { getSupabaseClient } from "@/lib/supabase-client";
 import { syncSubscriptionAfterCheckout } from "@/lib/subscription-sync";
 import { toast } from "sonner";
 
 export default function Home() {
-  const { isSignedIn, isLoaded, has, getToken } = useAuth();
+  const { isSignedIn, isLoaded, userId, has, getToken } = useAuth();
   const { openSignIn } = useClerk();
   const router = useRouter();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -76,6 +77,7 @@ export default function Home() {
     }
 
     setIsAttaching(true);
+    const supabase = isSignedIn ? getSupabaseClient() : null;
     for (const file of files) {
       const check = validateAttachment(file);
       if (!check.valid) {
@@ -83,7 +85,11 @@ export default function Home() {
         continue;
       }
       try {
-        const processed = await processFileAttachment(file);
+        const processed = await processFileAttachment(file, {
+          supabaseClient: supabase,
+          userId: userId ?? undefined,
+          workspaceId: "home",
+        });
         setAttachedFiles((prev) => [...prev, processed]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to process file";
@@ -213,15 +219,20 @@ export default function Home() {
                 {/* Attached Files Preview Badges */}
                 {attachedFiles.length > 0 && (
                   <div className="flex flex-wrap gap-2 pt-1 pb-1">
-                    {attachedFiles.map((file, idx) => (
+                    {attachedFiles.map((file, idx) => {
+                      const isImageFile =
+                        file.type.startsWith("image/") ||
+                        /\.(png|jpe?g|webp|svg|gif)$/i.test(file.name);
+                      const thumbSrc = file.url || (file.base64 ? `data:${file.type};base64,${file.base64}` : null);
+                      return (
                       <div
                         key={idx}
                         className="relative group flex items-center gap-1.5 p-1.5 pr-2.5 rounded-lg bg-white/8 border border-white/10 text-xs font-mono text-white/90"
                       >
-                        {file.base64 && (file.type.startsWith("image/") || /\.(png|jpe?g|webp|svg|gif)$/i.test(file.name)) ? (
+                        {isImageFile && thumbSrc ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
-                            src={`data:${file.type};base64,${file.base64}`}
+                            src={thumbSrc}
                             alt={file.name}
                             className="h-7 w-7 rounded object-cover"
                           />
@@ -239,7 +250,7 @@ export default function Home() {
                           <X className="h-3 w-3" />
                         </button>
                       </div>
-                    ))}
+                    );})}
                   </div>
                 )}
 

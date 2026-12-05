@@ -136,38 +136,16 @@ export async function processFileAttachment(
     let base64: string | undefined;
     let url: string | undefined;
 
-    // 1. Extract content or base64 based on file category
-    if (category === "text" || category === "data" || category === "code") {
-        content = await file.text();
-    } else {
-        // Binary files (images, PDFs)
-        base64 = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-                const res = reader.result as string;
-                // Strip the data URL prefix (e.g. "data:image/png;base64,")
-                const commaIdx = res.indexOf(",");
-                if (commaIdx !== -1) {
-                    resolve(res.slice(commaIdx + 1));
-                } else {
-                    resolve(res);
-                }
-            };
-            reader.onerror = (err) => reject(err);
-            reader.readAsDataURL(file);
-        });
-    }
-
-    // 2. Best-effort Supabase upload for persistent URLs (images)
-    if (options?.supabaseClient && options.userId && category === "image") {
+    // 1. Upload images/PDFs to Supabase first when signed in to avoid base64 encoding altogether
+    if (options?.supabaseClient && options.userId && (category === "image" || category === "pdf")) {
         try {
-            const rawExt = name.split(".").pop() || "png";
-            const ext = rawExt.toLowerCase().replace(/[^a-z0-9]/g, "") || "png";
+            const rawExt = name.split(".").pop() || (category === "pdf" ? "pdf" : "png");
+            const ext = rawExt.toLowerCase().replace(/[^a-z0-9]/g, "") || (category === "pdf" ? "pdf" : "png");
             const path = `${options.userId}/${options.workspaceId ?? "home"}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
 
             const { error: uploadError } = await options.supabaseClient.storage
                 .from("workspace-images")
-                .upload(path, file, { upsert: true });
+                .upload(path, file, { contentType: type, upsert: true });
 
             if (!uploadError) {
                 const { data } = options.supabaseClient.storage
@@ -178,7 +156,28 @@ export async function processFileAttachment(
                 }
             }
         } catch {
-            // Silently fall back to base64; Gemini will still receive the full binary payload
+            // Silently fall back to inline base64 below
+        }
+    }
+
+    // 2. Extract text content or fallback binary base64 when no persistent URL exists
+    if (category === "text" || category === "data" || category === "code") {
+        content = await file.text();
+    } else if (!url) {
+        if (typeof FileReader !== "undefined") {
+            base64 = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                    const res = reader.result as string;
+                    const commaIdx = res.indexOf(",");
+                    resolve(commaIdx !== -1 ? res.slice(commaIdx + 1) : res);
+                };
+                reader.onerror = (err) => reject(err);
+                reader.readAsDataURL(file);
+            });
+        } else {
+            const buf = await file.arrayBuffer();
+            base64 = Buffer.from(buf).toString("base64");
         }
     }
 
@@ -186,8 +185,8 @@ export async function processFileAttachment(
         name,
         type,
         size,
-        content,
-        base64,
-        url,
+        ...(content !== undefined ? { content } : {}),
+        ...(base64 !== undefined ? { base64 } : {}),
+        ...(url !== undefined ? { url } : {}),
     };
 }

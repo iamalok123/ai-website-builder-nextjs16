@@ -37,6 +37,8 @@ export interface WorkspaceData {
     title: string | null;
     messages: unknown;
     fileData: unknown;
+    sandboxId?: string | null;
+    activeRequestId?: string | null;
 }
 
 export interface WorkspaceUser {

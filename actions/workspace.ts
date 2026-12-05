@@ -82,6 +82,8 @@ export async function getWorkspaceById(
                 title: true,
                 messages: true,
                 fileData: true,
+                sandboxId: true,
+                activeRequestId: true,
                 userId: true,
             },
         });

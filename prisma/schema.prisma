@@ -13,30 +13,41 @@ datasource db {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  clerkId   String   @unique
-  name      String
-  email     String   @unique
-  imageUrl  String   @default("")
-  credits   Int      @default(10)       // starts at free tier allocation with 10 credits 
-  plan      String   @default("free")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                 String      @id @default(cuid())
+  clerkId            String      @unique
+  name               String
+  email              String      @unique
+  imageUrl           String      @default("")
+  credits            Int         @default(10)       // starts at free tier allocation with 10 credits 
+  plan               String      @default("free")
+  lastCreditGrantKey String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
 
   workspaces Workspace[]
 }
 
 model Workspace {
-  id        String   @id @default(cuid())
-  title     String?
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages  Json     @default("[]")
-  fileData  Json?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id              String   @id @default(cuid())
+  title           String?
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages        Json     @default("[]")
+  firstPrompt     String?
+  messageCount    Int      @default(0)
+  sandboxId       String?
+  activeRequestId String?
+  fileData        Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   @@unique([id, userId])
   @@index([userId])
+}
+
+model WebhookEvent {
+  id        String   @id
+  type      String
+  createdAt DateTime @default(now())
 }
 
