@@ -43,6 +43,7 @@ vi.mock("@/lib/e2b", () => ({
   prepareBackendServerFiles: (c: string) => ({ isCjs: false, files: { "server.js": c } }),
   buildBackendSupervisorCommand: () => "",
   buildViteSupervisorCommand: () => "",
+  buildPythonSupervisorCommand: () => "",
 }));
 
 vi.mock("@/lib/prisma", () => ({

@@ -13,6 +13,7 @@ import {
     prepareBackendServerFiles,
     buildBackendSupervisorCommand,
     buildViteSupervisorCommand,
+    buildPythonSupervisorCommand,
 } from "@/lib/e2b";
 import { sanitizeSandboxPath } from "@/lib/security";
 import { toSandboxRelativePath } from "@/lib/workspace-paths";
@@ -152,6 +153,8 @@ export async function POST(req: NextRequest) {
             const normalizedSync: Record<string, string> = {};
             let hasPackageJsonChange = false;
             let hasServerJsChange = false;
+            let hasPythonChange = false;
+            let hasRequirementsChange = false;
             let serverIsCjs = false;
 
             for (const [rawPath, fileObj] of Object.entries(filesToSync)) {
@@ -183,6 +186,12 @@ export async function POST(req: NextRequest) {
                 } else {
                     if (cleanPath === "package.json") {
                         hasPackageJsonChange = true;
+                    }
+                    if (cleanPath.endsWith(".py")) {
+                        hasPythonChange = true;
+                    }
+                    if (cleanPath === "requirements.txt") {
+                        hasRequirementsChange = true;
                     }
                     normalizedSync[cleanPath] = codeToWrite;
                 }
@@ -229,15 +238,29 @@ export async function POST(req: NextRequest) {
                 ).catch((err) => console.warn("[E2B Sandbox Sync] Backend restart warning:", err));
             }
 
-            // Self-heal: ensure port 3000 is listening; if closed, restart Vite safely
-            sandbox.commands.run(
-                `if ! curl -s -f http://127.0.0.1:3000/ > /dev/null 2>&1; then
-                    (fuser -k 3000/tcp 2>/dev/null || true);
-                    touch /tmp/dev-server.log;
-                    ${buildViteSupervisorCommand(baseDir)}
-                fi`,
-                { background: true }
-            ).catch(() => {});
+            if (hasPythonChange || hasRequirementsChange) {
+                const installPrefix = hasRequirementsChange
+                    ? `cd ${baseDir} && (pip install -q -r requirements.txt > /tmp/pip-install.log 2>&1 || true) && `
+                    : "";
+                sandbox.commands.run(
+                    `${installPrefix}${buildPythonSupervisorCommand(baseDir)}`,
+                    { background: true }
+                ).catch((err) => console.warn("[E2B Sandbox Sync] Python restart warning:", err));
+            } else {
+                // Self-heal: ensure port 3000 is listening; restart Python or Vite depending on sandbox stack
+                sandbox.commands.run(
+                    `if ! curl -s -f http://127.0.0.1:3000/ > /dev/null 2>&1; then
+                        if [ -f ${baseDir}/main.py ] || [ -f ${baseDir}/app.py ]; then
+                            ${buildPythonSupervisorCommand(baseDir)}
+                        else
+                            (fuser -k 3000/tcp 2>/dev/null || true);
+                            touch /tmp/dev-server.log;
+                            ${buildViteSupervisorCommand(baseDir)}
+                        fi
+                    fi`,
+                    { background: true }
+                ).catch(() => {});
+            }
 
             return NextResponse.json({ success: true, syncedCount: promises.length });
         }
@@ -273,9 +296,13 @@ export async function POST(req: NextRequest) {
             try {
                 const checkRes = await sandbox.commands.run(
                     `if ! curl -s -f http://127.0.0.1:3000/ > /dev/null 2>&1; then
-                        (fuser -k 3000/tcp 2>/dev/null || true);
-                        touch /tmp/dev-server.log;
-                        ${buildViteSupervisorCommand(baseDir)}
+                        if [ -f ${baseDir}/main.py ] || [ -f ${baseDir}/app.py ]; then
+                            ${buildPythonSupervisorCommand(baseDir)}
+                        else
+                            (fuser -k 3000/tcp 2>/dev/null || true);
+                            touch /tmp/dev-server.log;
+                            ${buildViteSupervisorCommand(baseDir)}
+                        fi
                         echo "restarted";
                     else
                         echo "alive";

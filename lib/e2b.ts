@@ -1,7 +1,11 @@
 import { NotFoundError, Sandbox, SandboxNotFoundError } from "e2b";
 import type { FileData } from "@/types/workspace";
 import { sanitizeSandboxPath } from "@/lib/security";
-import { canonicalizeWorkspacePath, toSandboxRelativePath } from "@/lib/workspace-paths";
+import {
+    canonicalizeWorkspacePath,
+    detectWorkspaceStack,
+    toSandboxRelativePath,
+} from "@/lib/workspace-paths";
 
 export { sanitizeSandboxPath };
 
@@ -166,9 +170,7 @@ export async function killE2bSandbox(sandboxId: string): Promise<boolean> {
  * Detects whether the project stack is Python or standard Node/React
  */
 export function detectStack(files: Record<string, { code: string }>): "python" | "react-node" {
-    const paths = Object.keys(files);
-    const hasPython = paths.some((p) => p.endsWith(".py") || p.includes("requirements.txt"));
-    return hasPython ? "python" : "react-node";
+    return detectWorkspaceStack(files);
 }
 
 export const STANDARD_VITE_CONFIG = `
@@ -1008,6 +1010,10 @@ export function buildViteSupervisorCommand(baseDir = "/home/user/app"): string {
     return `cd ${baseDir} && (nohup bash -c 'export NODE_OPTIONS="--max-old-space-size=384"; while true; do (./node_modules/.bin/vite --host 0.0.0.0 --port 3000 || npx --yes vite --host 0.0.0.0 --port 3000) >> /tmp/dev-server.log 2>&1; sleep 1; done' > /dev/null 2>&1 &)`;
 }
 
+export function buildPythonSupervisorCommand(baseDir = "/home/user/app"): string {
+    return `cd ${baseDir} && touch /tmp/app.log; [ -f /tmp/zephyre-py-sup.pid ] && kill "$(cat /tmp/zephyre-py-sup.pid)" 2>/dev/null || true; rm -f /tmp/zephyre-py-sup.pid; (fuser -k 3000/tcp 2>/dev/null || true); pkill -f "python3 (main|app)\\.py" 2>/dev/null || true; if [ -f main.py ]; then (nohup bash -c 'echo $$ > /tmp/zephyre-py-sup.pid; while true; do python3 main.py >> /tmp/app.log 2>&1; sleep 1; done' > /dev/null 2>&1 &); elif [ -f app.py ]; then (nohup bash -c 'echo $$ > /tmp/zephyre-py-sup.pid; while true; do python3 app.py >> /tmp/app.log 2>&1; sleep 1; done' > /dev/null 2>&1 &); fi`;
+}
+
 /**
  * Writes virtual files to disk inside the sandbox and ensures standard configuration files
  */
@@ -1290,12 +1296,11 @@ export async function startSandboxApp(
 
     if (stack === "python") {
         // Install requirements if present
-        await sandbox.commands.run(`cd ${baseDir} && if [ -f requirements.txt ]; then pip install -r requirements.txt; fi`);
-        // Start FastAPI / Flask / Python script with log redirection
         await sandbox.commands.run(
-            `cd ${baseDir} && if [ -f main.py ]; then python3 main.py > /tmp/app.log 2>&1; elif [ -f app.py ]; then python3 app.py > /tmp/app.log 2>&1; fi`,
-            { background: true }
+            `cd ${baseDir} && if [ -f requirements.txt ]; then pip install -q -r requirements.txt > /tmp/pip-install.log 2>&1 || true; fi`
         );
+        // Start FastAPI / Flask / Python script on port 3000 under a restartable supervisor
+        await sandbox.commands.run(buildPythonSupervisorCommand(baseDir));
     } else {
         // Install dependencies and surface real installation failures instead of failing silently
         const installResult = await sandbox.commands.run(
@@ -1329,13 +1334,17 @@ export async function startSandboxApp(
 
     // Wait up to 30 seconds for dev server readiness and warm critical entrypoints & optimized deps
     let isReady = false;
+    const warmCmd =
+        stack === "python"
+            ? ""
+            : `curl -s http://127.0.0.1:3000/@vite/client > /dev/null 2>&1 || true
+                    curl -s http://127.0.0.1:3000/src/main.jsx > /dev/null 2>&1 || true
+                    curl -s http://127.0.0.1:3000/src/App.jsx > /dev/null 2>&1 || true`;
     try {
         await sandbox.commands.run(
             `for i in $(seq 1 60); do
                 if curl -s -f http://127.0.0.1:3000/ > /dev/null 2>&1 || curl -s -f http://localhost:3000/ > /dev/null 2>&1; then
-                    curl -s http://127.0.0.1:3000/@vite/client > /dev/null 2>&1 || true
-                    curl -s http://127.0.0.1:3000/src/main.jsx > /dev/null 2>&1 || true
-                    curl -s http://127.0.0.1:3000/src/App.jsx > /dev/null 2>&1 || true
+                    ${warmCmd}
                     exit 0
                 fi
                 sleep 0.5
@@ -1347,12 +1356,15 @@ export async function startSandboxApp(
         // Dev server startup check timed out; attempt quick kickstart
         console.warn("[E2B] Dev server initial warm-up notice, executing kickstart...");
         try {
-            await sandbox.commands.run(buildViteSupervisorCommand(baseDir));
+            await sandbox.commands.run(
+                stack === "python"
+                    ? buildPythonSupervisorCommand(baseDir)
+                    : buildViteSupervisorCommand(baseDir)
+            );
             await sandbox.commands.run(
                 `for i in $(seq 1 20); do
                     if curl -s -f http://127.0.0.1:3000/ > /dev/null 2>&1; then
-                        curl -s http://127.0.0.1:3000/@vite/client > /dev/null 2>&1 || true
-                        curl -s http://127.0.0.1:3000/src/main.jsx > /dev/null 2>&1 || true
+                        ${warmCmd}
                         exit 0
                     fi
                     sleep 0.5
@@ -1366,7 +1378,8 @@ export async function startSandboxApp(
     }
 
     if (!isReady) {
-        const log = await sandbox.commands.run("tail -n 25 /tmp/dev-server.log 2>&1 || true").catch(() => null);
+        const logFile = stack === "python" ? "/tmp/app.log" : "/tmp/dev-server.log";
+        const log = await sandbox.commands.run(`tail -n 25 ${logFile} 2>&1 || true`).catch(() => null);
         const logText = log?.stdout?.trim() || "";
         throw new Error(`Development server failed to boot on port 3000: ${logText.slice(0, 300) || "Port 3000 connection refused"}`);
     }

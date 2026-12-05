@@ -11,6 +11,8 @@ import {
   ZEPHYRE_HMR_REPORTER_CODE,
   normalizeClientApiUrls,
   prepareBackendServerFiles,
+  buildPythonSupervisorCommand,
+  detectStack,
 } from "@/lib/e2b";
 
 function generateIndexHtml(title: string): string {
@@ -250,5 +252,17 @@ describe("E2B Scaffolding & Configuration Generator", () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("generates supervised restartable Python command and detects python vs react stacks", () => {
+    const cmd = buildPythonSupervisorCommand("/home/user/app");
+    expect(cmd).toContain("/tmp/zephyre-py-sup.pid");
+    expect(cmd).toContain("fuser -k 3000/tcp");
+    expect(cmd).toContain("python3 main.py >> /tmp/app.log");
+    expect(cmd).toContain("python3 app.py >> /tmp/app.log");
+
+    expect(detectStack({ "/main.py": { code: "print('hi')" } })).toBe("python");
+    expect(detectStack({ "/requirements.txt": { code: "fastapi" } })).toBe("python");
+    expect(detectStack({ "/src/App.jsx": { code: "export default function App() {}" } })).toBe("react-node");
   });
 });

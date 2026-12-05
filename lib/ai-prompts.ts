@@ -1,6 +1,7 @@
 import type { FileData, Message } from "@/types/workspace";
 import type { FileSyntaxError } from "@/lib/ai-json-parser";
 import { isDiagnosticPrompt } from "@/lib/error-fixer";
+import { detectWorkspaceStack } from "@/lib/workspace-paths";
 
 export const DEFAULT_SYSTEM_PROMPT = `You are an elite principal full-stack engineer and UI/UX designer specializing in modern, production-grade web applications built with Vite, React 19, Tailwind CSS, Express, and zero-dependency file persistence.
 Your mission is to generate complete, visually breathtaking, fully functional, and modular full-stack applications matching modern top-tier standards (like Lovable, Linear, Stripe, and v0). Every generated website must feel like a finished, award-winning digital product.
@@ -143,26 +144,73 @@ STRICT REPAIR RULES:
   "dependencies": {}
 }`;
 
-export function getSystemPrompt(messages: Message[], fileData?: FileData | null): string {
-    const lastUserMessageRaw = [...messages].reverse().find((m) => m.role === "user")?.content || "";
-    const lastUserLower = lastUserMessageRaw.toLowerCase();
-    const pythonKeywords = ["python", "flask", "django", "fastapi", "uvicorn", "pandas", "numpy", "streamlit"];
+const STRONG_PYTHON_KEYWORDS =
+    /\b(flask|django|fastapi|uvicorn|streamlit|pandas|numpy|pydantic|sqlalchemy)\b/;
+const PYTHON_WORD_REGEX = /\bpython\b/;
+const EXPLICIT_WEB_FRONTEND_REGEX = /\b(react|vite|next\.?js|vue|svelte|tailwind|jsx|tsx)\b/;
+const PYTHON_TOPIC_AS_WEBSITE_SUBJECT_REGEX =
+    /\b(?:landing page|website|web app|site|platform|portal|course|tutorial|bootcamp|ebook|academy|community|blog|docs|documentation|cheatsheet|hero|ui|frontend|dashboard)\s+(?:for|about|on)\s+(?:a\s+|an\s+|learning\s+)?(?:python|fastapi|flask|django)\b|\b(?:python|fastapi|flask|django)\s+(?:course|tutorial|bootcamp|academy|ebook|community|blog|landing page|docs|documentation|cheatsheet|quiz)\b/;
+const EXPLICIT_PYTHON_RUNTIME_REGEX =
+    /\b(api|server|backend|microservice|endpoint|cli|script|scraper|automation|rest api|main\.py|app\.py|requirements\.txt|pip)\b/;
 
-    if (isDiagnosticPrompt(lastUserMessageRaw)) {
-        const hasPythonFiles = Object.keys(fileData?.files || {}).some(
-            (p) => p.endsWith(".py") || p.includes("requirements.txt")
-        );
-        if (!hasPythonFiles) {
-            return DIAGNOSTIC_FIX_SYSTEM_PROMPT;
+export function isPythonPromptIntent(promptText: string): boolean {
+    const lower = (promptText || "").toLowerCase();
+    if (!lower.trim()) return false;
+
+    // Prompts about building a marketing/educational site FOR Python should generate React UI
+    if (PYTHON_TOPIC_AS_WEBSITE_SUBJECT_REGEX.test(lower)) {
+        return false;
+    }
+
+    const hasStrongPython = STRONG_PYTHON_KEYWORDS.test(lower);
+    const hasPythonWord = PYTHON_WORD_REGEX.test(lower);
+
+    if (!hasStrongPython && !hasPythonWord) {
+        return false;
+    }
+
+    if (EXPLICIT_WEB_FRONTEND_REGEX.test(lower)) {
+        if (!hasStrongPython) {
+            return false;
+        }
+        if (
+            !EXPLICIT_PYTHON_RUNTIME_REGEX.test(lower) ||
+            /\b(landing page|frontend|website|ui|storefront|portfolio)\b/.test(lower)
+        ) {
+            return false;
         }
     }
 
-    const initialUserLower = (messages[0]?.content || "").toLowerCase();
-    const isPython =
-        pythonKeywords.some((keyword) => lastUserLower.includes(keyword)) &&
-        (!isDiagnosticPrompt(lastUserMessageRaw) || pythonKeywords.some((k) => initialUserLower.includes(k)));
+    return true;
+}
 
-    return isPython ? PYTHON_SYSTEM_PROMPT : DEFAULT_SYSTEM_PROMPT;
+export function getSystemPrompt(messages: Message[], fileData?: FileData | null): string {
+    const lastUserMessageRaw = [...messages].reverse().find((m) => m.role === "user")?.content || "";
+    const existingFiles = fileData?.files;
+    const hasExistingFiles = Boolean(existingFiles && Object.keys(existingFiles).length > 0);
+    const existingStack = hasExistingFiles ? detectWorkspaceStack(existingFiles) : null;
+
+    if (isDiagnosticPrompt(lastUserMessageRaw)) {
+        if (existingStack === "python") {
+            return PYTHON_SYSTEM_PROMPT;
+        }
+        if (hasExistingFiles) {
+            return DIAGNOSTIC_FIX_SYSTEM_PROMPT;
+        }
+        const initialUserMsg = messages[0]?.content || "";
+        return isPythonPromptIntent(initialUserMsg)
+            ? PYTHON_SYSTEM_PROMPT
+            : DIAGNOSTIC_FIX_SYSTEM_PROMPT;
+    }
+
+    // Lock follow-up prompts on an existing workspace to the workspace's actual stack
+    if (existingStack) {
+        return existingStack === "python" ? PYTHON_SYSTEM_PROMPT : DEFAULT_SYSTEM_PROMPT;
+    }
+
+    return isPythonPromptIntent(lastUserMessageRaw)
+        ? PYTHON_SYSTEM_PROMPT
+        : DEFAULT_SYSTEM_PROMPT;
 }
 
 /**

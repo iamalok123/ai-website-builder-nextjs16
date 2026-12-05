@@ -31,3 +31,17 @@ export function canonicalizeWorkspacePath(rawPath: string): string {
 export function toSandboxRelativePath(rawPath: string): string {
     return canonicalizeWorkspacePath(rawPath).replace(/^\/+/, "");
 }
+
+/**
+ * Determines whether workspace files represent a Python backend/app or a React/Node project.
+ */
+export function detectWorkspaceStack(
+    files?: Record<string, { code?: string }> | null
+): "python" | "react-node" {
+    if (!files) return "react-node";
+    const paths = Object.keys(files);
+    const hasPython = paths.some(
+        (p) => p.endsWith(".py") || p.includes("requirements.txt")
+    );
+    return hasPython ? "python" : "react-node";
+}

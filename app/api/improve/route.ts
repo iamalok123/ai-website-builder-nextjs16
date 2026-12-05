@@ -10,6 +10,7 @@ import { revalidatePath } from "next/cache";
 import { aj, warnIfArcjetUnconfigured } from "@/lib/arcjet";
 import { validateDependencies } from "@/lib/npm-validator";
 import { resolveAuthorizedUser } from "@/lib/user-sync";
+import { detectWorkspaceStack } from "@/lib/workspace-paths";
 import {
     applyFileChanges,
     ensureStandardFiles,
@@ -197,13 +198,26 @@ export async function POST(request: NextRequest) {
                 .map(([path, { code }]) => `// ${path}\n${code}`)
                 .join("\n\n---\n\n");
 
+            const workspaceStack = detectWorkspaceStack(fileData.files);
             const createImproveAgent = (modelId: string) => {
-                const agent = new Agent({
-                    providerId: "gemini",
-                    modelId,
-                    apiKey: process.env.GEMINI_API_KEY!,
-                    maxIterations: 20,
-                    systemPrompt: `You are an elite principal full-stack developer improving and modifying a live, production-grade web application running in an isolated cloud microVM.
+                const stackInstructions =
+                    workspaceStack === "python"
+                        ? `You are an elite principal full-stack developer improving and modifying a live Python web application running in an isolated cloud microVM on port 3000.
+
+The app runs with Python 3 (FastAPI / Flask / uvicorn or standard HTTP server) using /main.py or /app.py and /requirements.txt.
+If you import any new third-party Python package, you MUST update /requirements.txt via \`update_file\` to include it.
+Keep the entry point (/main.py or /app.py) listening on host 0.0.0.0 and port 3000.
+
+Here are the current files:
+
+${fileContext}
+
+WORKFLOW:
+1. Understand the user's requested improvements, modifications, or bug fixes.
+2. Maintain existing architectural integrity and Python conventions.
+3. Call update_file for each file that needs changes (always provide the COMPLETE, error-free file content).
+4. Once all files are updated, call done_improving with a short summary.`
+                        : `You are an elite principal full-stack developer improving and modifying a live, production-grade web application running in an isolated cloud microVM.
 
 The app is built with React 19 (functional components with hooks), Tailwind CSS CDN for styling, and an Express file-backed persistence server on port 3001.
 Pre-installed packages in /package.json: react, react-dom, lucide-react, clsx, tailwind-merge, express, cors (plus any packages already declared in /package.json above).
@@ -233,7 +247,14 @@ RULES:
 - CRITICAL EXPORT RULE: If you create a new component in a file, ensure it is properly exported.
 - CRITICAL DEFENSIVE CODING: Use optional chaining (item?.title) and image onError fallbacks to prevent runtime crashes.
 - CRITICAL TAILWIND SYNTAX: If dynamic class names are needed, use: className={\`my-class \${variable}\`}.
-- PRO TIP: You can call \`update_file\` multiple times in a single turn to update all necessary files efficiently!`,
+- PRO TIP: You can call \`update_file\` multiple times in a single turn to update all necessary files efficiently!`;
+
+                const agent = new Agent({
+                    providerId: "gemini",
+                    modelId,
+                    apiKey: process.env.GEMINI_API_KEY!,
+                    maxIterations: 20,
+                    systemPrompt: stackInstructions,
                     tools: [updateFileTool, doneImprovingTool],
                     // Auto-approve both tools — no human-in-the-loop needed in this context
                     toolPolicies: {
