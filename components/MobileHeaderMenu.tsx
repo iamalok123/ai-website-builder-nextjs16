@@ -9,6 +9,7 @@ import { PricingModal } from './PricingModal'
 import { PLANS } from '@/lib/constants'
 import { Plan } from '@/types/plans'
 import { getUserCreditInfo, type UserCreditInfo } from '@/actions/user'
+import { SUBSCRIPTION_UPDATED_EVENT } from '@/lib/subscription-sync'
 
 interface MobileHeaderMenuProps {
     user?: {
@@ -22,18 +23,37 @@ interface MobileHeaderMenuProps {
 export const MobileHeaderMenu = ({ user: initialUser }: MobileHeaderMenuProps) => {
     const [isOpen, setIsOpen] = useState(false)
     const { user: clerkUser, isSignedIn } = useUser()
-    const [fetchedUser, setFetchedUser] = useState<UserCreditInfo | null>(null)
+    const [liveUser, setLiveUser] = useState<UserCreditInfo | null>(initialUser ?? null)
 
     useEffect(() => {
-        if (!isOpen || !isSignedIn || initialUser || fetchedUser) return;
+        if (initialUser) {
+            setLiveUser(initialUser)
+        }
+    }, [initialUser])
+
+    useEffect(() => {
+        if (!isOpen || !isSignedIn || liveUser) return;
         getUserCreditInfo()
             .then((data) => {
-                if (data) setFetchedUser(data);
+                if (data) setLiveUser(data);
             })
             .catch(() => {});
-    }, [isOpen, isSignedIn, initialUser, fetchedUser]);
+    }, [isOpen, isSignedIn, liveUser]);
 
-    const user = initialUser ?? fetchedUser;
+    useEffect(() => {
+        const handleSubscriptionUpdated = (event: Event) => {
+            const detail = (event as CustomEvent<UserCreditInfo | undefined>).detail;
+            if (detail) {
+                setLiveUser((prev) => ({ ...(prev ?? {}), ...detail }));
+            }
+        };
+        window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
+        return () => {
+            window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
+        };
+    }, []);
+
+    const user = liveUser;
     const displayName = user?.name || clerkUser?.fullName || clerkUser?.firstName || 'My Account'
     const displayEmail = user?.email || clerkUser?.primaryEmailAddress?.emailAddress || ''
 

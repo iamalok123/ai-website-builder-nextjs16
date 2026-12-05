@@ -16,6 +16,8 @@ import {
 } from "@/lib/gemini-client";
 import { isDiagnosticPrompt, extractDiagnosticSummary } from "@/lib/error-fixer";
 import { isSafeExternalUrl } from "@/lib/security";
+import { validateDependencies } from "@/lib/npm-validator";
+import { resolveAuthorizedUser } from "@/lib/user-sync";
 
 
 
@@ -27,32 +29,6 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
 
 function sseEvent(type: string, payload: unknown): string {
     return `data: ${JSON.stringify({ type, ...(payload as object) })}\n\n`;
-}
-
-
-
-
-// ─── npm validation ───────────────────────────────────────────────────────────
-
-async function validateDependencies(
-    deps: Record<string, string>
-): Promise<Record<string, string>> {
-    const valid: Record<string, string> = {};
-    await Promise.all(
-        Object.entries(deps).map(async ([pkg, version]) => {
-            try {
-                // Sanitize package name to prevent URL path injection
-                const cleanPkg = encodeURIComponent(pkg.trim());
-                const res = await fetch(`https://registry.npmjs.org/${cleanPkg}/latest`, {
-                    signal: AbortSignal.timeout(1500),
-                });
-                if (res.ok) valid[pkg] = version;
-            } catch {
-                // silently skip hallucinated packages
-            }
-        })
-    );
-    return valid;
 }
 
 
@@ -251,7 +227,7 @@ async function buildContents(messages: Message[], fileData: FileData | null) {
 
 
 export async function POST(req: NextRequest) {
-    const { userId: clerkId } = await auth();
+    const { userId: clerkId, has } = await auth();
     if (!clerkId) {
         return Response.json({ message: "Unauthorized" }, { status: 401 });
     }
@@ -303,10 +279,7 @@ export async function POST(req: NextRequest) {
 
 
 
-    const user = await db.user.findUnique({
-        where: { id: userId, clerkId },
-        select: { id: true, credits: true },
-    });
+    const user = await resolveAuthorizedUser(clerkId, userId, has);
 
     if (!user)
         return Response.json({ message: "User not found" }, { status: 404 });

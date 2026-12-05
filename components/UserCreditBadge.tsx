@@ -6,6 +6,7 @@ import { PricingModal } from './PricingModal';
 import { PLANS } from '@/lib/constants';
 import { Plan } from '@/types/plans';
 import { getUserCreditInfo, type UserCreditInfo } from '@/actions/user';
+import { SUBSCRIPTION_UPDATED_EVENT } from '@/lib/subscription-sync';
 
 export function UserCreditBadge() {
     const [user, setUser] = useState<UserCreditInfo | null>(null);
@@ -24,8 +25,17 @@ export function UserCreditBadge() {
                 if (isMounted) setLoading(false);
             });
 
+        const handleSubscriptionUpdated = (event: Event) => {
+            const detail = (event as CustomEvent<UserCreditInfo | undefined>).detail;
+            if (isMounted && detail) {
+                setUser((prev) => ({ ...(prev ?? {}), ...detail }));
+            }
+        };
+
+        window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
         return () => {
             isMounted = false;
+            window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
         };
     }, []);
 

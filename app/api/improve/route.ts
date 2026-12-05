@@ -5,9 +5,11 @@ import { Agent, createTool } from "@cline/sdk";
 import { z } from "zod";
 import { db } from "@/lib/prisma";
 import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
-import type { FileData } from "@/types/workspace";
+import type { FileData, Message } from "@/types/workspace";
 import { revalidatePath } from "next/cache";
 import { aj, warnIfArcjetUnconfigured } from "@/lib/arcjet";
+import { validateDependencies } from "@/lib/npm-validator";
+import { resolveAuthorizedUser } from "@/lib/user-sync";
 import {
     applyFileChanges,
     ensureStandardFiles,
@@ -37,7 +39,7 @@ function sseEvent(type: string, payload: object): string {
 // ─── Route ────────────────────────────────────────────────────────────────────
 
 export async function POST(request: NextRequest) {
-    const { userId: clerkId } = await auth();
+    const { userId: clerkId, has } = await auth();
     if (!clerkId)
         return Response.json({ message: "Unauthorized" }, { status: 401 });
 
@@ -76,10 +78,7 @@ export async function POST(request: NextRequest) {
 
     // ── Auth + credit + workspace ownership check ──────────────────────────────
 
-    const user = await db.user.findUnique({
-        where: { id: userId, clerkId },
-        select: { id: true, credits: true, plan: true },
-    });
+    const user = await resolveAuthorizedUser(clerkId, userId, has);
 
     if (!user)
         return Response.json({ message: "User not found" }, { status: 404 });
@@ -93,7 +92,7 @@ export async function POST(request: NextRequest) {
 
     const existingWorkspace = await db.workspace.findUnique({
         where: { id_userId: { id: workspaceId, userId } },
-        select: { id: true },
+        select: { id: true, messages: true },
     });
     if (!existingWorkspace) {
         return Response.json({ message: "Workspace not found" }, { status: 404 });
@@ -320,14 +319,48 @@ RULES:
                 // ── Normalize, ensure standard files, and AST-validate patches ─────
 
                 const mergedFiles = applyFileChanges(fileData.files, agentUpdatedFiles);
-                const mergedDeps: Record<string, string> = { ...(fileData.dependencies || {}) };
+                const previousDeps = fileData.dependencies || {};
+                const mergedDeps: Record<string, string> = { ...previousDeps };
+
                 if (mergedFiles["/package.json"]?.code) {
                     try {
                         const pkgParsed = JSON.parse(mergedFiles["/package.json"].code) as {
                             dependencies?: Record<string, string>;
                         };
                         if (pkgParsed.dependencies && typeof pkgParsed.dependencies === "object") {
-                            Object.assign(mergedDeps, pkgParsed.dependencies);
+                            const newlyAddedDeps: Record<string, string> = {};
+                            for (const [pkg, ver] of Object.entries(pkgParsed.dependencies)) {
+                                if (!(pkg in previousDeps) && typeof ver === "string") {
+                                    newlyAddedDeps[pkg] = ver;
+                                }
+                            }
+
+                            let validatedNewDeps: Record<string, string> = {};
+                            if (Object.keys(newlyAddedDeps).length > 0) {
+                                enqueue(sseEvent("status", { message: "Validating packages…" }));
+                                validatedNewDeps = await validateDependencies(newlyAddedDeps);
+                            }
+
+                            const sanitizedPkgDeps: Record<string, string> = {};
+                            let strippedInvalid = false;
+                            for (const [pkg, ver] of Object.entries(pkgParsed.dependencies)) {
+                                if (pkg in previousDeps) {
+                                    sanitizedPkgDeps[pkg] = ver;
+                                    mergedDeps[pkg] = ver;
+                                } else if (pkg in validatedNewDeps) {
+                                    sanitizedPkgDeps[pkg] = validatedNewDeps[pkg];
+                                    mergedDeps[pkg] = validatedNewDeps[pkg];
+                                } else {
+                                    strippedInvalid = true;
+                                }
+                            }
+
+                            if (strippedInvalid) {
+                                pkgParsed.dependencies = sanitizedPkgDeps;
+                                mergedFiles["/package.json"] = {
+                                    code: JSON.stringify(pkgParsed, null, 2),
+                                };
+                            }
                         }
                     } catch {
                         // Syntax check below will catch malformed package.json
@@ -402,6 +435,24 @@ RULES:
 
                 // ── Deduct credit + save to DB ────────────────────────────────────
 
+                const summaryText = finalSummary || result.outputText || "Updated workspace files.";
+                const rawExistingMessages = Array.isArray(existingWorkspace.messages)
+                    ? (existingWorkspace.messages as unknown[])
+                    : [];
+                const existingMessages = rawExistingMessages.filter(
+                    (m): m is Message =>
+                        typeof m === "object" &&
+                        m !== null &&
+                        "role" in m &&
+                        "content" in m &&
+                        typeof (m as { content?: unknown }).content === "string"
+                );
+                const updatedMessages: Message[] = [
+                    ...existingMessages,
+                    { role: "user", content: userRequest.trim() },
+                    { role: "assistant", content: summaryText },
+                ];
+
                 const newFileData: FileData = {
                     files: fullFiles,
                     dependencies: fullDeps,
@@ -411,7 +462,10 @@ RULES:
                 await db.$transaction([
                     db.workspace.update({
                         where: { id_userId: { id: workspaceId, userId } },
-                        data: { fileData: newFileData as never },
+                        data: {
+                            messages: updatedMessages as never,
+                            fileData: newFileData as never,
+                        },
                     }),
                     db.user.updateMany({
                         where: {
@@ -440,7 +494,7 @@ RULES:
                 enqueue(
                     sseEvent("done", {
                         fileData: newFileData,
-                        summary: finalSummary || result.outputText,
+                        summary: summaryText,
                         creditsRemaining: updatedUser?.credits ?? 0,
                     })
                 );

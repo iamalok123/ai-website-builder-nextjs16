@@ -9,9 +9,13 @@ const mockKillE2bSandbox = vi.fn();
 const mockWriteFilesToSandbox = vi.fn();
 const mockStartSandboxApp = vi.fn();
 const mockUserFindUnique = vi.fn();
+const mockUserUpdateMany = vi.fn();
 const mockWorkspaceFindUnique = vi.fn();
 const mockWorkspaceUpdate = vi.fn();
+const mockTransaction = vi.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops));
 const mockStreamGemini = vi.fn();
+const mockCheckUser = vi.fn();
+const mockAgentCtor = vi.fn();
 
 const mockAjProtect = vi.fn();
 
@@ -20,7 +24,9 @@ vi.mock("@clerk/nextjs/server", () => ({
 }));
 
 vi.mock("@cline/sdk", () => ({
-  Agent: vi.fn(),
+  Agent: function MockAgent(config: unknown) {
+    return mockAgentCtor(config);
+  },
   createTool: vi.fn((def: unknown) => def),
 }));
 
@@ -41,8 +47,10 @@ vi.mock("@/lib/e2b", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   db: {
+    $transaction: (...args: unknown[]) => mockTransaction(args[0] as Array<Promise<unknown>>),
     user: {
       findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
+      updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
     },
     workspace: {
       findUnique: (...args: unknown[]) => mockWorkspaceFindUnique(...args),
@@ -66,7 +74,7 @@ vi.mock("@/lib/gemini-client", () => ({
 }));
 
 vi.mock("@/lib/checkUser", () => ({
-  checkUser: vi.fn(),
+  checkUser: (...args: unknown[]) => mockCheckUser(...args),
 }));
 
 describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
@@ -212,5 +220,159 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     );
 
     expect(mockWorkspaceUpdate).not.toHaveBeenCalled();
+  });
+
+  it("syncs stale DB free plan to Clerk live Pro plan before gating /api/improve", async () => {
+    const { POST: improvePost } = await import("@/app/api/improve/route");
+
+    mockAuth.mockResolvedValue({
+      userId: "clerk_user_a",
+      has: ({ plan }: { plan: string }) => plan === "pro",
+    });
+    mockUserFindUnique.mockResolvedValue({ id: "db_user_a", credits: 10, plan: "free" });
+    mockCheckUser.mockResolvedValue({ id: "db_user_a", credits: 40, plan: "pro" });
+    mockWorkspaceFindUnique.mockResolvedValue(null);
+
+    const req = new NextRequest("http://localhost/api/improve", {
+      method: "POST",
+      body: JSON.stringify({
+        workspaceId: "ws_1",
+        userId: "db_user_a",
+        userRequest: "Add dark mode",
+        fileData: { files: { "/src/App.jsx": { code: "export default function App() {}" } }, dependencies: {} },
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    const res = await improvePost(req);
+    expect(mockCheckUser).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(404);
+  });
+
+  it("persists improve chat history and filters invalid newly added npm packages in /api/improve", async () => {
+    const { POST: improvePost } = await import("@/app/api/improve/route");
+    const { clearNpmValidationCache } = await import("@/lib/npm-validator");
+    clearNpmValidationCache();
+
+    mockAuth.mockResolvedValue({
+      userId: "clerk_user_a",
+      has: ({ plan }: { plan: string }) => plan === "pro",
+    });
+    mockUserFindUnique
+      .mockResolvedValueOnce({ id: "db_user_a", credits: 25, plan: "pro" })
+      .mockResolvedValueOnce({ credits: 24 });
+    mockWorkspaceFindUnique.mockResolvedValue({
+      id: "ws_1",
+      messages: [{ role: "user", content: "Create dashboard" }],
+    });
+    mockWorkspaceUpdate.mockResolvedValue({ id: "ws_1" });
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+
+    mockAgentCtor.mockImplementation((config: {
+      tools: Array<{
+        name: string;
+        execute: (input: Record<string, unknown>) => Promise<string>;
+      }>;
+    }) => ({
+      subscribe: vi.fn(),
+      run: async () => {
+        const updateTool = config.tools.find((t) => t.name === "update_file");
+        const doneTool = config.tools.find((t) => t.name === "done_improving");
+        await updateTool?.execute({
+          path: "/package.json",
+          code: JSON.stringify(
+            {
+              name: "zephyre-app",
+              type: "module",
+              scripts: { dev: "vite --host 0.0.0.0 --port 3000" },
+              dependencies: {
+                react: "^19.0.0",
+                recharts: "^2.15.0",
+                "fake-hallucinated-zephyre-pkg-xyz": "^1.0.0",
+              },
+            },
+            null,
+            2
+          ),
+          reason: "Install charting dependency",
+        });
+        await doneTool?.execute({ summary: "Added Recharts for analytics charts." });
+        return { status: "completed", outputText: "Added Recharts for analytics charts." };
+      },
+    }));
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes("/recharts/latest")) {
+          return new Response(JSON.stringify({ name: "recharts" }), { status: 200 });
+        }
+        return new Response("Not Found", { status: 404 });
+      });
+
+    try {
+      const req = new NextRequest("http://localhost/api/improve", {
+        method: "POST",
+        body: JSON.stringify({
+          workspaceId: "ws_1",
+          userId: "db_user_a",
+          userRequest: "Add revenue chart",
+          fileData: {
+            title: "Analytics App",
+            dependencies: { react: "^19.0.0" },
+            files: {
+              "/src/App.jsx": { code: "export default function App() { return <main>Hi</main>; }" },
+              "/src/main.jsx": { code: "import App from './App.jsx';" },
+              "/index.html": { code: '<!DOCTYPE html><html><head><script id="zephyre-error-bridge"></script></head><body><div id="root"></div></body></html>' },
+              "/vite.config.js": { code: "export default { server: { allowedHosts: true, watch: { usePolling: true } } };" },
+              "/src/lib/utils.js": { code: "export const cn = (...a) => a.join(' ');" },
+              "/README.md": { code: "# Analytics" },
+              "/package.json": {
+                code: JSON.stringify({
+                  name: "zephyre-app",
+                  type: "module",
+                  scripts: { dev: "vite --host 0.0.0.0 --port 3000" },
+                  dependencies: { react: "^19.0.0" },
+                }),
+              },
+            },
+          },
+        }),
+        headers: { "Content-Type": "application/json" },
+      });
+
+      const res = await improvePost(req);
+      expect(res.status).toBe(200);
+      const sseBody = await res.text();
+      expect(sseBody).toContain('"type":"done"');
+
+      expect(mockWorkspaceUpdate).toHaveBeenCalledTimes(1);
+      const updateCall = mockWorkspaceUpdate.mock.calls[0][0] as {
+        data: {
+          messages: Array<{ role: string; content: string }>;
+          fileData: {
+            dependencies: Record<string, string>;
+            files: Record<string, { code: string }>;
+          };
+        };
+      };
+
+      expect(updateCall.data.messages).toEqual([
+        { role: "user", content: "Create dashboard" },
+        { role: "user", content: "Add revenue chart" },
+        { role: "assistant", content: "Added Recharts for analytics charts." },
+      ]);
+      expect(updateCall.data.fileData.dependencies.recharts).toBe("^2.15.0");
+      expect(
+        updateCall.data.fileData.dependencies["fake-hallucinated-zephyre-pkg-xyz"]
+      ).toBeUndefined();
+
+      const savedPkg = JSON.parse(updateCall.data.fileData.files["/package.json"].code);
+      expect(savedPkg.dependencies.recharts).toBe("^2.15.0");
+      expect(savedPkg.dependencies["fake-hallucinated-zephyre-pkg-xyz"]).toBeUndefined();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

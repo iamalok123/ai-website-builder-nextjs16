@@ -35,10 +35,11 @@ import {
   MAX_ATTACHMENTS_PER_REQUEST,
 } from "@/lib/file-attachments";
 import { AttachmentPlusMenu } from "@/components/AttachmentPlusMenu";
+import { syncSubscriptionAfterCheckout } from "@/lib/subscription-sync";
 import { toast } from "sonner";
 
 export default function Home() {
-  const { isSignedIn, isLoaded, has } = useAuth();
+  const { isSignedIn, isLoaded, has, getToken } = useAuth();
   const router = useRouter();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -831,6 +832,11 @@ export default function Home() {
                       <CheckoutButton
                         planId={plan.planId}
                         planPeriod="month"
+                        onSubscriptionComplete={() => {
+                          void syncSubscriptionAfterCheckout(getToken).finally(() => {
+                            router.refresh();
+                          });
+                        }}
                         checkoutProps={{
                           appearance: {
                             elements: {

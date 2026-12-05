@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useAuth, SignInButton } from "@clerk/nextjs";
 import { CheckoutButton } from "@clerk/nextjs/experimental";
 import { ArrowRight, Check } from "lucide-react";
@@ -15,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { BlueTitle, GrayTitle } from "./reusables";
 import { PRICING_PLANS } from "@/lib/constants";
+import { syncSubscriptionAfterCheckout } from "@/lib/subscription-sync";
 
 
 interface PricingModalProps {
@@ -46,7 +49,9 @@ export function PricingModal({
     children,
     reason = "upgrade",
 }: PricingModalProps) {
-    const { isSignedIn, isLoaded, has } = useSafeAuth();
+    const router = useRouter();
+    const [open, setOpen] = useState(false);
+    const { isSignedIn, isLoaded, has, getToken } = useSafeAuth();
 
     const title =
         reason === "credits" ? "You're out of credits" : "Upgrade your plan";
@@ -70,7 +75,7 @@ export function PricingModal({
         : null;
 
     return (
-        <Dialog>
+        <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger className={"cursor-pointer"}>{children}</DialogTrigger>
             <DialogContent className="border-white/8 bg-[#0f0f0f] p-0 text-white sm:max-w-5xl max-h-[90dvh] overflow-y-auto">
                 <DialogHeader className="px-6 pt-6 pb-2">
@@ -208,6 +213,12 @@ export function PricingModal({
                                         <CheckoutButton
                                             planId={plan.planId}
                                             planPeriod="month"
+                                            onSubscriptionComplete={() => {
+                                                setOpen(false);
+                                                void syncSubscriptionAfterCheckout(getToken).finally(() => {
+                                                    router.refresh();
+                                                });
+                                            }}
                                             checkoutProps={{
                                                 appearance: {
                                                     elements: {

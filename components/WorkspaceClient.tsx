@@ -23,7 +23,9 @@ import type {
     AttachedFile,
 } from "@/types/workspace";
 import { updateWorkspaceFileData } from "@/actions/workspace";
+import type { UserCreditInfo } from "@/actions/user";
 import { buildErrorFixPrompt, formatErrorFixDisplay, parseRawError } from "@/lib/error-fixer";
+import { SUBSCRIPTION_UPDATED_EVENT } from "@/lib/subscription-sync";
 
 
 
@@ -83,6 +85,33 @@ export function WorkspaceClient({
     );
 
     const [credits, setCredits] = useState(userCredits);
+    const [plan, setPlan] = useState(userPlan);
+
+    const planRef = useRef(plan);
+    useEffect(() => {
+        planRef.current = plan;
+    }, [plan]);
+
+    useEffect(() => {
+        setCredits(userCredits);
+    }, [userCredits]);
+
+    useEffect(() => {
+        setPlan(userPlan);
+    }, [userPlan]);
+
+    useEffect(() => {
+        const handleSubscriptionUpdated = (event: Event) => {
+            const detail = (event as CustomEvent<UserCreditInfo | undefined>).detail;
+            if (!detail) return;
+            setCredits(detail.credits);
+            setPlan(detail.plan);
+        };
+        window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
+        return () => {
+            window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
+        };
+    }, []);
 
     const [isGenerating, setIsGenerating] = useState(false);
     const [statusLog, setStatusLog] = useState<StatusStep[]>([]);
@@ -268,6 +297,11 @@ export function WorkspaceClient({
                                 setWorkspaceId(event.workspaceId);
                                 setFileData(event.fileData);
                                 setCredits(event.creditsRemaining);
+                                window.dispatchEvent(
+                                    new CustomEvent<UserCreditInfo>(SUBSCRIPTION_UPDATED_EVENT, {
+                                        detail: { credits: event.creditsRemaining, plan: planRef.current },
+                                    })
+                                );
                                 setMobileView("preview");
                                 setMessages((prev) => [
                                     ...prev,
@@ -352,7 +386,7 @@ export function WorkspaceClient({
 
                 if (res.status === 403) {
                     toast.error(
-                        "Upgrade to Starter or Pro to use Improve with Zephyre Agent."
+                        "Upgrade to Pro to use Improve with Zephyre Agent."
                     );
                     setMessages((prev) => prev.slice(0, -2));
                     return;
@@ -421,6 +455,11 @@ export function WorkspaceClient({
                                 isManualEditRef.current = false;
                                 setFileData(event.fileData);
                                 setCredits(event.creditsRemaining);
+                                window.dispatchEvent(
+                                    new CustomEvent<UserCreditInfo>(SUBSCRIPTION_UPDATED_EVENT, {
+                                        detail: { credits: event.creditsRemaining, plan: planRef.current },
+                                    })
+                                );
                                 // Replace thinking text with clean summary
                                 setMessages((prev) => {
                                     const updated = [...prev];
@@ -560,7 +599,7 @@ export function WorkspaceClient({
                         onFilePatch={handleFilePatch}
                         appTitle={fileData?.title ?? workspace?.title ?? null}
                         isImproving={isImproving}
-                        isProUser={userPlan === "pro"}
+                        isProUser={plan === "pro"}
                         onToggleView={toggleMobileView}
                         isChatOpen={isChatOpen}
                         onToggleChat={() => setIsChatOpen(true)}
