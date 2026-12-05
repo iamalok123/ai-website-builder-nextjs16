@@ -22,21 +22,29 @@ export const checkUser = async () => {
         // If a user already exists in DB, avoid a remote Clerk currentUser() API call
         if (existing) {
             if (existing.plan !== currentPlan) {
-                // Only top up credits on upgrade (positive delta), not on downgrade
                 const existingPlanCredits = PLANS[existing.plan as Plan]?.credits ?? 0;
                 const newPlanCredits = PLANS[currentPlan].credits;
-                const creditDelta = newPlanCredits - existingPlanCredits;
+                const isUpgrade = newPlanCredits > existingPlanCredits;
 
-                // Use updateMany with the old plan in the where clause to prevent
-                // race conditions from double-crediting on concurrent requests
+                const monthKey = new Date().toISOString().slice(0, 7);
+                const syncGrantKey = `sync:${currentPlan}:${monthKey}`;
+                const lastGrant = existing.lastCreditGrantKey ?? "";
+                const alreadyGrantedThisCycle =
+                    lastGrant === syncGrantKey ||
+                    lastGrant.startsWith(`billing:${currentPlan}:`);
+
+                const shouldGrantUpgradeCredits = isUpgrade && !alreadyGrantedThisCycle;
+                const nextCredits = shouldGrantUpgradeCredits
+                    ? Math.max(existing.credits, newPlanCredits)
+                    : existing.credits;
+
+                // Use updateMany with old plan in where clause to prevent concurrent double-credit races
                 await db.user.updateMany({
                     where: { clerkId, plan: existing.plan },
                     data: {
                         plan: currentPlan,
-                        credits:
-                            creditDelta > 0
-                                ? existing.credits + creditDelta
-                                : existing.credits,
+                        credits: nextCredits,
+                        ...(shouldGrantUpgradeCredits ? { lastCreditGrantKey: syncGrantKey } : {}),
                     },
                 });
 
@@ -60,6 +68,7 @@ export const checkUser = async () => {
             `${clerkId}@clerk.local`;
 
         // New user — create with free plan credits (or active plan if newly assigned)
+        const monthKey = new Date().toISOString().slice(0, 7);
         return await db.user.create({
             data: {
                 clerkId,
@@ -68,6 +77,9 @@ export const checkUser = async () => {
                 imageUrl: user.imageUrl ?? "",
                 credits: PLANS[currentPlan].credits,
                 plan: currentPlan,
+                ...(currentPlan !== "free"
+                    ? { lastCreditGrantKey: `sync:${currentPlan}:${monthKey}` }
+                    : {}),
             },
         });
     } catch (error) {

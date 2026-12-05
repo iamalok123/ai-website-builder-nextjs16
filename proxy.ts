@@ -22,8 +22,11 @@ const aj = arcjet({
 let hasWarnedMissingArcjetKey = false;
 
 export default clerkMiddleware(async (auth, req) => {
-    // Allow external cron pings to health check without Arcjet bot blocking
-    if (req.nextUrl.pathname.startsWith("/api/health")) {
+    // Allow external health pings and Clerk/Svix webhook deliveries without Arcjet bot blocking
+    if (
+        req.nextUrl.pathname.startsWith("/api/health") ||
+        req.nextUrl.pathname.startsWith("/api/webhooks")
+    ) {
         return NextResponse.next();
     }
 
