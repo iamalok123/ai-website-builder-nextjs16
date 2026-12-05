@@ -6,6 +6,10 @@ import {
     extractE2bSandboxIdFromHost,
     sanitizeSandboxPath,
 } from "@/lib/security";
+import {
+    classifyArcjetDenial,
+    detectSensitiveCredentials,
+} from "@/lib/arcjet";
 
 describe("Security Hardening & Guardrails", () => {
     describe("SSRF Mitigation (isSafeExternalUrl)", () => {
@@ -93,6 +97,30 @@ describe("Security Hardening & Guardrails", () => {
             expect(extractE2bSandboxIdFromHost("3000-i3s07nzhakjjvvkoih2b3.e2b.app")).toBe("i3s07nzhakjjvvkoih2b3");
             expect(extractE2bSandboxIdFromHost("my_sandbox.e2b.dev")).toBe("my_sandbox");
             expect(extractE2bSandboxIdFromHost("evil.com")).toBeNull();
+        });
+    });
+
+    describe("Arcjet Credential Detection & Denial Classification", () => {
+        it("should detect API keys and AWS access keys across contiguous or hyphen-split tokens", () => {
+            expect(detectSensitiveCredentials(["AKIAIOSFODNN7EXAMPLE"])).toEqual(["AWS_SECRET_KEY"]);
+            expect(detectSensitiveCredentials(["AIzaSyDummyKeyValueForTesting12345678"])).toEqual(["API_KEY"]);
+            expect(detectSensitiveCredentials(["sk", "-", "proj", "-", "abcdefghij1234567890"])).toEqual(["API_KEY"]);
+            expect(detectSensitiveCredentials(["Build", " ", "a", " ", "landing", " ", "page"])).toEqual([]);
+        });
+
+        it("should classify Arcjet denial reasons to distinct HTTP status codes", () => {
+            expect(
+                classifyArcjetDenial({ reason: { type: "RATE_LIMIT", isRateLimit: () => true } }).status
+            ).toBe(429);
+            expect(
+                classifyArcjetDenial({ reason: { type: "PROMPT_INJECTION", isPromptInjection: () => true } }).status
+            ).toBe(400);
+            expect(
+                classifyArcjetDenial({ reason: { type: "SENSITIVE_INFO", isSensitiveInfo: () => true } }).status
+            ).toBe(400);
+            expect(
+                classifyArcjetDenial({ reason: { type: "SHIELD" } }).status
+            ).toBe(403);
         });
     });
 });

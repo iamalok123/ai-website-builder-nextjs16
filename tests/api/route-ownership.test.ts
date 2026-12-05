@@ -60,10 +60,14 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-vi.mock("@/lib/arcjet", () => ({
-  aj: { protect: (...args: unknown[]) => mockAjProtect(...args) },
-  warnIfArcjetUnconfigured: vi.fn(),
-}));
+vi.mock("@/lib/arcjet", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/arcjet")>();
+  return {
+    ...actual,
+    aj: { protect: (...args: unknown[]) => mockAjProtect(...args) },
+    warnIfArcjetUnconfigured: vi.fn(),
+  };
+});
 
 vi.mock("@/lib/gemini-client", () => ({
   DEFAULT_GEMINI_MODEL: "gemini-3.6-flash",
@@ -230,9 +234,9 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       userId: "clerk_user_a",
       has: ({ plan }: { plan: string }) => plan === "pro",
     });
-    mockUserFindUnique.mockResolvedValue({ id: "db_user_a", credits: 10, plan: "free" });
-    mockCheckUser.mockResolvedValue({ id: "db_user_a", credits: 40, plan: "pro" });
-    mockWorkspaceFindUnique.mockResolvedValue(null);
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "free" });
+    mockCheckUser.mockResolvedValueOnce({ id: "db_user_a", credits: 40, plan: "pro" });
+    mockWorkspaceFindUnique.mockResolvedValueOnce(null);
 
     const req = new NextRequest("http://localhost/api/improve", {
       method: "POST",
@@ -374,6 +378,87 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       expect(savedPkg.dependencies["fake-hallucinated-zephyre-pkg-xyz"]).toBeUndefined();
     } finally {
       fetchSpy.mockRestore();
+    }
+  });
+
+  it("maps Arcjet sensitive info / prompt injection to 400 and rate limit to 429 cleanly, failing open on errors", async () => {
+    const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
+    const prevKey = process.env.ARCJET_KEY;
+    process.env.ARCJET_KEY = "ajkey_test_mock";
+
+    try {
+      mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+
+      mockAjProtect.mockResolvedValueOnce({
+        isErrored: () => false,
+        isDenied: () => true,
+        reason: {
+          type: "SENSITIVE_INFO",
+          isSensitiveInfo: () => true,
+        },
+      });
+      const sensitiveRes = await genPost(
+        new NextRequest("http://localhost/api/gen-ai-code", {
+          method: "POST",
+          body: JSON.stringify({
+            workspaceId: null,
+            userId: "db_user_a",
+            messages: [{ role: "user", content: "Use AIzaSyExampleSecretKeyValue1234567890" }],
+            fileData: null,
+          }),
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+      expect(sensitiveRes.status).toBe(400);
+      const sensitiveBody = await sensitiveRes.json();
+      expect(sensitiveBody.reason).toBe("SENSITIVE_INFO");
+      expect(sensitiveBody.message).toContain("sensitive information");
+
+      mockAjProtect.mockResolvedValueOnce({
+        isErrored: () => false,
+        isDenied: () => true,
+        reason: {
+          type: "RATE_LIMIT",
+          isRateLimit: () => true,
+        },
+      });
+      const rateRes = await genPost(
+        new NextRequest("http://localhost/api/gen-ai-code", {
+          method: "POST",
+          body: JSON.stringify({
+            workspaceId: null,
+            userId: "db_user_a",
+            messages: [{ role: "user", content: "Build an app" }],
+            fileData: null,
+          }),
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+      expect(rateRes.status).toBe(429);
+
+      // Fail open when Arcjet decision errors or rejects
+      mockAjProtect.mockRejectedValueOnce(new Error("Arcjet timeout"));
+      mockUserFindUnique.mockResolvedValueOnce(null);
+      mockCheckUser.mockResolvedValueOnce(null);
+      const errRes = await genPost(
+        new NextRequest("http://localhost/api/gen-ai-code", {
+          method: "POST",
+          body: JSON.stringify({
+            workspaceId: null,
+            userId: "db_user_a",
+            messages: [{ role: "user", content: "Build an app" }],
+            fileData: null,
+          }),
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+      expect(errRes.status).toBe(404);
+    } finally {
+      if (prevKey === undefined) {
+        delete process.env.ARCJET_KEY;
+      } else {
+        process.env.ARCJET_KEY = prevKey;
+      }
     }
   });
 });

@@ -7,7 +7,7 @@ import { db } from "@/lib/prisma";
 import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
 import type { FileData, Message } from "@/types/workspace";
 import { revalidatePath } from "next/cache";
-import { aj, warnIfArcjetUnconfigured } from "@/lib/arcjet";
+import { aj, classifyArcjetDenial, warnIfArcjetUnconfigured } from "@/lib/arcjet";
 import { validateDependencies } from "@/lib/npm-validator";
 import { resolveAuthorizedUser } from "@/lib/user-sync";
 import { detectWorkspaceStack } from "@/lib/workspace-paths";
@@ -58,22 +58,29 @@ export async function POST(request: NextRequest) {
 
     warnIfArcjetUnconfigured("api/improve");
     if (process.env.ARCJET_KEY) {
-        const arcjetReq = new Request(request.url, {
-            method: request.method,
-            headers: request.headers,
-            body: JSON.stringify(body),
-        });
-        const decision = await aj.protect(arcjetReq, {
-            requested: 1,
-            userId: clerkId,
-            detectPromptInjectionMessage: userRequest,
-            sensitiveInfoValue: userRequest,
-        });
-        if (decision.isDenied()) {
-            return Response.json(
-                { message: decision.reason?.type ?? "Request blocked" },
-                { status: 429 }
-            );
+        try {
+            const arcjetReq = new Request(request.url, {
+                method: request.method,
+                headers: request.headers,
+                body: JSON.stringify(body),
+            });
+            const decision = await aj.protect(arcjetReq, {
+                requested: 1,
+                userId: clerkId,
+                detectPromptInjectionMessage: userRequest,
+                sensitiveInfoValue: userRequest,
+            });
+            if (decision.isErrored?.()) {
+                console.warn("[api/improve] Arcjet errored, failing open:", decision.reason);
+            } else if (decision.isDenied()) {
+                const denial = classifyArcjetDenial(decision);
+                return Response.json(
+                    { message: denial.message, reason: denial.reasonType },
+                    { status: denial.status }
+                );
+            }
+        } catch (err) {
+            console.warn("[api/improve] Arcjet protect threw, failing open:", err);
         }
     }
 

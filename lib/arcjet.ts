@@ -27,6 +27,80 @@ export function warnIfArcjetUnconfigured(context: string): void {
     }
 }
 
+const API_KEY_PATTERN =
+    /^(?:sk-[a-zA-Z0-9_-]{20,}|(?:sk|pk|rk)_(?:live|test)_[a-zA-Z0-9]{16,}|AIza[0-9A-Za-z_-]{30,}|gh[pou]_[a-zA-Z0-9]{30,}|github_pat_[a-zA-Z0-9_]{30,}|e2b_[a-zA-Z0-9]{20,}|xox[baprs]-[a-zA-Z0-9-]{15,}|ajkey_[a-zA-Z0-9]{20,})$/;
+const AWS_KEY_PATTERN = /^AKIA[0-9A-Z]{16}$/;
+
+/**
+ * Custom entity detector for Arcjet `sensitiveInfo`, since Arcjet's native detector
+ * only recognizes EMAIL, PHONE_NUMBER, IP_ADDRESS, and CREDIT_CARD_NUMBER.
+ */
+export function detectSensitiveCredentials(
+    tokens: string[]
+): Array<"API_KEY" | "AWS_SECRET_KEY" | undefined> {
+    const joined = tokens.join("");
+    if (AWS_KEY_PATTERN.test(joined) || tokens.some((t) => AWS_KEY_PATTERN.test(t))) {
+        return ["AWS_SECRET_KEY"];
+    }
+    if (API_KEY_PATTERN.test(joined) || tokens.some((t) => API_KEY_PATTERN.test(t))) {
+        return ["API_KEY"];
+    }
+    return [];
+}
+
+export interface ArcjetDenialResponse {
+    status: number;
+    message: string;
+    reasonType: string;
+}
+
+/**
+ * Maps an Arcjet denial reason into an accurate HTTP status code and user-facing message.
+ */
+export function classifyArcjetDenial(decision: {
+    reason?: {
+        type?: string;
+        isRateLimit?: () => boolean;
+        isPromptInjection?: () => boolean;
+        isSensitiveInfo?: () => boolean;
+    };
+}): ArcjetDenialResponse {
+    const reason = decision.reason;
+    const type = reason?.type ?? "BLOCKED";
+
+    if (reason?.isRateLimit?.() || type === "RATE_LIMIT") {
+        return {
+            status: 429,
+            message: "Too many requests. Please slow down and try again shortly.",
+            reasonType: type,
+        };
+    }
+
+    if (reason?.isPromptInjection?.() || type === "PROMPT_INJECTION") {
+        return {
+            status: 400,
+            message:
+                "Your request looks like a prompt injection attempt and was blocked by security checks.",
+            reasonType: type,
+        };
+    }
+
+    if (reason?.isSensitiveInfo?.() || type === "SENSITIVE_INFO") {
+        return {
+            status: 400,
+            message:
+                "Your message appears to contain sensitive information (such as an API key or card number). Please remove secrets before submitting.",
+            reasonType: type,
+        };
+    }
+
+    return {
+        status: 403,
+        message: "Request blocked by security policy.",
+        reasonType: type,
+    };
+}
+
 export const aj = arcjet({
     key: process.env.ARCJET_KEY || "ajkey_placeholder",
     characteristics: ["userId"],
@@ -55,6 +129,8 @@ export const aj = arcjet({
         sensitiveInfo({
             mode: "LIVE",
             deny: ["CREDIT_CARD_NUMBER", "API_KEY", "AWS_SECRET_KEY"],
+            detect: detectSensitiveCredentials,
+            contextWindowSize: 5,
         }),
     ],
 });

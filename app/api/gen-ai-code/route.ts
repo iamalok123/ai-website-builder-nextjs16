@@ -4,7 +4,7 @@ import { GoogleGenAI } from "@google/genai";
 import { db } from "@/lib/prisma";
 import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
 import type { Message, FileData } from "@/types/workspace";
-import { aj, warnIfArcjetUnconfigured } from "@/lib/arcjet";
+import { aj, classifyArcjetDenial, warnIfArcjetUnconfigured } from "@/lib/arcjet";
 import { revalidatePath } from "next/cache";
 import { parseLlmJson, ensureStandardFiles, applyFileChanges, validateProjectSyntax, type ParsedLlmResponse } from "@/lib/ai-json-parser";
 import { DIAGNOSTIC_FIX_SYSTEM_PROMPT, getSystemPrompt, synthesizeDomainBlueprint, buildSyntaxRepairPrompt } from "@/lib/ai-prompts";
@@ -261,18 +261,25 @@ export async function POST(req: NextRequest) {
     const lastUserMessage = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
     warnIfArcjetUnconfigured("api/gen-ai-code");
     if (process.env.ARCJET_KEY) {
-        const decision = await aj.protect(arcjetReq, {
-            requested: 1,
-            userId: clerkId,
-            detectPromptInjectionMessage: lastUserMessage,
-            sensitiveInfoValue: lastUserMessage,
-        });
+        try {
+            const decision = await aj.protect(arcjetReq, {
+                requested: 1,
+                userId: clerkId,
+                detectPromptInjectionMessage: lastUserMessage,
+                sensitiveInfoValue: lastUserMessage,
+            });
 
-        if (decision.isDenied()) {
-            return Response.json(
-                { message: decision.reason?.type ?? "Request blocked" },
-                { status: 429 }
-            );
+            if (decision.isErrored?.()) {
+                console.warn("[api/gen-ai-code] Arcjet errored, failing open:", decision.reason);
+            } else if (decision.isDenied()) {
+                const denial = classifyArcjetDenial(decision);
+                return Response.json(
+                    { message: denial.message, reason: denial.reasonType },
+                    { status: denial.status }
+                );
+            }
+        } catch (err) {
+            console.warn("[api/gen-ai-code] Arcjet protect threw, failing open:", err);
         }
     }
 

@@ -244,7 +244,8 @@ export function WorkspaceClient({
                     return;
                 }
                 if (res.status === 429) {
-                    toast.error("Too many requests. Please slow down.");
+                    const errData = await res.json().catch(() => null);
+                    toast.error(errData?.message || "Too many requests. Please slow down.");
                     setMessages((prev) => prev.slice(0, -1));
                     return;
                 }
@@ -385,9 +386,18 @@ export function WorkspaceClient({
                 });
 
                 if (res.status === 403) {
-                    toast.error(
-                        "Upgrade to Pro to use Improve with Zephyre Agent."
-                    );
+                    const errData = await res.json().catch(() => null);
+                    const message =
+                        errData?.message && errData.message !== "Upgrade required"
+                            ? errData.message
+                            : "Upgrade to Pro to use Improve with Zephyre Agent.";
+                    toast.error(message);
+                    setMessages((prev) => prev.slice(0, -2));
+                    return;
+                }
+                if (res.status === 429) {
+                    const errData = await res.json().catch(() => null);
+                    toast.error(errData?.message || "Too many requests. Please slow down.");
                     setMessages((prev) => prev.slice(0, -2));
                     return;
                 }
