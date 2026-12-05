@@ -1,6 +1,7 @@
 import * as babelParser from "@babel/parser";
 import { jsonrepair } from "jsonrepair";
 import { STANDARD_VITE_CONFIG, ZEPHYRE_ERROR_BRIDGE_SCRIPT } from "./e2b";
+import { canonicalizeWorkspacePath } from "./workspace-paths";
 
 export interface FilePatch {
     search: string;
@@ -162,32 +163,26 @@ export function normalizeFileChanges(
 ): Record<string, FileChange> {
     const normalized: Record<string, FileChange> = {};
 
+    const cleanEntries: [string, FileChange | { code: string }][] = [];
     for (const [rawPath, fileObj] of Object.entries(files)) {
         if (!fileObj) continue;
         const hasPatches = "patches" in fileObj && Array.isArray(fileObj.patches) && fileObj.patches.length > 0;
         if (typeof fileObj.code !== "string" && !hasPatches) {
             continue;
         }
+        const trimmed = rawPath.trim();
+        cleanEntries.push([trimmed.startsWith("/") ? trimmed : "/" + trimmed, fileObj]);
+    }
 
-        let clean = rawPath.trim();
-        if (!clean.startsWith("/")) clean = "/" + clean;
+    // Process canonical /src/... entries after legacy root aliases so canonical paths always take precedence
+    cleanEntries.sort(([a], [b]) => {
+        const aCanon = canonicalizeWorkspacePath(a) === a ? 1 : 0;
+        const bCanon = canonicalizeWorkspacePath(b) === b ? 1 : 0;
+        return aCanon - bCanon;
+    });
 
-        // Canonicalize root /App.jsx or /App.js -> /src/App.jsx
-        if (clean === "/App.jsx" || clean === "/App.js" || clean === "/App.tsx") {
-            clean = "/src/App.jsx";
-        }
-        // Canonicalize root /components/* -> /src/components/*
-        else if (clean.startsWith("/components/")) {
-            clean = "/src/components/" + clean.slice("/components/".length);
-        }
-        // Canonicalize root /hooks/* -> /src/hooks/*
-        else if (clean.startsWith("/hooks/")) {
-            clean = "/src/hooks/" + clean.slice("/hooks/".length);
-        }
-        // Canonicalize root /lib/* -> /src/lib/*
-        else if (clean.startsWith("/lib/")) {
-            clean = "/src/lib/" + clean.slice("/lib/".length);
-        }
+    for (const [prefixedPath, fileObj] of cleanEntries) {
+        const clean = canonicalizeWorkspacePath(prefixedPath);
 
         if (typeof fileObj.code === "string") {
             let code = fileObj.code;
@@ -208,11 +203,6 @@ export function normalizeFileChanges(
         } else if ("patches" in fileObj && Array.isArray(fileObj.patches)) {
             normalized[clean] = { patches: fileObj.patches };
         }
-    }
-
-    // Strict de-duplication: If /src/App.jsx exists, never allow a lingering /App.jsx
-    if (normalized["/src/App.jsx"] && normalized["/App.jsx"]) {
-        delete normalized["/App.jsx"];
     }
 
     return normalized;
@@ -246,13 +236,7 @@ export function applyFileChanges(
 
     for (const [rawPath, change] of Object.entries(incomingChanges)) {
         if (!change) continue;
-        let cleanPath = rawPath.trim();
-        if (!cleanPath.startsWith("/")) cleanPath = "/" + cleanPath;
-
-        if (cleanPath === "/App.jsx" || cleanPath === "/App.js") cleanPath = "/src/App.jsx";
-        else if (cleanPath.startsWith("/components/")) cleanPath = "/src/components/" + cleanPath.slice("/components/".length);
-        else if (cleanPath.startsWith("/hooks/")) cleanPath = "/src/hooks/" + cleanPath.slice("/hooks/".length);
-        else if (cleanPath.startsWith("/lib/")) cleanPath = "/src/lib/" + cleanPath.slice("/lib/".length);
+        const cleanPath = canonicalizeWorkspacePath(rawPath);
 
         // Case 1: Full code replacement or brand new file
         if (typeof change.code === "string") {
@@ -1273,13 +1257,29 @@ export default function App() {
         delete updatedFiles["/App.jsx"];
     }
 
-    // Ensure package.json
-    const backendDeps = hasServerJs ? { express: "^4.21.2", cors: "^2.8.5" } : {};
+    // Ensure package.json exists and stays synchronized with newly added dependencies
+    const backendDeps: Record<string, string> = hasServerJs ? { express: "^4.21.2", cors: "^2.8.5" } : {};
     const devScript = hasServerJs
         ? "PORT=3001 node server.js & vite --host 0.0.0.0 --port 3000"
         : "vite --host 0.0.0.0 --port 3000";
 
+    const coreDeps: Record<string, string> = {
+        react: "^19.0.0",
+        "react-dom": "^19.0.0",
+        "lucide-react": "^1.16.0",
+        clsx: "^2.1.1",
+        "tailwind-merge": "^3.0.0",
+    };
+
+    let syncedDeps: Record<string, string> = { ...dependencies };
+
     if (!updatedFiles["/package.json"]) {
+        const mergedPackageDeps = {
+            ...coreDeps,
+            ...backendDeps,
+            ...dependencies,
+        };
+        syncedDeps = { ...mergedPackageDeps };
         updatedFiles["/package.json"] = {
             code: JSON.stringify(
                 {
@@ -1291,15 +1291,7 @@ export default function App() {
                         build: "vite build",
                         start: "node server.js",
                     },
-                    dependencies: {
-                        react: "^19.0.0",
-                        "react-dom": "^19.0.0",
-                        "lucide-react": "^1.16.0",
-                        clsx: "^2.1.1",
-                        "tailwind-merge": "^3.0.0",
-                        ...backendDeps,
-                        ...dependencies,
-                    },
+                    dependencies: mergedPackageDeps,
                     devDependencies: {
                         "@vitejs/plugin-react": "^4.3.4",
                         vite: "^6.0.0",
@@ -1309,6 +1301,58 @@ export default function App() {
                 2
             ),
         };
+    } else {
+        try {
+            const existingPkg = JSON.parse(updatedFiles["/package.json"].code) as {
+                type?: string;
+                scripts?: Record<string, string>;
+                dependencies?: Record<string, string>;
+                devDependencies?: Record<string, string>;
+            };
+            if (existingPkg && typeof existingPkg === "object" && !Array.isArray(existingPkg)) {
+                const currentPkgDeps =
+                    existingPkg.dependencies && typeof existingPkg.dependencies === "object"
+                        ? existingPkg.dependencies
+                        : {};
+                const requiredAdditions: Record<string, string> = {
+                    ...backendDeps,
+                    ...dependencies,
+                };
+                const nextPkgDeps: Record<string, string> = {
+                    ...coreDeps,
+                    ...currentPkgDeps,
+                    ...requiredAdditions,
+                };
+
+                const depsChanged = Object.keys(nextPkgDeps).some(
+                    (key) => currentPkgDeps[key] !== nextPkgDeps[key]
+                );
+                const scriptsObj =
+                    existingPkg.scripts && typeof existingPkg.scripts === "object"
+                        ? existingPkg.scripts
+                        : {};
+                const needsBackendDevScript =
+                    hasServerJs && (!scriptsObj.dev || !scriptsObj.dev.includes("server."));
+                const needsTypeModule = existingPkg.type !== "module";
+
+                if (depsChanged || needsBackendDevScript || needsTypeModule) {
+                    existingPkg.type = "module";
+                    existingPkg.scripts = {
+                        ...scriptsObj,
+                        dev: needsBackendDevScript ? devScript : (scriptsObj.dev || devScript),
+                        build: scriptsObj.build || "vite build",
+                        ...(hasServerJs ? { start: scriptsObj.start || "node server.js" } : {}),
+                    };
+                    existingPkg.dependencies = nextPkgDeps;
+                    updatedFiles["/package.json"] = {
+                        code: JSON.stringify(existingPkg, null, 2),
+                    };
+                }
+                syncedDeps = { ...nextPkgDeps };
+            }
+        } catch {
+            // Leave malformed package.json untouched so validateProjectSyntax flags and repairs it
+        }
     }
 
     // 1. Repair truncated code in all JS/JSX files
@@ -1389,5 +1433,5 @@ export default function App() {
         }
     }
 
-    return { files: updatedFiles, dependencies };
+    return { files: updatedFiles, dependencies: syncedDeps };
 }

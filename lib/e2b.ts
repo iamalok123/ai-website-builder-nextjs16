@@ -1,23 +1,9 @@
 import { NotFoundError, Sandbox, SandboxNotFoundError } from "e2b";
 import type { FileData } from "@/types/workspace";
+import { sanitizeSandboxPath } from "@/lib/security";
+import { canonicalizeWorkspacePath, toSandboxRelativePath } from "@/lib/workspace-paths";
 
-/**
- * Sanitizes a file path intended for container writing:
- * - Prevents directory traversal (../)
- * - Blocks null bytes and shell control characters
- * - Normalizes to relative path
- */
-export function sanitizeSandboxPath(rawPath: string): string | null {
-    if (!rawPath || typeof rawPath !== "string") return null;
-    const clean = rawPath.trim().replace(/^\/+/, "");
-    if (clean.includes("\0") || clean.includes("..") || clean.includes("\\")) {
-        return null;
-    }
-    if (!/^[a-zA-Z0-9_\-\.\/]+$/.test(clean)) {
-        return null;
-    }
-    return clean;
-}
+export { sanitizeSandboxPath };
 
 export const E2B_SANDBOX_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes default idle timeout
 
@@ -1033,10 +1019,18 @@ export async function writeFilesToSandbox(
     const rawFiles = fileData.files ?? {};
     const stack = detectStack(rawFiles);
 
-    // Normalize paths and store unique file contents
+    // Normalize paths and store unique file contents (canonical /src/... takes precedence over legacy root aliases)
     const normalizedFiles: Record<string, string> = {};
-    for (const [rawPath, fileObj] of Object.entries(rawFiles)) {
-        const cleanPath = rawPath.startsWith("/") ? rawPath.slice(1) : rawPath;
+    const rawEntries = Object.entries(rawFiles).sort(([a], [b]) => {
+        const cleanA = a.trim().startsWith("/") ? a.trim() : "/" + a.trim();
+        const cleanB = b.trim().startsWith("/") ? b.trim() : "/" + b.trim();
+        const aCanon = canonicalizeWorkspacePath(cleanA) === cleanA ? 1 : 0;
+        const bCanon = canonicalizeWorkspacePath(cleanB) === cleanB ? 1 : 0;
+        return aCanon - bCanon;
+    });
+
+    for (const [rawPath, fileObj] of rawEntries) {
+        const cleanPath = toSandboxRelativePath(rawPath);
         let code = fileObj?.code ?? "";
         if (cleanPath.endsWith(".jsx") || cleanPath.endsWith(".tsx") || cleanPath.endsWith(".js") || cleanPath.endsWith(".ts")) {
             // Clean up accidental LLM escape artifacts in JSX code (e.g. `\ />` or `\ >`)
@@ -1049,24 +1043,6 @@ export async function writeFilesToSandbox(
     }
 
     if (stack === "react-node") {
-        // Strict de-duplication: Canonicalize App.jsx into src/App.jsx
-        if (normalizedFiles["App.jsx"]) {
-            if (!normalizedFiles["src/App.jsx"]) {
-                normalizedFiles["src/App.jsx"] = normalizeClientApiUrls(normalizedFiles["App.jsx"]);
-            }
-            delete normalizedFiles["App.jsx"];
-        }
-
-        // Canonicalize root components/* into src/components/*
-        for (const path of Object.keys(normalizedFiles)) {
-            if (path.startsWith("components/")) {
-                const newPath = "src/" + path;
-                if (!normalizedFiles[newPath]) {
-                    normalizedFiles[newPath] = normalizeClientApiUrls(normalizedFiles[path]);
-                }
-                delete normalizedFiles[path];
-            }
-        }
 
         // Strictly enforce allowedHosts: true, polling, database.json ignore, and HMR in vite.config
         let hasViteConfig = false;

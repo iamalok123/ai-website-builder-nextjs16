@@ -15,6 +15,7 @@ import {
     buildViteSupervisorCommand,
 } from "@/lib/e2b";
 import { sanitizeSandboxPath } from "@/lib/security";
+import { toSandboxRelativePath } from "@/lib/workspace-paths";
 import type { FileData } from "@/types/workspace";
 
 export const dynamic = "force-dynamic";
@@ -154,9 +155,7 @@ export async function POST(req: NextRequest) {
             let serverIsCjs = false;
 
             for (const [rawPath, fileObj] of Object.entries(filesToSync)) {
-                let cleanPath = rawPath.startsWith("/") ? rawPath.slice(1) : rawPath;
-                if (cleanPath === "App.jsx" || cleanPath === "App.js") cleanPath = "src/App.jsx";
-                else if (cleanPath.startsWith("components/")) cleanPath = `src/${cleanPath}`;
+                const cleanPath = toSandboxRelativePath(rawPath);
 
                 let codeToWrite = fileObj?.code ?? "";
                 if (cleanPath.endsWith(".jsx") || cleanPath.endsWith(".tsx") || cleanPath.endsWith(".js") || cleanPath.endsWith(".ts")) {

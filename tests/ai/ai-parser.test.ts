@@ -7,6 +7,10 @@ import {
   validateProjectSyntax,
   isJsSyntaxValid,
 } from "@/lib/ai-json-parser";
+import {
+  canonicalizeWorkspacePath,
+  toSandboxRelativePath,
+} from "@/lib/workspace-paths";
 
 describe("AI Code Generation & LLM JSON Parser", () => {
   it("should parse pure valid JSON cleanly and canonicalize /App.jsx to /src/App.jsx", () => {
@@ -278,5 +282,85 @@ export default function App() {
     expect(parsed.files["/src/components/Card.jsx"]).toBeDefined();
     expect(parsed.files["/src/App.jsx"]).toBeDefined();
     expect(isJsSyntaxValid(parsed.files["/src/App.jsx"].code ?? "", "/src/App.jsx")).toBe(true);
+  });
+
+  it("should canonicalize workspace and sandbox paths consistently", () => {
+    expect(canonicalizeWorkspacePath("App.jsx")).toBe("/src/App.jsx");
+    expect(canonicalizeWorkspacePath("/App.tsx")).toBe("/src/App.jsx");
+    expect(canonicalizeWorkspacePath("/components/Nav.jsx")).toBe("/src/components/Nav.jsx");
+    expect(canonicalizeWorkspacePath("hooks/useAuth.js")).toBe("/src/hooks/useAuth.js");
+    expect(canonicalizeWorkspacePath("/lib/api.js")).toBe("/src/lib/api.js");
+    expect(canonicalizeWorkspacePath("package.json")).toBe("/package.json");
+
+    expect(toSandboxRelativePath("/App.jsx")).toBe("src/App.jsx");
+    expect(toSandboxRelativePath("/components/Card.jsx")).toBe("src/components/Card.jsx");
+    expect(toSandboxRelativePath("/package.json")).toBe("package.json");
+  });
+
+  it("should merge newly added dependencies and server deps into existing /package.json on follow-up turns", () => {
+    const existingPkg = JSON.stringify(
+      {
+        name: "zephyre-app",
+        version: "1.0.0",
+        type: "module",
+        scripts: { dev: "vite --host 0.0.0.0 --port 3000" },
+        dependencies: {
+          react: "^19.0.0",
+          "react-dom": "^19.0.0",
+          "lucide-react": "^1.16.0",
+          clsx: "^2.1.1",
+          "tailwind-merge": "^3.0.0",
+        },
+      },
+      null,
+      2
+    );
+
+    const { files, dependencies } = ensureStandardFiles(
+      {
+        "/src/App.jsx": { code: "export default function App() { return <main />; }" },
+        "/server.js": { code: "import express from 'express'; const app = express();" },
+        "/package.json": { code: existingPkg },
+      },
+      { recharts: "^2.15.0" },
+      "Analytics Dashboard"
+    );
+
+    const updatedPkg = JSON.parse(files["/package.json"].code);
+    expect(updatedPkg.dependencies.recharts).toBe("^2.15.0");
+    expect(updatedPkg.dependencies.express).toBe("^4.21.2");
+    expect(updatedPkg.dependencies.cors).toBe("^2.8.5");
+    expect(updatedPkg.scripts.dev).toContain("server.js");
+    expect(dependencies.recharts).toBe("^2.15.0");
+    expect(dependencies.express).toBe("^4.21.2");
+  });
+
+  it("should keep existing /package.json untouched when no dependency or script changes are needed", () => {
+    const customFormattingPkg = `{"name":"zephyre-app","type":"module","scripts":{"dev":"vite --host 0.0.0.0 --port 3000"},"dependencies":{"react":"^19.0.0","react-dom":"^19.0.0","lucide-react":"^1.16.0","clsx":"^2.1.1","tailwind-merge":"^3.0.0"}}`;
+    const { files } = ensureStandardFiles(
+      {
+        "/src/App.jsx": { code: "export default function App() { return <div />; }" },
+        "/package.json": { code: customFormattingPkg },
+      },
+      {},
+      "Unchanged App"
+    );
+
+    expect(files["/package.json"].code).toBe(customFormattingPkg);
+  });
+
+  it("should leave malformed /package.json untouched so syntax validation flags it", () => {
+    const brokenPkg = "{ invalid json";
+    const { files } = ensureStandardFiles(
+      {
+        "/src/App.jsx": { code: "export default function App() { return <div />; }" },
+        "/package.json": { code: brokenPkg },
+      },
+      { recharts: "^2.15.0" },
+      "Broken Pkg App"
+    );
+
+    expect(files["/package.json"].code).toBe(brokenPkg);
+    expect(validateProjectSyntax(files).some((e) => e.path === "/package.json")).toBe(true);
   });
 });
