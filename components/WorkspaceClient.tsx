@@ -116,6 +116,7 @@ export function WorkspaceClient({
     // AbortController refs — used to cancel in-flight streams
     const generateAbortRef = useRef<AbortController | null>(null);
     const improveAbortRef = useRef<AbortController | null>(null);
+    const userStoppedRef = useRef(false);
 
     // Track whether fileData was modified manually by the user (prevents auto-save spam on mount)
     const isManualEditRef = useRef(false);
@@ -216,23 +217,42 @@ export function WorkspaceClient({
             setIsGenerating(true);
             setStatusLog([{ label: "Thinking…", status: "running" }]);
 
-            // Create a fresh AbortController for this request
+            // Flush any pending manual editor changes so Postgres stays authoritative before generating
+            if (currentWorkspaceId && isManualEditRef.current && fileDataRef.current) {
+                await updateWorkspaceFileData(currentWorkspaceId, userId, fileDataRef.current).catch(() => {});
+                isManualEditRef.current = false;
+            }
+
+            // Create a fresh AbortController and requestId for mobile recovery & stop tracking
+            const requestId =
+                typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                    ? crypto.randomUUID()
+                    : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+            userStoppedRef.current = false;
             const abortController = new AbortController();
             generateAbortRef.current = abortController;
 
             try {
-                const conversationHistory = [...currentMessages, userMessage];
+                const payload = currentWorkspaceId
+                    ? {
+                          workspaceId: currentWorkspaceId,
+                          userId,
+                          requestId,
+                          message: userMessage,
+                      }
+                    : {
+                          workspaceId: null,
+                          userId,
+                          requestId,
+                          messages: [...currentMessages, userMessage],
+                          fileData: fileDataRef.current,
+                      };
 
                 const res = await fetch("/api/gen-ai-code", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     signal: abortController.signal,
-                    body: JSON.stringify({
-                        workspaceId: currentWorkspaceId,
-                        userId,
-                        messages: conversationHistory,
-                        fileData: fileDataRef.current,
-                    }),
+                    body: JSON.stringify(payload),
                 });
 
                 if (res.status === 402) {
@@ -322,6 +342,29 @@ export function WorkspaceClient({
                     if (streamErr instanceof Error && streamErr.name === "AbortError") {
                         throw streamErr;
                     }
+                    // Mobile connection dropped mid-stream: check if the server already saved this requestId
+                    if (currentWorkspaceId && !userStoppedRef.current) {
+                        try {
+                            const recRes = await fetch(`/api/workspace/${encodeURIComponent(currentWorkspaceId)}`, {
+                                cache: "no-store",
+                            });
+                            if (recRes.ok) {
+                                const recData = await recRes.json();
+                                if (recData?.workspace?.activeRequestId === requestId) {
+                                    isManualEditRef.current = false;
+                                    setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
+                                    setFileData(parseFileData(recData.workspace.fileData));
+                                    if (typeof recData.credits === "number") {
+                                        setCredits(recData.credits);
+                                    }
+                                    toast.success("Reconnected — your changes were saved.");
+                                    return;
+                                }
+                            }
+                        } catch {
+                            // Fall through to standard error recovery message
+                        }
+                    }
                     console.error("Stream reading error:", streamErr);
                     toast.error("Connection lost, please try again");
                     setMessages((prev) => prev.slice(0, -1));
@@ -369,6 +412,16 @@ export function WorkspaceClient({
                 { role: "assistant", content: "" }, // placeholder, updated live
             ]);
 
+            if (isManualEditRef.current) {
+                await updateWorkspaceFileData(workspaceIdRef.current, userId, currentFileData).catch(() => {});
+                isManualEditRef.current = false;
+            }
+
+            const requestId =
+                typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                    ? crypto.randomUUID()
+                    : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+            userStoppedRef.current = false;
             // Create a fresh AbortController for this request
             const abortController = new AbortController();
             improveAbortRef.current = abortController;
@@ -381,8 +434,8 @@ export function WorkspaceClient({
                     body: JSON.stringify({
                         userId,
                         workspaceId: workspaceIdRef.current,
+                        requestId,
                         userRequest,
-                        fileData: currentFileData,
                     }),
                 });
 
@@ -491,6 +544,26 @@ export function WorkspaceClient({
                     if (streamErr instanceof Error && streamErr.name === "AbortError") {
                         throw streamErr;
                     }
+                    if (workspaceIdRef.current && !userStoppedRef.current) {
+                        try {
+                            const recRes = await fetch(`/api/workspace/${encodeURIComponent(workspaceIdRef.current)}`, {
+                                cache: "no-store",
+                            });
+                            if (recRes.ok) {
+                                const recData = await recRes.json();
+                                if (recData?.workspace?.activeRequestId === requestId) {
+                                    isManualEditRef.current = false;
+                                    setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
+                                    setFileData(parseFileData(recData.workspace.fileData));
+                                    if (typeof recData.credits === "number") {
+                                        setCredits(recData.credits);
+                                    }
+                                    toast.success("Reconnected — improvements were saved.");
+                                    return;
+                                }
+                            }
+                        } catch {}
+                    }
                     console.error("Stream reading error:", streamErr);
                     toast.error("Connection lost, please try again");
                     setMessages((prev) => prev.slice(0, -2));
@@ -515,6 +588,7 @@ export function WorkspaceClient({
 
     // Cancel whichever stream is currently in-flight
     const handleStop = useCallback(() => {
+        userStoppedRef.current = true;
         generateAbortRef.current?.abort();
         improveAbortRef.current?.abort();
     }, []);

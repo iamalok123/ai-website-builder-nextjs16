@@ -484,6 +484,7 @@ export async function streamGeminiWithFallback(
             }
         } catch (err: unknown) {
             lastError = err;
+            if (externalSignal?.aborted) throw err;
             const classified = classifyGeminiError(err);
             console.warn(`[gen-ai-code] Unary fallback ${model} failed (${classified.kind}).`);
             if (!classified.isRetryable) throw err;
@@ -498,6 +499,7 @@ export interface GenerateWithFallbackOptions {
     preferredModel?: string | null;
     contents: GenerateContentParameters["contents"];
     config: Omit<GenerateContentConfig, "abortSignal">;
+    externalSignal?: AbortSignal;
     timeoutMs?: number;
     retryDelayMs?: number;
 }
@@ -514,6 +516,7 @@ export async function generateGeminiContentWithFallback(
         preferredModel,
         contents,
         config,
+        externalSignal,
         timeoutMs = 45000,
         retryDelayMs = 350,
     } = options;
@@ -528,12 +531,16 @@ export async function generateGeminiContentWithFallback(
     let lastError: unknown;
 
     for (const model of candidates) {
+        if (externalSignal?.aborted) {
+            throw new Error("Request aborted");
+        }
         try {
             const response = await client.generateContent({
                 model,
                 contents,
                 config: {
                     ...config,
+                    ...(externalSignal ? { abortSignal: externalSignal } : {}),
                     httpOptions: {
                         ...(config.httpOptions || {}),
                         timeout: timeoutMs,
@@ -546,6 +553,7 @@ export async function generateGeminiContentWithFallback(
             };
         } catch (err: unknown) {
             lastError = err;
+            if (externalSignal?.aborted) throw err;
             const classified = classifyGeminiError(err);
             if (!classified.isRetryable) throw err;
             console.warn(`[gen-ai-code] Repair call on ${model} failed (${classified.kind}), falling back...`);

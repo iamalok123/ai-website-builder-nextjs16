@@ -49,14 +49,15 @@ export async function POST(request: NextRequest) {
         return Response.json({ message: "Unauthorized" }, { status: 401 });
 
     const body = await request.json();
-    const { userId, workspaceId, userRequest, fileData } = body as {
+    const { userId, workspaceId, userRequest, requestId, fileData: bodyFileData } = body as {
         userId: string;
         workspaceId: string;
         userRequest: string; // what the user wants improved
-        fileData: FileData;
+        requestId?: string;
+        fileData?: FileData;
     };
 
-    if (!userId || !workspaceId || !userRequest?.trim() || !fileData?.files) {
+    if (!userId || !workspaceId || !userRequest?.trim()) {
         return Response.json({ message: "Missing required request fields" }, { status: 400 });
     }
 
@@ -66,7 +67,7 @@ export async function POST(request: NextRequest) {
             const arcjetReq = new Request(request.url, {
                 method: request.method,
                 headers: request.headers,
-                body: JSON.stringify(body),
+                body: JSON.stringify({ userId, workspaceId, userRequest }),
             });
             const decision = await aj.protect(arcjetReq, {
                 requested: 1,
@@ -99,15 +100,36 @@ export async function POST(request: NextRequest) {
     if (user.plan !== "pro")
         return Response.json({ message: "Upgrade required" }, { status: 403 });
 
-    if (user.credits < CREDIT_COST_PER_GENERATION)
-        return Response.json({ message: "Insufficient credits" }, { status: 402 });
-
     const existingWorkspace = await db.workspace.findUnique({
         where: { id_userId: { id: workspaceId, userId } },
-        select: { id: true, messages: true },
+        select: { id: true, messages: true, fileData: true },
     });
     if (!existingWorkspace) {
         return Response.json({ message: "Workspace not found" }, { status: 404 });
+    }
+
+    const fileData =
+        ((existingWorkspace.fileData ?? null) as FileData | null) ?? bodyFileData;
+    if (!fileData?.files) {
+        return Response.json({ message: "Missing workspace files" }, { status: 400 });
+    }
+
+    if (user.credits < CREDIT_COST_PER_GENERATION)
+        return Response.json({ message: "Insufficient credits" }, { status: 402 });
+
+    // Atomically lock 1 credit up front before starting the Cline agent
+    const lockResult = await db.user.updateMany({
+        where: {
+            id: userId,
+            clerkId,
+            credits: { gte: CREDIT_COST_PER_GENERATION },
+        },
+        data: {
+            credits: { decrement: CREDIT_COST_PER_GENERATION },
+        },
+    });
+    if (lockResult.count === 0) {
+        return Response.json({ message: "Insufficient credits" }, { status: 402 });
     }
 
     // ── Build the agent ────────────────────────────────────────────────────────
@@ -299,6 +321,13 @@ RULES:
                 return agent;
             };
 
+            let creditCommitted = false;
+            let activeAgent: Agent | null = null;
+            const handleAbort = () => {
+                activeAgent?.abort?.("Client aborted improve request");
+            };
+            request.signal.addEventListener("abort", handleAbort, { once: true });
+
             try {
                 const candidateModels = getImproveCandidateModels(
                     process.env.GEMINI_IMPROVE_MODEL,
@@ -307,8 +336,12 @@ RULES:
                 let result: Awaited<ReturnType<Agent["run"]>> | null = null;
 
                 for (let idx = 0; idx < candidateModels.length; idx++) {
+                    if (request.signal.aborted) {
+                        return;
+                    }
                     const candidateModel = candidateModels[idx];
                     const agent = createImproveAgent(candidateModel);
+                    activeAgent = agent;
 
                     enqueue(
                         sseEvent("status", {
@@ -321,12 +354,18 @@ RULES:
 
                     try {
                         const runResult = await agent.run(userRequest);
+                        if (request.signal.aborted) {
+                            return;
+                        }
                         if (runResult.status === "failed") {
                             throw new Error(runResult.error?.message ?? "Agent run failed");
                         }
                         result = runResult;
                         break;
                     } catch (agentErr: unknown) {
+                        if (request.signal.aborted) {
+                            return;
+                        }
                         const classified = classifyGeminiError(agentErr);
                         if (
                             hasAppliedPatches ||
@@ -344,7 +383,8 @@ RULES:
                     }
                 }
 
-                if (!result) {
+                if (request.signal.aborted || !result) {
+                    if (request.signal.aborted) return;
                     throw new Error("Agent failed across all Gemini candidate models.");
                 }
 
@@ -426,6 +466,7 @@ RULES:
                                 maxOutputTokens: 65536,
                                 responseMimeType: "application/json",
                             },
+                            externalSignal: request.signal,
                         });
                         if (repairResult.text?.trim()) {
                             const repairedParsed = parseLlmJson(repairResult.text);
@@ -465,7 +506,11 @@ RULES:
                     );
                 }
 
-                // ── Deduct credit + save to DB ────────────────────────────────────
+                if (request.signal.aborted) {
+                    return;
+                }
+
+                // ── Save updated workspace (credit already locked up front) ──────
 
                 const summaryText = finalSummary || result.outputText || "Updated workspace files.";
                 const rawExistingMessages = Array.isArray(existingWorkspace.messages)
@@ -492,26 +537,17 @@ RULES:
                     title: fileData.title,
                 };
 
-                await db.$transaction([
-                    db.workspace.update({
-                        where: { id_userId: { id: workspaceId, userId } },
-                        data: {
-                            messages: updatedMessages as never,
-                            firstPrompt: messageMeta.firstPrompt,
-                            messageCount: messageMeta.messageCount,
-                            fileData: newFileData as never,
-                        },
-                    }),
-                    db.user.updateMany({
-                        where: {
-                            id: userId,
-                            credits: { gte: CREDIT_COST_PER_GENERATION },
-                        },
-                        data: {
-                            credits: { decrement: CREDIT_COST_PER_GENERATION },
-                        },
-                    }),
-                ]);
+                await db.workspace.update({
+                    where: { id_userId: { id: workspaceId, userId } },
+                    data: {
+                        messages: updatedMessages as never,
+                        firstPrompt: messageMeta.firstPrompt,
+                        messageCount: messageMeta.messageCount,
+                        activeRequestId: requestId ?? null,
+                        fileData: newFileData as never,
+                    },
+                });
+                creditCommitted = true;
 
                 const updatedUser = await db.user.findUnique({
                     where: { id: userId },
@@ -530,10 +566,14 @@ RULES:
                     sseEvent("done", {
                         fileData: newFileData,
                         summary: summaryText,
-                        creditsRemaining: updatedUser?.credits ?? 0,
+                        creditsRemaining: updatedUser?.credits ?? Math.max(0, user.credits - CREDIT_COST_PER_GENERATION),
                     })
                 );
             } catch (err: unknown) {
+                if (request.signal.aborted) {
+                    console.info("[improve] Request aborted by client; skipping save and refunding credit.");
+                    return;
+                }
                 console.error("[improve] error:", err);
 
                 const classified = classifyGeminiError(err);
@@ -550,6 +590,15 @@ RULES:
                     })
                 );
             } finally {
+                request.signal.removeEventListener("abort", handleAbort);
+                if (!creditCommitted) {
+                    await db.user.updateMany({
+                        where: { id: userId, clerkId },
+                        data: { credits: { increment: CREDIT_COST_PER_GENERATION } },
+                    }).catch((refundErr) => {
+                        console.error("[improve] Credit refund failed:", refundErr);
+                    });
+                }
                 clearInterval(pingInterval);
                 closeStream();
             }

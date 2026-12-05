@@ -11,7 +11,9 @@ const mockStartSandboxApp = vi.fn();
 const mockUserFindUnique = vi.fn();
 const mockUserUpdateMany = vi.fn();
 const mockWorkspaceFindUnique = vi.fn();
+const mockWorkspaceFindFirst = vi.fn();
 const mockWorkspaceUpdate = vi.fn();
+const mockWorkspaceCreate = vi.fn();
 const mockTransaction = vi.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops));
 const mockStreamGemini = vi.fn();
 const mockCheckUser = vi.fn();
@@ -55,7 +57,9 @@ vi.mock("@/lib/prisma", () => ({
     },
     workspace: {
       findUnique: (...args: unknown[]) => mockWorkspaceFindUnique(...args),
+      findFirst: (...args: unknown[]) => mockWorkspaceFindFirst(...args),
       update: (...args: unknown[]) => mockWorkspaceUpdate(...args),
+      create: (...args: unknown[]) => mockWorkspaceCreate(...args),
     },
   },
 }));
@@ -86,6 +90,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockAjProtect.mockResolvedValue({ isDenied: () => false });
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
   });
 
   it("blocks cross-user sandbox access with 403 and sets HttpOnly proxy cookie without leaking token in JSON", async () => {
@@ -460,5 +465,92 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
         process.env.ARCJET_KEY = prevKey;
       }
     }
+  });
+
+  it("enforces atomic credit lock, refunds reserved credit on client abort, and loads authoritative workspace state from Postgres", async () => {
+    const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
+    const { GET: getWorkspace } = await import("@/app/api/workspace/[id]/route");
+
+    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+
+    // 1. Atomic credit lock rejection when updateMany decrements 0 rows
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 1, plan: "free" });
+    mockUserUpdateMany.mockResolvedValueOnce({ count: 0 });
+    const raceRes = await genPost(
+      new NextRequest("http://localhost/api/gen-ai-code", {
+        method: "POST",
+        body: JSON.stringify({
+          workspaceId: null,
+          userId: "db_user_a",
+          messages: [{ role: "user", content: "Build race app" }],
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(raceRes.status).toBe(402);
+    expect(mockStreamGemini).not.toHaveBeenCalled();
+
+    // 2. Client abort skips workspace save and refunds reserved credit, while passing externalSignal & loading server files/messages
+    const abortController = new AbortController();
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 5, plan: "free" });
+    mockWorkspaceFindUnique.mockResolvedValueOnce({
+      id: "ws_auth_1",
+      messages: [{ role: "user", content: "Create tracker" }],
+      fileData: {
+        title: "Tracker",
+        dependencies: {},
+        files: { "/src/App.jsx": { code: "export default function App() { return <main />; }" } },
+      },
+    });
+    mockUserUpdateMany
+      .mockResolvedValueOnce({ count: 1 }) // reserve
+      .mockResolvedValueOnce({ count: 1 }); // refund
+
+    mockStreamGemini.mockImplementationOnce(async (opts: { externalSignal?: AbortSignal }) => {
+      expect(opts.externalSignal).toBeDefined();
+      abortController.abort();
+      throw new Error("Request aborted");
+    });
+
+    const abortRes = await genPost(
+      new NextRequest("http://localhost/api/gen-ai-code", {
+        method: "POST",
+        signal: abortController.signal,
+        body: JSON.stringify({
+          workspaceId: "ws_auth_1",
+          userId: "db_user_a",
+          requestId: "req-abort-1",
+          message: { role: "user", content: "Add dark mode" },
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(abortRes.status).toBe(200);
+    await abortRes.text();
+    expect(mockWorkspaceUpdate).not.toHaveBeenCalled();
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { credits: { increment: 1 } },
+      })
+    );
+
+    // 3. GET /api/workspace/[id] returns saved state + activeRequestId cleanly when owned
+    mockWorkspaceFindFirst.mockResolvedValueOnce({
+      id: "ws_auth_1",
+      title: "Tracker",
+      messages: [{ role: "user", content: "Create tracker" }],
+      fileData: { files: {}, dependencies: {} },
+      sandboxId: "sb_1",
+      activeRequestId: "req-saved-1",
+      user: { credits: 4, plan: "free" },
+    });
+    const recRes = await getWorkspace(
+      new NextRequest("http://localhost/api/workspace/ws_auth_1"),
+      { params: Promise.resolve({ id: "ws_auth_1" }) }
+    );
+    expect(recRes.status).toBe(200);
+    const recJson = await recRes.json();
+    expect(recJson.workspace.activeRequestId).toBe("req-saved-1");
+    expect(recJson.credits).toBe(4);
   });
 });

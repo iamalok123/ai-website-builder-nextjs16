@@ -237,32 +237,75 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { workspaceId, userId, messages, fileData } = body as {
+    const { workspaceId, userId, requestId, message, messages, fileData } = body as {
         workspaceId: string | null;
         userId: string;
-        messages: Message[];
-        fileData: FileData | null;
+        requestId?: string;
+        message?: Message;
+        messages?: Message[];
+        fileData?: FileData | null;
     };
 
-    if (!messages?.length) {
+    const hasIncomingMessage =
+        Boolean(message && typeof message.content === "string" && message.content.trim()) ||
+        Boolean(messages?.length);
+    if (!hasIncomingMessage) {
         return Response.json({ message: "No messages provided" }, { status: 400 });
     }
     if (!userId || typeof userId !== "string") {
         return Response.json({ message: "Invalid user ID" }, { status: 400 });
     }
 
+    // ── Load authoritative workspace before Arcjet / credit reservation ───────
+    let existingWorkspace: {
+        id: string;
+        messages: unknown;
+        fileData: unknown;
+    } | null = null;
 
+    if (workspaceId) {
+        existingWorkspace = await db.workspace.findUnique({
+            where: { id_userId: { id: workspaceId, userId } },
+            select: { id: true, messages: true, fileData: true },
+        });
+    }
+
+    let authoritativeMessages: Message[] = [];
+    if (message && existingWorkspace) {
+        const storedMsgs = Array.isArray(existingWorkspace.messages)
+            ? (existingWorkspace.messages as unknown[]).filter(
+                  (m): m is Message =>
+                      typeof m === "object" &&
+                      m !== null &&
+                      "role" in m &&
+                      "content" in m &&
+                      typeof (m as { content?: unknown }).content === "string"
+              )
+            : [];
+        authoritativeMessages = [...storedMsgs, message];
+    } else if (Array.isArray(messages) && messages.length > 0) {
+        authoritativeMessages = messages;
+    } else if (message) {
+        authoritativeMessages = [message];
+    }
+
+    const effectiveFileData =
+        ((existingWorkspace?.fileData ?? null) as FileData | null) ?? fileData ?? null;
 
     // ── Arcjet: rate limit, prompt injection, sensitive info ──────────────────
-    // detectPromptInjectionMessage requires the actual user text to inspect.
+    const lastUserMessage =
+        [...authoritativeMessages].reverse().find((m) => m.role === "user")?.content ?? "";
 
     const arcjetReq = new Request(req.url, {
         method: req.method,
         headers: req.headers,
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+            workspaceId,
+            userId,
+            message: lastUserMessage,
+        }),
     });
 
-    const lastUserMessage = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
     warnIfArcjetUnconfigured("api/gen-ai-code");
     if (process.env.ARCJET_KEY) {
         try {
@@ -287,25 +330,30 @@ export async function POST(req: NextRequest) {
         }
     }
 
-
-
-
     const user = await resolveAuthorizedUser(clerkId, userId, has);
-
-    if (!user)
+    if (!user) {
         return Response.json({ message: "User not found" }, { status: 404 });
+    }
+    if (workspaceId && !existingWorkspace) {
+        return Response.json({ message: "Workspace not found" }, { status: 404 });
+    }
     if (user.credits < CREDIT_COST_PER_GENERATION) {
         return Response.json({ message: "Insufficient credits" }, { status: 402 });
     }
 
-    if (workspaceId) {
-        const existingWorkspace = await db.workspace.findUnique({
-            where: { id_userId: { id: workspaceId, userId } },
-            select: { id: true },
-        });
-        if (!existingWorkspace) {
-            return Response.json({ message: "Workspace not found" }, { status: 404 });
-        }
+    // Atomically lock 1 credit up front to prevent concurrent double-spend races
+    const lockResult = await db.user.updateMany({
+        where: {
+            id: userId,
+            clerkId,
+            credits: { gte: CREDIT_COST_PER_GENERATION },
+        },
+        data: {
+            credits: { decrement: CREDIT_COST_PER_GENERATION },
+        },
+    });
+    if (lockResult.count === 0) {
+        return Response.json({ message: "Insufficient credits" }, { status: 402 });
     }
 
 
@@ -337,17 +385,19 @@ export async function POST(req: NextRequest) {
                 enqueue(": keepalive\n\n");
             }, 2500);
 
+            let creditCommitted = false;
+
             try {
                 const isFixRequest = isDiagnosticPrompt(lastUserMessage);
                 const preferredModel = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-                const contents = await buildContents(messages, fileData);
+                const contents = await buildContents(authoritativeMessages, effectiveFileData);
 
                 const generationResult = await streamGeminiWithFallback({
                     client: ai.models,
                     preferredModel,
                     contents,
                     config: {
-                        systemInstruction: getSystemPrompt(messages, fileData),
+                        systemInstruction: getSystemPrompt(authoritativeMessages, effectiveFileData),
                         temperature: isFixRequest ? 0.2 : 0.7,
                         maxOutputTokens: 65536,
                         responseMimeType: "application/json",
@@ -356,6 +406,7 @@ export async function POST(req: NextRequest) {
                             includeThoughts: true,
                         },
                     },
+                    externalSignal: req.signal,
                     onThoughtLabel: (label) => enqueue(sseEvent("status", { message: label })),
                     onStatus: (message) => enqueue(sseEvent("status", { message })),
                     canRecoverPartial: (text) => {
@@ -368,6 +419,10 @@ export async function POST(req: NextRequest) {
                         }
                     },
                 });
+
+                if (req.signal.aborted) {
+                    return;
+                }
 
                 const accumulated = generationResult.text;
                 const activeModel = generationResult.modelUsed;
@@ -416,14 +471,14 @@ export async function POST(req: NextRequest) {
 
                 // ── Ensure Full Directory & File Hierarchy is Persisted ──────────────
                 const mergedFiles = applyFileChanges(
-                    fileData?.files || {},
+                    effectiveFileData?.files || {},
                     files
                 );
                 const mergedDeps = {
-                    ...(fileData?.dependencies || {}),
+                    ...(effectiveFileData?.dependencies || {}),
                     ...validatedDeps,
                 };
-                const finalTitle = aiTitle || fileData?.title || "Zephyre App";
+                const finalTitle = aiTitle || effectiveFileData?.title || "Zephyre App";
 
                 let { files: fullFiles, dependencies: fullDeps } = ensureStandardFiles(
                     mergedFiles,
@@ -457,6 +512,7 @@ export async function POST(req: NextRequest) {
                                 maxOutputTokens: 65536,
                                 responseMimeType: "application/json",
                             },
+                            externalSignal: req.signal,
                         });
 
                         const repairRaw = repairResult.text || "";
@@ -489,105 +545,47 @@ export async function POST(req: NextRequest) {
                     title: finalTitle,
                 };
 
-                // — Upsert workspace + deduct credit ———————
-                // Unconditional DB save: Even if mobile connection had a momentary hiccup,
-                // the generated project is ALWAYS saved to PostgreSQL so the user never loses their work.
+                if (req.signal.aborted) {
+                    return;
+                }
+
+                // — Save workspace (credit was already locked atomically up front) —
                 enqueue(sseEvent("status", { message: "Saving…" }));
 
-                const finalUserMessage = messages[messages.length - 1];
+                const finalUserMessage = authoritativeMessages[authoritativeMessages.length - 1];
                 const updatedMessages: Message[] = sanitizeMessagesForPersistence([
-                    ...messages,
+                    ...authoritativeMessages,
                     { role: "assistant", content: assistantMessage },
                 ]);
                 const messageMeta = extractWorkspaceMessageMeta(updatedMessages);
 
                 let finalWorkspaceId = workspaceId;
 
-                try {
-                    const [workspace] = await db.$transaction([
-                        workspaceId
-                            ? db.workspace.update({
-                                where: { id_userId: { id: workspaceId, userId } },
-                                data: {
-                                    messages: updatedMessages as never,
-                                    firstPrompt: messageMeta.firstPrompt,
-                                    messageCount: messageMeta.messageCount,
-                                    fileData: newFileData as never,
-                                },
-                            })
-                            : db.workspace.create({
-                                data: {
-                                    userId,
-                                    title: aiTitle ?? finalUserMessage.content.slice(0, 80),
-                                    messages: updatedMessages as never,
-                                    firstPrompt: messageMeta.firstPrompt,
-                                    messageCount: messageMeta.messageCount,
-                                    fileData: newFileData as never,
-                                },
-                            }),
-                        db.user.updateMany({
-                            where: {
-                                id: userId,
-                                credits: { gte: CREDIT_COST_PER_GENERATION },
-                            },
-                            data: {
-                                credits: { decrement: CREDIT_COST_PER_GENERATION },
-                            },
-                        }),
-                    ], {
-                        maxWait: 15000,
-                        timeout: 20000,
+                const savedWorkspace = workspaceId
+                    ? await db.workspace.update({
+                        where: { id_userId: { id: workspaceId, userId } },
+                        data: {
+                            messages: updatedMessages as never,
+                            firstPrompt: messageMeta.firstPrompt,
+                            messageCount: messageMeta.messageCount,
+                            activeRequestId: requestId ?? null,
+                            fileData: newFileData as never,
+                        },
+                    })
+                    : await db.workspace.create({
+                        data: {
+                            userId,
+                            title: aiTitle ?? finalUserMessage.content.slice(0, 80),
+                            messages: updatedMessages as never,
+                            firstPrompt: messageMeta.firstPrompt,
+                            messageCount: messageMeta.messageCount,
+                            activeRequestId: requestId ?? null,
+                            fileData: newFileData as never,
+                        },
                     });
-                    finalWorkspaceId = workspace.id;
-                } catch (dbErr) {
-                    console.error("[gen-ai-code] Primary transaction error, running safe fallback save:", dbErr);
-                    let fallbackSaved = false;
-                    if (workspaceId) {
-                        const updated = await db.workspace.update({
-                            where: { id_userId: { id: workspaceId, userId } },
-                            data: {
-                                messages: updatedMessages as never,
-                                firstPrompt: messageMeta.firstPrompt,
-                                messageCount: messageMeta.messageCount,
-                                fileData: newFileData as never,
-                            },
-                        }).catch((e) => {
-                            console.error("Workspace update fallback failed:", e);
-                            return null;
-                        });
-                        if (updated) fallbackSaved = true;
-                    } else {
-                        const created = await db.workspace.create({
-                            data: {
-                                userId,
-                                title: aiTitle ?? finalUserMessage.content.slice(0, 80),
-                                messages: updatedMessages as never,
-                                firstPrompt: messageMeta.firstPrompt,
-                                messageCount: messageMeta.messageCount,
-                                fileData: newFileData as never,
-                            },
-                        }).catch((e) => {
-                            console.error("Workspace create fallback failed:", e);
-                            return null;
-                        });
-                        if (created) {
-                            finalWorkspaceId = created.id;
-                            fallbackSaved = true;
-                        }
-                    }
 
-                    if (fallbackSaved) {
-                        await db.user.updateMany({
-                            where: {
-                                id: userId,
-                                credits: { gte: CREDIT_COST_PER_GENERATION },
-                            },
-                            data: {
-                                credits: { decrement: CREDIT_COST_PER_GENERATION },
-                            },
-                        }).catch((e) => console.error("Credit deduction fallback failed:", e));
-                    }
-                }
+                finalWorkspaceId = savedWorkspace.id;
+                creditCommitted = true;
 
                 // Re-fetch updated credit balance
                 const updatedUser = await db.user.findUnique({
@@ -607,10 +605,14 @@ export async function POST(req: NextRequest) {
                         workspaceId: finalWorkspaceId,
                         assistantMessage,
                         fileData: newFileData,
-                        creditsRemaining: updatedUser?.credits ?? 0,
+                        creditsRemaining: updatedUser?.credits ?? Math.max(0, user.credits - CREDIT_COST_PER_GENERATION),
                     })
                 );
             } catch (err: unknown) {
+                if (req.signal.aborted) {
+                    console.info("[gen-ai-code] Request aborted by client; skipping save and refunding credit.");
+                    return;
+                }
                 console.error("[gen-ai-code] stream error:", err);
 
                 const errorMessage = formatUserFacingGeminiError(err);
@@ -621,6 +623,14 @@ export async function POST(req: NextRequest) {
                     })
                 );
             } finally {
+                if (!creditCommitted) {
+                    await db.user.updateMany({
+                        where: { id: userId, clerkId },
+                        data: { credits: { increment: CREDIT_COST_PER_GENERATION } },
+                    }).catch((refundErr) => {
+                        console.error("[gen-ai-code] Credit refund failed:", refundErr);
+                    });
+                }
                 clearInterval(pingInterval);
                 closeStream();
             }
