@@ -11,6 +11,7 @@ import {
   ZEPHYRE_HMR_REPORTER_CODE,
   normalizeClientApiUrls,
   prepareBackendServerFiles,
+  buildBackendSupervisorCommand,
   buildPythonSupervisorCommand,
   detectStack,
 } from "@/lib/e2b";
@@ -264,5 +265,12 @@ describe("E2B Scaffolding & Configuration Generator", () => {
     expect(detectStack({ "/main.py": { code: "print('hi')" } })).toBe("python");
     expect(detectStack({ "/requirements.txt": { code: "fastapi" } })).toBe("python");
     expect(detectStack({ "/src/App.jsx": { code: "export default function App() {}" } })).toBe("react-node");
+  });
+
+  it("uses bounded exponential crash backoff in buildBackendSupervisorCommand instead of infinite tight loops", () => {
+    const cmd = buildBackendSupervisorCommand("/home/user/app");
+    expect(cmd).toContain("fails=$((fails + 1))");
+    expect(cmd).toContain("BACKEND_CRASH_LIMIT");
+    expect(cmd).toContain("delay=$((delay < 16 ? delay * 2 : 16))");
   });
 });

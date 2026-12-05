@@ -1,0 +1,605 @@
+import { NotFoundError, Sandbox, SandboxNotFoundError } from "e2b";
+import type { FileData } from "@/types/workspace";
+import { sanitizeSandboxPath } from "@/lib/security";
+import {
+    canonicalizeWorkspacePath,
+    detectWorkspaceStack,
+    toSandboxRelativePath,
+} from "@/lib/workspace-paths";
+import {
+    STANDARD_VITE_CONFIG,
+    ZEPHYRE_ERROR_BRIDGE_SCRIPT,
+    ZEPHYRE_HMR_REPORTER_CODE,
+    ZEPHYRE_INITIAL_LOADER,
+    buildBackendSupervisorCommand,
+    buildPythonSupervisorCommand,
+    buildViteSupervisorCommand,
+    normalizeClientApiUrls,
+    prepareBackendServerFiles,
+} from "@/lib/e2b-scripts";
+
+export const E2B_SANDBOX_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes default idle timeout
+const CROSS_USER_IDLE_PRUNE_AGE_MS = 10 * 60 * 1000;
+
+export function getE2bApiKey(): string {
+    const candidateKeys = [
+        process.env.E2B_SANDBOX_API_KEY,
+        process.env.E2B_API_KEY,
+    ].filter((k): k is string => !!k && k.trim().length > 0);
+
+    // E2B API keys start with "e2b_"
+    const validKey = candidateKeys.find((k) => k.startsWith("e2b_")) || candidateKeys[0] || "";
+    if (!validKey) {
+        throw new Error("Missing valid E2B_SANDBOX_API_KEY (must start with 'e2b_')");
+    }
+    return validKey;
+}
+
+/**
+ * Proactively kills stale sandboxes to stay under concurrent limits while scoping
+ * pruning to the requesting user's oldest containers first and never terminating
+ * another user's recently created active sandbox.
+ */
+export async function pruneStaleSandboxes(keepCount = 10, ownerId?: string): Promise<number> {
+    try {
+        const apiKey = getE2bApiKey();
+        const paginator = Sandbox.list({ apiKey });
+        const items = await paginator.nextItems();
+        if (!items || items.length <= keepCount) {
+            return 0;
+        }
+
+        const now = Date.now();
+        const sortedOldestFirst = [...items].sort((a, b) => {
+            const timeA = a.startedAt ? new Date(a.startedAt).getTime() : 0;
+            const timeB = b.startedAt ? new Date(b.startedAt).getTime() : 0;
+            return timeA - timeB;
+        });
+
+        const toPruneNeeded = items.length - keepCount;
+        const ownedCandidates = ownerId
+            ? sortedOldestFirst.filter((s) => s.metadata?.ownerId === ownerId)
+            : [];
+        const otherAgedCandidates = sortedOldestFirst.filter((s) => {
+            if (ownerId && s.metadata?.ownerId === ownerId) return false;
+            const startedMs = s.startedAt ? new Date(s.startedAt).getTime() : 0;
+            return !startedMs || now - startedMs >= CROSS_USER_IDLE_PRUNE_AGE_MS;
+        });
+
+        const toPrune = [...ownedCandidates, ...otherAgedCandidates].slice(0, toPruneNeeded);
+
+        let pruned = 0;
+        await Promise.all(
+            toPrune.map(async (s) => {
+                try {
+                    await Sandbox.kill(s.sandboxId, { apiKey });
+                    pruned++;
+                } catch {
+                    // Silently ignore already terminated sandboxes
+                }
+            })
+        );
+
+        return pruned;
+    } catch (err) {
+        console.warn("[E2B Pruner] Failed to prune sandboxes:", err);
+        return 0;
+    }
+}
+
+/**
+ * Creates an isolated E2B cloud sandbox instance with public web traffic enabled.
+ * Automatically self-heals by pruning stale sandboxes if concurrent limit (20) is approached.
+ */
+export async function createE2bSandbox(
+    timeoutMs = E2B_SANDBOX_TIMEOUT_MS,
+    ownerId?: string
+): Promise<Sandbox> {
+    const apiKey = getE2bApiKey();
+    const createConfig = {
+        apiKey,
+        timeoutMs,
+        envs: {
+            HOST: "0.0.0.0",
+            BACKEND_PORT: "3001",
+            NODE_OPTIONS: "--max-old-space-size=384",
+        },
+        network: {
+            allowPublicTraffic: true,
+            maskRequestHost: "localhost:${PORT}",
+        },
+        lifecycle: {
+            onTimeout: "pause" as const,
+            autoResume: true,
+        },
+        metadata: {
+            app: "zephyre",
+            timestamp: new Date().toISOString(),
+            ...(ownerId ? { ownerId } : {}),
+        },
+    };
+
+    try {
+        return await Sandbox.create(createConfig);
+    } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        // If 20 concurrent limit or rate limit exceeded, proactively prune stale sandboxes and retry
+        if (
+            msg.includes("Rate limit exceeded") ||
+            msg.includes("maximum number of concurrent") ||
+            msg.includes("429")
+        ) {
+            console.warn(
+                "[E2B] Concurrent sandbox limit (20) reached. Automatically pruning stale microVMs and retrying..."
+            );
+            await pruneStaleSandboxes(8, ownerId);
+            await new Promise((res) => setTimeout(res, 500));
+            return await Sandbox.create(createConfig);
+        }
+        throw err;
+    }
+}
+
+/**
+ * Verifies that the requested E2B sandbox exists and belongs to the authenticated Clerk user.
+ */
+export async function verifySandboxOwnership(
+    sandboxId: string,
+    ownerId: string
+): Promise<"authorized" | "forbidden" | "not_found"> {
+    const apiKey = getE2bApiKey();
+    try {
+        const info = await Sandbox.getInfo(sandboxId, { apiKey });
+        const metadataOwner = info?.metadata?.ownerId;
+        if (!metadataOwner || metadataOwner !== ownerId) {
+            return "forbidden";
+        }
+        return "authorized";
+    } catch (err: unknown) {
+        if (err instanceof SandboxNotFoundError || err instanceof NotFoundError) {
+            return "not_found";
+        }
+        const errMsg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+        if (errMsg.includes("not found") || errMsg.includes("404")) {
+            return "not_found";
+        }
+        throw err;
+    }
+}
+
+/**
+ * Re-connects to an existing running sandbox by ID.
+ */
+export async function connectE2bSandbox(sandboxId: string): Promise<Sandbox> {
+    const apiKey = getE2bApiKey();
+    return await Sandbox.connect(sandboxId, { apiKey });
+}
+
+/**
+ * Gracefully shuts down a sandbox by ID.
+ */
+export async function killE2bSandbox(sandboxId: string): Promise<boolean> {
+    const apiKey = getE2bApiKey();
+    try {
+        return await Sandbox.kill(sandboxId, { apiKey });
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Safely deletes removed workspace files inside `/home/user/app`.
+ */
+export async function deleteSandboxFiles(
+    sandbox: Sandbox,
+    deletedPaths: string[],
+    baseDir = "/home/user/app"
+): Promise<number> {
+    const safeTargets: string[] = [];
+    for (const rawPath of deletedPaths) {
+        const safePath = sanitizeSandboxPath(toSandboxRelativePath(rawPath));
+        if (safePath) {
+            safeTargets.push(`"${baseDir}/${safePath}"`);
+        }
+    }
+    if (safeTargets.length === 0) return 0;
+
+    await sandbox.commands.run(`rm -f ${safeTargets.join(" ")}`);
+    return safeTargets.length;
+}
+
+/**
+ * Inspects backend (port 3001) or Python (port 3000) process health and tails real crash logs
+ * so backend startup errors can surface in the workspace Error Recovery Bar.
+ */
+export async function readSandboxBackendError(
+    sandbox: Sandbox,
+    baseDir = "/home/user/app"
+): Promise<string | null> {
+    try {
+        const check = await sandbox.commands.run(
+            `if [ -f ${baseDir}/main.py ] || [ -f ${baseDir}/app.py ]; then
+                if ! curl -s --max-time 2 http://127.0.0.1:3000/ > /dev/null 2>&1 && [ -s /tmp/app.log ]; then
+                    echo "PYTHON_LOG:";
+                    tail -n 25 /tmp/app.log 2>&1 || true;
+                fi
+            elif [ -f ${baseDir}/server.cjs ] || [ -f ${baseDir}/server.js ]; then
+                if ! curl -s --max-time 2 http://127.0.0.1:3001/ > /dev/null 2>&1 && [ -s /tmp/backend.log ]; then
+                    echo "BACKEND_LOG:";
+                    tail -n 25 /tmp/backend.log 2>&1 || true;
+                fi
+            fi`
+        );
+        const out = check.stdout?.trim() || "";
+        if (!out) return null;
+        if (out.startsWith("BACKEND_LOG:")) {
+            const snippet = out.slice("BACKEND_LOG:".length).trim();
+            return snippet ? `server.js crashed on port 3001:\n${snippet}` : null;
+        }
+        if (out.startsWith("PYTHON_LOG:")) {
+            const snippet = out.slice("PYTHON_LOG:".length).trim();
+            return snippet ? `Python app error on port 3000:\n${snippet}` : null;
+        }
+        return null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Writes virtual files to disk inside the sandbox and ensures standard configuration files.
+ */
+export async function writeFilesToSandbox(
+    sandbox: Sandbox,
+    fileData: FileData,
+    baseDir = "/home/user/app"
+): Promise<{ stack: "python" | "react-node" }> {
+    const rawFiles = fileData.files ?? {};
+    const stack = detectWorkspaceStack(rawFiles);
+
+    // Normalize paths and store unique file contents (canonical /src/... takes precedence over legacy root aliases)
+    const normalizedFiles: Record<string, string> = {};
+    const rawEntries = Object.entries(rawFiles).sort(([a], [b]) => {
+        const cleanA = a.trim().startsWith("/") ? a.trim() : "/" + a.trim();
+        const cleanB = b.trim().startsWith("/") ? b.trim() : "/" + b.trim();
+        const aCanon = canonicalizeWorkspacePath(cleanA) === cleanA ? 1 : 0;
+        const bCanon = canonicalizeWorkspacePath(cleanB) === cleanB ? 1 : 0;
+        return aCanon - bCanon;
+    });
+
+    for (const [rawPath, fileObj] of rawEntries) {
+        const cleanPath = toSandboxRelativePath(rawPath);
+        let code = fileObj?.code ?? "";
+        if (cleanPath.endsWith(".jsx") || cleanPath.endsWith(".tsx") || cleanPath.endsWith(".js") || cleanPath.endsWith(".ts")) {
+            // Clean up accidental LLM escape artifacts in JSX code (e.g. `\ />` or `\ >`)
+            code = code.replace(/\\\s*(\/?>)/g, " $1");
+            if (cleanPath.startsWith("src/")) {
+                code = normalizeClientApiUrls(code);
+            }
+        }
+        normalizedFiles[cleanPath] = code;
+    }
+
+    if (stack === "react-node") {
+        let hasViteConfig = false;
+        for (const [key, code] of Object.entries(normalizedFiles)) {
+            if (key === "vite.config.js" || key === "vite.config.ts" || key === "vite.config.mjs") {
+                hasViteConfig = true;
+                if (
+                    !code.includes("allowedHosts: true") ||
+                    !code.includes("usePolling") ||
+                    !code.includes("clientPort: 443") ||
+                    !code.includes("database.json")
+                ) {
+                    normalizedFiles[key] = STANDARD_VITE_CONFIG;
+                }
+            }
+        }
+        if (!hasViteConfig) {
+            normalizedFiles["vite.config.js"] = STANDARD_VITE_CONFIG;
+        }
+
+        let indexHtml = normalizedFiles["index.html"] || normalizedFiles["public/index.html"];
+        if (!indexHtml) {
+            indexHtml = `
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${fileData.title || "Zephyre App"}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    ${ZEPHYRE_ERROR_BRIDGE_SCRIPT}
+  </head>
+  <body class="bg-black text-white">
+    <div id="root">
+      ${ZEPHYRE_INITIAL_LOADER}
+    </div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+`.trim();
+            normalizedFiles["index.html"] = indexHtml;
+        } else {
+            if (indexHtml.includes('id="zephyre-error-bridge"')) {
+                indexHtml = indexHtml.replace(/<script id="zephyre-error-bridge">[\s\S]*?<\/script>/, ZEPHYRE_ERROR_BRIDGE_SCRIPT);
+            } else if (indexHtml.includes("</head>")) {
+                indexHtml = indexHtml.replace("</head>", `${ZEPHYRE_ERROR_BRIDGE_SCRIPT}\n</head>`);
+            } else {
+                indexHtml = `${ZEPHYRE_ERROR_BRIDGE_SCRIPT}\n${indexHtml}`;
+            }
+
+            if (indexHtml.includes('<div id="root"></div>')) {
+                indexHtml = indexHtml.replace('<div id="root"></div>', `<div id="root">${ZEPHYRE_INITIAL_LOADER}</div>`);
+            } else if (indexHtml.includes('<div id="root"> </div>')) {
+                indexHtml = indexHtml.replace('<div id="root"> </div>', `<div id="root">${ZEPHYRE_INITIAL_LOADER}</div>`);
+            }
+            normalizedFiles["index.html"] = indexHtml;
+        }
+        delete normalizedFiles["public/index.html"];
+
+        const hasCss = Boolean(
+            normalizedFiles["src/index.css"] ||
+            normalizedFiles["index.css"] ||
+            normalizedFiles["src/App.css"] ||
+            normalizedFiles["App.css"]
+        );
+        const cssImport = hasCss
+            ? (normalizedFiles["src/index.css"] ? "import './index.css';\n" : (normalizedFiles["index.css"] ? "import '../index.css';\n" : ""))
+            : "";
+
+        normalizedFiles["src/main.jsx"] = `
+import React, { StrictMode } from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App.jsx';
+${cssImport}
+${ZEPHYRE_HMR_REPORTER_CODE}
+
+const rootElement = document.getElementById('root');
+if (rootElement) {
+  ReactDOM.createRoot(rootElement).render(
+    <StrictMode>
+      <ZephyreErrorBoundary>
+        <App />
+      </ZephyreErrorBoundary>
+    </StrictMode>
+  );
+  zephyreVerifyRenderedRoot(rootElement);
+}
+`.trim();
+        delete normalizedFiles["main.jsx"];
+
+        let isCjsBackend = false;
+        if (normalizedFiles["server.js"]) {
+            const prepared = prepareBackendServerFiles(normalizedFiles["server.js"]);
+            isCjsBackend = prepared.isCjs;
+            Object.assign(normalizedFiles, prepared.files);
+        }
+
+        const rawPkgCode = normalizedFiles["package.json"];
+        const hasServerJs = Boolean(normalizedFiles["server.js"]);
+        const serverEntry = isCjsBackend ? "server.cjs" : "server.js";
+        const backendDeps: Record<string, string> = hasServerJs
+            ? { express: "^4.21.2", cors: "^2.8.5" }
+            : {};
+        const devScript = hasServerJs
+            ? `PORT=3001 node ${serverEntry} & vite --host 0.0.0.0 --port 3000`
+            : "vite --host 0.0.0.0 --port 3000";
+
+        let packageJson: {
+            name?: string;
+            version?: string;
+            type?: string;
+            scripts?: Record<string, string>;
+            dependencies?: Record<string, string>;
+            devDependencies?: Record<string, string>;
+        } | null = null;
+
+        if (rawPkgCode) {
+            try {
+                packageJson = JSON.parse(rawPkgCode);
+            } catch {
+                packageJson = null;
+            }
+        }
+
+        const userDeps = fileData.dependencies ?? {};
+        if (!packageJson) {
+            packageJson = {
+                name: "zephyre-app",
+                version: "1.0.0",
+                type: "module",
+                scripts: {
+                    dev: devScript,
+                    build: "vite build",
+                    start: `node ${serverEntry}`,
+                },
+                dependencies: {
+                    react: "^19.0.0",
+                    "react-dom": "^19.0.0",
+                    "lucide-react": "^1.16.0",
+                    clsx: "^2.1.1",
+                    "tailwind-merge": "^3.0.0",
+                    ...backendDeps,
+                    ...userDeps,
+                },
+                devDependencies: {
+                    "@vitejs/plugin-react": "^4.3.4",
+                    vite: "^6.0.0",
+                },
+            };
+        } else {
+            packageJson.type = "module";
+            packageJson.scripts = packageJson.scripts || {};
+            packageJson.scripts.dev = devScript;
+            if (hasServerJs) {
+                packageJson.scripts.start = `node ${serverEntry}`;
+            }
+            packageJson.dependencies = {
+                react: "^19.0.0",
+                "react-dom": "^19.0.0",
+                "lucide-react": "^1.16.0",
+                clsx: "^2.1.1",
+                "tailwind-merge": "^3.0.0",
+                ...backendDeps,
+                ...(packageJson.dependencies || {}),
+                ...userDeps,
+            };
+            packageJson.devDependencies = {
+                "@vitejs/plugin-react": "^4.3.4",
+                vite: "^6.0.0",
+                ...(packageJson.devDependencies || {}),
+            };
+        }
+
+        normalizedFiles["package.json"] = JSON.stringify(packageJson, null, 2);
+    }
+
+    await sandbox.commands.run(`mkdir -p ${baseDir}/src ${baseDir}/components ${baseDir}/public`);
+
+    const dirs = new Set<string>();
+    const safeFiles: Record<string, string> = {};
+
+    for (const [cleanPath, code] of Object.entries(normalizedFiles)) {
+        const safePath = sanitizeSandboxPath(cleanPath);
+        if (!safePath) continue;
+        safeFiles[safePath] = code;
+
+        const lastSlash = safePath.lastIndexOf("/");
+        if (lastSlash !== -1) {
+            dirs.add(`${baseDir}/${safePath.slice(0, lastSlash)}`);
+        }
+    }
+
+    if (dirs.size > 0) {
+        const dirList = Array.from(dirs).map((d) => `"${d}"`).join(" ");
+        await sandbox.commands.run(`mkdir -p ${dirList}`);
+    }
+
+    const writePromises = Object.entries(safeFiles).map(([safePath, code]) =>
+        sandbox.files.write(`${baseDir}/${safePath}`, code)
+    );
+    await Promise.all(writePromises);
+
+    return { stack };
+}
+
+/**
+ * Ensures sufficient Linux swap space (1024MB) is active inside the sandbox container.
+ */
+export async function ensureSandboxSwap(sandbox: Sandbox): Promise<void> {
+    try {
+        await sandbox.commands.run(`
+            if [ ! -f /swapfile ]; then
+                sudo fallocate -l 1024M /swapfile 2>/dev/null || sudo dd if=/dev/zero of=/swapfile bs=1M count=1024
+                sudo chmod 600 /swapfile
+                sudo /sbin/mkswap /swapfile 2>/dev/null || sudo mkswap /swapfile
+                sudo /sbin/swapon /swapfile 2>/dev/null || sudo swapon /swapfile
+            fi
+        `, { timeoutMs: 25_000 });
+    } catch (err) {
+        console.warn("[E2B] Swap configuration notice:", err);
+    }
+}
+
+/**
+ * Boots the dev server or application in the background, waits for port readiness,
+ * and returns the live preview URL along with traffic token details.
+ */
+export async function startSandboxApp(
+    sandbox: Sandbox,
+    stack: "python" | "react-node",
+    baseDir = "/home/user/app"
+): Promise<{ previewUrl: string; trafficAccessToken?: string; isPublic: boolean }> {
+    await ensureSandboxSwap(sandbox);
+
+    if (stack === "python") {
+        await sandbox.commands.run(
+            `cd ${baseDir} && if [ -f requirements.txt ]; then pip install -q -r requirements.txt > /tmp/pip-install.log 2>&1 || true; fi`
+        );
+        await sandbox.commands.run(buildPythonSupervisorCommand(baseDir));
+    } else {
+        const installResult = await sandbox.commands.run(
+            `cd ${baseDir} && (npm install --no-audit --no-fund --legacy-peer-deps > /tmp/npm-install.log 2>&1 || npm install --no-audit --no-fund --force >> /tmp/npm-install.log 2>&1 || echo "NPM_INSTALL_FAILED")`,
+            { timeoutMs: 120_000 }
+        );
+        if (installResult.stdout.includes("NPM_INSTALL_FAILED")) {
+            const installLog = await sandbox.commands
+                .run("tail -n 30 /tmp/npm-install.log 2>&1 || true")
+                .catch(() => null);
+            const logSnippet = installLog?.stdout?.trim() || "";
+            console.error(`[E2B] npm install failed in ${baseDir}:`, logSnippet);
+            const hasViteBin = await sandbox.commands
+                .run(`test -x ${baseDir}/node_modules/.bin/vite && echo OK || true`)
+                .catch(() => null);
+            if (!hasViteBin?.stdout.includes("OK")) {
+                throw new Error(
+                    `Sandbox dependency installation failed: ${logSnippet.slice(-400) || "npm install exited with non-zero status"}`
+                );
+            }
+        }
+        await sandbox.commands.run(
+            `touch /tmp/dev-server.log /tmp/backend.log; (fuser -k 3000/tcp 2>/dev/null || true); (fuser -k 3001/tcp 2>/dev/null || true)`
+        );
+        await sandbox.commands.run(buildBackendSupervisorCommand(baseDir));
+        await sandbox.commands.run(buildViteSupervisorCommand(baseDir));
+    }
+
+    let isReady = false;
+    const warmCmd =
+        stack === "python"
+            ? ""
+            : `curl -s http://127.0.0.1:3000/@vite/client > /dev/null 2>&1 || true
+                    curl -s http://127.0.0.1:3000/src/main.jsx > /dev/null 2>&1 || true
+                    curl -s http://127.0.0.1:3000/src/App.jsx > /dev/null 2>&1 || true`;
+    try {
+        await sandbox.commands.run(
+            `for i in $(seq 1 60); do
+                if curl -s -f http://127.0.0.1:3000/ > /dev/null 2>&1 || curl -s -f http://localhost:3000/ > /dev/null 2>&1; then
+                    ${warmCmd}
+                    exit 0
+                fi
+                sleep 0.5
+            done; exit 1`,
+            { timeoutMs: 35_000 }
+        );
+        isReady = true;
+    } catch {
+        console.warn("[E2B] Dev server initial warm-up notice, executing kickstart...");
+        try {
+            await sandbox.commands.run(
+                stack === "python"
+                    ? buildPythonSupervisorCommand(baseDir)
+                    : buildViteSupervisorCommand(baseDir)
+            );
+            await sandbox.commands.run(
+                `for i in $(seq 1 20); do
+                    if curl -s -f http://127.0.0.1:3000/ > /dev/null 2>&1; then
+                        ${warmCmd}
+                        exit 0
+                    fi
+                    sleep 0.5
+                done; exit 1`,
+                { timeoutMs: 14_000 }
+            );
+            isReady = true;
+        } catch {
+            isReady = false;
+        }
+    }
+
+    if (!isReady) {
+        const logFile = stack === "python" ? "/tmp/app.log" : "/tmp/dev-server.log";
+        const log = await sandbox.commands.run(`tail -n 25 ${logFile} 2>&1 || true`).catch(() => null);
+        const logText = log?.stdout?.trim() || "";
+        throw new Error(`Development server failed to boot on port 3000: ${logText.slice(0, 300) || "Port 3000 connection refused"}`);
+    }
+
+    const host = sandbox.getHost(3000);
+    const trafficAccessToken = sandbox.trafficAccessToken;
+    return {
+        previewUrl: `https://${host}`,
+        trafficAccessToken,
+        isPublic: !trafficAccessToken,
+    };
+}

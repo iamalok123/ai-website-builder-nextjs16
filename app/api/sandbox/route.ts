@@ -7,6 +7,8 @@ import {
     verifySandboxOwnership,
     writeFilesToSandbox,
     startSandboxApp,
+    deleteSandboxFiles,
+    readSandboxBackendError,
     E2B_SANDBOX_TIMEOUT_MS,
     STANDARD_VITE_CONFIG,
     normalizeClientApiUrls,
@@ -15,6 +17,7 @@ import {
     buildViteSupervisorCommand,
     buildPythonSupervisorCommand,
 } from "@/lib/e2b";
+import { db } from "@/lib/prisma";
 import { sanitizeSandboxPath } from "@/lib/security";
 import { toSandboxRelativePath } from "@/lib/workspace-paths";
 import type { FileData } from "@/types/workspace";
@@ -48,6 +51,32 @@ async function ensureOwnedSandbox(
     return { expired: false };
 }
 
+function applySandboxCookies(
+    response: NextResponse,
+    sandboxId: string,
+    previewUrl: string,
+    trafficAccessToken?: string
+) {
+    const cookieBase = {
+        httpOnly: true,
+        sameSite: "lax" as const,
+        secure: process.env.NODE_ENV === "production",
+        path: "/api/sandbox/proxy",
+        maxAge: 3600,
+    };
+
+    try {
+        const origin = new URL(previewUrl).origin;
+        response.cookies.set(`zephyre_e2b_host_${sandboxId}`, origin, cookieBase);
+    } catch {
+        // Ignore malformed previewUrl when setting host helper cookie
+    }
+
+    if (trafficAccessToken) {
+        response.cookies.set(`zephyre_e2b_${sandboxId}`, trafficAccessToken, cookieBase);
+    }
+}
+
 export async function POST(req: NextRequest) {
     const { userId } = await auth();
     if (!userId) {
@@ -56,12 +85,22 @@ export async function POST(req: NextRequest) {
 
     try {
         const body = await req.json();
-        const { action, sandboxId, previousSandboxId, fileData, changedFiles } = body as {
+        const {
+            action,
+            sandboxId,
+            previousSandboxId,
+            workspaceId,
+            fileData,
+            changedFiles,
+            deletedPaths,
+        } = body as {
             action: "start" | "sync" | "stop" | "health" | "ping";
             sandboxId?: string;
             previousSandboxId?: string;
+            workspaceId?: string;
             fileData?: FileData;
             changedFiles?: Record<string, { code: string }>;
+            deletedPaths?: string[];
         };
 
         if (action === "start") {
@@ -70,6 +109,23 @@ export async function POST(req: NextRequest) {
                     { error: "fileData with files is required to start sandbox" },
                     { status: 400 }
                 );
+            }
+
+            let ownedWorkspace: { id: string; sandboxId: string | null } | null = null;
+            if (workspaceId) {
+                ownedWorkspace = await db.workspace.findFirst({
+                    where: {
+                        id: workspaceId,
+                        user: { clerkId: userId },
+                    },
+                    select: { id: true, sandboxId: true },
+                });
+                if (!ownedWorkspace) {
+                    return NextResponse.json(
+                        { error: "Forbidden: workspace not found or access denied" },
+                        { status: 403 }
+                    );
+                }
             }
 
             // Clean up previous sandbox only if owned by the requesting user
@@ -88,32 +144,49 @@ export async function POST(req: NextRequest) {
                 }
             }
 
+            // Also retire any stale workspace-persisted sandbox from another browser/session
+            if (ownedWorkspace?.sandboxId && ownedWorkspace.sandboxId !== oldId) {
+                try {
+                    await killE2bSandbox(ownedWorkspace.sandboxId);
+                } catch {
+                    // Already gone
+                }
+            }
+
             // Create new microVM sandbox bound to the requesting user
             const sandbox = await createE2bSandbox(E2B_SANDBOX_TIMEOUT_MS, userId);
-            
+
             // Write project files to the container filesystem
             const { stack } = await writeFilesToSandbox(sandbox, fileData);
 
             // Start dev server and get exposed public URL
             const { previewUrl, trafficAccessToken, isPublic } = await startSandboxApp(sandbox, stack);
 
+            if (ownedWorkspace) {
+                await db.workspace
+                    .update({
+                        where: { id: ownedWorkspace.id },
+                        data: { sandboxId: sandbox.sandboxId },
+                    })
+                    .catch((err) => console.warn("[E2B Sandbox Start] DB sandboxId save warning:", err));
+            }
+
+            const proxyUrl = !isPublic ? `/api/sandbox/proxy/${sandbox.sandboxId}/` : undefined;
             const response = NextResponse.json({
                 success: true,
                 sandboxId: sandbox.sandboxId,
                 previewUrl,
+                proxyUrl,
                 isPublic,
                 stack,
             });
 
-            if (!isPublic && trafficAccessToken) {
-                response.cookies.set(`zephyre_e2b_${sandbox.sandboxId}`, trafficAccessToken, {
-                    httpOnly: true,
-                    sameSite: "lax",
-                    secure: process.env.NODE_ENV === "production",
-                    path: "/api/sandbox/proxy",
-                    maxAge: 3600,
-                });
-            }
+            applySandboxCookies(
+                response,
+                sandbox.sandboxId,
+                previewUrl,
+                !isPublic ? trafficAccessToken : undefined
+            );
 
             return response;
         }
@@ -124,12 +197,23 @@ export async function POST(req: NextRequest) {
             }
 
             const filesToSync = changedFiles || fileData?.files;
-            if (!filesToSync || Object.keys(filesToSync).length === 0) {
+            const pathsToDelete = Array.isArray(deletedPaths) ? deletedPaths.filter(Boolean) : [];
+            const hasFiles = Boolean(filesToSync && Object.keys(filesToSync).length > 0);
+            const hasDeletes = pathsToDelete.length > 0;
+            if (!hasFiles && !hasDeletes) {
                 return NextResponse.json({ success: true, message: "Nothing to sync" });
             }
 
             const ownership = await ensureOwnedSandbox(sandboxId, userId);
             if (ownership.errorResponse) {
+                if (ownership.expired && workspaceId) {
+                    await db.workspace
+                        .updateMany({
+                            where: { id: workspaceId, sandboxId, user: { clerkId: userId } },
+                            data: { sandboxId: null },
+                        })
+                        .catch(() => {});
+                }
                 return ownership.errorResponse;
             }
 
@@ -140,6 +224,14 @@ export async function POST(req: NextRequest) {
                 await sandbox.setTimeout(E2B_SANDBOX_TIMEOUT_MS).catch(() => {});
             } catch (connErr: unknown) {
                 console.warn(`[E2B Sandbox Sync] Sandbox ${sandboxId} could not be connected:`, connErr);
+                if (workspaceId) {
+                    await db.workspace
+                        .updateMany({
+                            where: { id: workspaceId, sandboxId, user: { clerkId: userId } },
+                            data: { sandboxId: null },
+                        })
+                        .catch(() => {});
+                }
                 return NextResponse.json(
                     {
                         error: "Sandbox is not running or has expired. Please re-boot.",
@@ -157,7 +249,7 @@ export async function POST(req: NextRequest) {
             let hasRequirementsChange = false;
             let serverIsCjs = false;
 
-            for (const [rawPath, fileObj] of Object.entries(filesToSync)) {
+            for (const [rawPath, fileObj] of Object.entries(filesToSync ?? {})) {
                 const cleanPath = toSandboxRelativePath(rawPath);
 
                 let codeToWrite = fileObj?.code ?? "";
@@ -223,6 +315,11 @@ export async function POST(req: NextRequest) {
 
             await Promise.all(promises);
 
+            let deletedCount = 0;
+            if (hasDeletes) {
+                deletedCount = await deleteSandboxFiles(sandbox, pathsToDelete, baseDir);
+            }
+
             if (hasPackageJsonChange) {
                 sandbox.commands.run(
                     `cd ${baseDir} && (npm install --silent --no-audit --no-fund --legacy-peer-deps || true)`,
@@ -262,7 +359,7 @@ export async function POST(req: NextRequest) {
                 ).catch(() => {});
             }
 
-            return NextResponse.json({ success: true, syncedCount: promises.length });
+            return NextResponse.json({ success: true, syncedCount: promises.length, deletedCount });
         }
 
         if (action === "health" || action === "ping") {
@@ -276,6 +373,14 @@ export async function POST(req: NextRequest) {
                 "Sandbox is not running or has expired."
             );
             if (ownership.errorResponse) {
+                if (ownership.expired && workspaceId) {
+                    await db.workspace
+                        .updateMany({
+                            where: { id: workspaceId, sandboxId, user: { clerkId: userId } },
+                            data: { sandboxId: null },
+                        })
+                        .catch(() => {});
+                }
                 return ownership.errorResponse;
             }
 
@@ -285,13 +390,21 @@ export async function POST(req: NextRequest) {
                 // Extend sandbox lifetime
                 await sandbox.setTimeout(E2B_SANDBOX_TIMEOUT_MS).catch(() => {});
             } catch {
+                if (workspaceId) {
+                    await db.workspace
+                        .updateMany({
+                            where: { id: workspaceId, sandboxId, user: { clerkId: userId } },
+                            data: { sandboxId: null },
+                        })
+                        .catch(() => {});
+                }
                 return NextResponse.json(
                     { error: "Sandbox is not running or has expired.", code: "SANDBOX_EXPIRED" },
                     { status: 404 }
                 );
             }
 
-            // Verify if Vite is responding on port 3000. If dead, auto-restart
+            // Verify if Vite or Python is responding on port 3000; auto-restart if dead & check backend errors
             const baseDir = "/home/user/app";
             try {
                 const checkRes = await sandbox.commands.run(
@@ -309,12 +422,32 @@ export async function POST(req: NextRequest) {
                     fi`
                 );
                 const host = sandbox.getHost(3000);
-                return NextResponse.json({
+                const previewUrl = `https://${host}`;
+                const trafficAccessToken = (
+                    sandbox as unknown as { trafficAccessToken?: string }
+                ).trafficAccessToken;
+                const isPublic = !trafficAccessToken;
+                const proxyUrl = !isPublic ? `/api/sandbox/proxy/${sandboxId}/` : undefined;
+                const backendError = await readSandboxBackendError(sandbox, baseDir);
+
+                const response = NextResponse.json({
                     success: true,
                     healthy: true,
-                    previewUrl: `https://${host}`,
+                    previewUrl,
+                    proxyUrl,
+                    isPublic,
                     status: checkRes.stdout.trim(),
+                    backendError,
                 });
+
+                applySandboxCookies(
+                    response,
+                    sandboxId,
+                    previewUrl,
+                    !isPublic ? trafficAccessToken : undefined
+                );
+
+                return response;
             } catch {
                 return NextResponse.json({ success: true, healthy: false });
             }
@@ -331,6 +464,14 @@ export async function POST(req: NextRequest) {
             }
             if (!ownership.expired) {
                 await killE2bSandbox(sandboxId);
+            }
+            if (workspaceId) {
+                await db.workspace
+                    .updateMany({
+                        where: { id: workspaceId, sandboxId, user: { clerkId: userId } },
+                        data: { sandboxId: null },
+                    })
+                    .catch(() => {});
             }
             return NextResponse.json({ success: true, stopped: true });
         }

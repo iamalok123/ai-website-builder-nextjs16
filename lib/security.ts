@@ -118,7 +118,7 @@ export function isTrustedPreviewOrigin(origin: string, appOrigin?: string): bool
 export function extractE2bSandboxIdFromHost(hostname: string): string | null {
     if (!hostname || typeof hostname !== "string") return null;
     const cleanHost = hostname.toLowerCase().trim();
-    const match = cleanHost.match(/^(?:\d+-)?([a-z0-9_]+)\.e2b\.(?:app|dev)$/);
+    const match = cleanHost.match(/^(?:\d+-)?([a-z0-9_-]+)\.e2b\.(?:app|dev)$/);
     return match?.[1] ?? null;
 }
 

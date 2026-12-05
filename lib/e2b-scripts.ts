@@ -1,0 +1,563 @@
+import { SQLITE_SHIM_CODE, SQLITE_SHIM_CJS_CODE } from "@/lib/sqlite-shim";
+import { detectWorkspaceStack } from "@/lib/workspace-paths";
+
+/**
+ * Detects whether the project stack is Python or standard Node/React.
+ */
+export function detectStack(files: Record<string, { code: string }>): "python" | "react-node" {
+    return detectWorkspaceStack(files);
+}
+
+export const STANDARD_VITE_CONFIG = `
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    host: '0.0.0.0',
+    port: 3000,
+    strictPort: true,
+    allowedHosts: true,
+    cors: true,
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:3001',
+        changeOrigin: true,
+      },
+    },
+    watch: {
+      usePolling: true,
+      interval: 100,
+      ignored: ['**/node_modules/**', '**/.git/**', '**/database.json', '**/database.sqlite*', '**/*.log'],
+    },
+    hmr: {
+      clientPort: 443,
+    },
+  },
+});
+`.trim();
+
+export const ZEPHYRE_ERROR_BRIDGE_SCRIPT = `
+<script id="zephyre-error-bridge">
+(function() {
+  // Guard against SecurityError when third-party cookies / storage are blocked in iframe
+  try {
+    var _lsTest = '__zephyre_ls_test__';
+    window.localStorage.setItem(_lsTest, '1');
+    window.localStorage.removeItem(_lsTest);
+  } catch (lsErr) {
+    try {
+      var _memStore = {};
+      var _memStorage = {
+        getItem: function(k) { return Object.prototype.hasOwnProperty.call(_memStore, k) ? _memStore[k] : null; },
+        setItem: function(k, v) { _memStore[String(k)] = String(v); },
+        removeItem: function(k) { delete _memStore[String(k)]; },
+        clear: function() { _memStore = {}; },
+        key: function(i) { return Object.keys(_memStore)[i] || null; },
+        get length() { return Object.keys(_memStore).length; }
+      };
+      Object.defineProperty(window, 'localStorage', { value: _memStorage, configurable: true });
+    } catch (e2) {}
+  }
+
+  var lastErrorKey = '';
+  function sendError(data) {
+    if (!data || !data.message) return;
+    window.__zephyre_last_error = data.message;
+    window.__zephyre_error_caught = true;
+    var key = (data.file || '') + ':' + (data.line || '') + ':' + data.message;
+    if (key === lastErrorKey) return;
+    lastErrorKey = key;
+    try {
+      window.parent.postMessage({
+        source: 'zephyre-preview-error',
+        category: data.category || 'runtime',
+        message: data.message,
+        file: data.file || '',
+        line: data.line,
+        column: data.column,
+        codeFrame: data.codeFrame || '',
+        stack: data.stack || data.message
+      }, '*');
+    } catch(e) {}
+  }
+
+  function clearError() {
+    window.__zephyre_last_error = '';
+    window.__zephyre_error_caught = false;
+    if (lastErrorKey) {
+      lastErrorKey = '';
+      try {
+        window.parent.postMessage({ source: 'zephyre-preview-clear' }, '*');
+      } catch(e) {}
+    }
+  }
+
+  // Interactive Element Inspector for Click-to-Prompt Target Selection
+  var isInspectorActive = false;
+  var hoverOutline = null;
+  var hoverBadge = null;
+
+  function ensureInspectorOverlay() {
+    if (!hoverOutline && document.body) {
+      hoverOutline = document.createElement('div');
+      hoverOutline.id = 'zephyre-inspector-overlay';
+      hoverOutline.style.cssText = 'position:fixed;pointer-events:none;z-index:999999;border:2px dashed #f97316;background:rgba(249,115,22,0.12);border-radius:4px;transition:all 40ms ease-out;display:none;';
+      hoverBadge = document.createElement('div');
+      hoverBadge.style.cssText = 'position:absolute;top:-22px;left:0;background:#f97316;color:#fff;font-size:10px;font-family:monospace;padding:1px 6px;border-radius:3px;font-weight:bold;white-space:nowrap;box-shadow:0 2px 4px rgba(0,0,0,0.5);';
+      hoverOutline.appendChild(hoverBadge);
+      document.body.appendChild(hoverOutline);
+    }
+  }
+
+  window.addEventListener('message', function(ev) {
+    if (ev.data && ev.data.type === 'zephyre-toggle-inspector') {
+      isInspectorActive = Boolean(ev.data.enabled);
+      ensureInspectorOverlay();
+      if (!isInspectorActive && hoverOutline) {
+        hoverOutline.style.display = 'none';
+      }
+    }
+  });
+
+  window.addEventListener('mousemove', function(e) {
+    if (!isInspectorActive) return;
+    ensureInspectorOverlay();
+    var target = document.elementFromPoint(e.clientX, e.clientY);
+    if (!target || target === hoverOutline || (hoverOutline && hoverOutline.contains(target)) || target === document.body || target === document.documentElement) {
+      if (hoverOutline) hoverOutline.style.display = 'none';
+      return;
+    }
+    var rect = target.getBoundingClientRect();
+    if (hoverOutline && hoverBadge) {
+      hoverOutline.style.display = 'block';
+      hoverOutline.style.top = rect.top + 'px';
+      hoverOutline.style.left = rect.left + 'px';
+      hoverOutline.style.width = rect.width + 'px';
+      hoverOutline.style.height = rect.height + 'px';
+
+      var tagName = target.tagName.toLowerCase();
+      var textSnippet = (target.textContent || '').trim().slice(0, 25);
+      hoverBadge.textContent = '<' + tagName + '> ' + (textSnippet ? '"' + textSnippet + '"' : '');
+    }
+  }, true);
+
+  window.addEventListener('click', function(e) {
+    if (!isInspectorActive) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var target = document.elementFromPoint(e.clientX, e.clientY);
+    if (!target) return;
+
+    var tagName = target.tagName.toLowerCase();
+    var textSnippet = (target.textContent || '').trim().slice(0, 35);
+    var classes = (target.className && typeof target.className === 'string') ? target.className.slice(0, 80) : '';
+
+    var componentHint = '';
+    var curr = target;
+    while (curr && curr !== document.body) {
+      if (curr.getAttribute('data-component')) {
+        componentHint = curr.getAttribute('data-component');
+        break;
+      }
+      curr = curr.parentElement;
+    }
+
+    try {
+      window.parent.postMessage({
+        source: 'zephyre-element-inspected',
+        tagName: tagName,
+        classes: classes,
+        textSnippet: textSnippet,
+        componentHint: componentHint
+      }, '*');
+    } catch(err) {}
+
+    isInspectorActive = false;
+    if (hoverOutline) hoverOutline.style.display = 'none';
+  }, true);
+
+  // 1. Intercept customElements.define to catch Vite's ErrorOverlay instantiation directly
+  if (window.customElements && typeof window.customElements.define === 'function') {
+    var origDefine = window.customElements.define.bind(window.customElements);
+    window.customElements.define = function(name, constructor, options) {
+      if (name === 'vite-error-overlay') {
+        class ZephyreErrorOverlay extends constructor {
+          constructor(err, links) {
+            super(err, links);
+            try {
+              if (err) {
+                var filePath = (err.loc && err.loc.file) || err.id || '';
+                var cleanPath = filePath.replace(/^\\/+/, '').replace(/^home\\/user\\/app\\//, '');
+                var fullText = [
+                  err.plugin ? ('[plugin:' + err.plugin + ']') : '',
+                  cleanPath ? (cleanPath + ':') : '',
+                  err.message,
+                  err.frame
+                ].filter(Boolean).join('\\n');
+                sendError({
+                  category: 'compile',
+                  message: (err.message || 'Compilation error').trim(),
+                  file: cleanPath,
+                  line: err.loc ? err.loc.line : undefined,
+                  column: err.loc ? err.loc.column : undefined,
+                  codeFrame: err.frame || '',
+                  stack: fullText || err.stack || err.message
+                });
+              }
+            } catch(e) {}
+          }
+          close() {
+            super.close();
+            clearError();
+          }
+        }
+        return origDefine(name, ZephyreErrorOverlay, options);
+      }
+      return origDefine(name, constructor, options);
+    };
+  }
+
+  // 2. Intercept WebSocket messages from Vite dev server to catch HMR errors instantaneously
+  if (window.WebSocket) {
+    var OrigWebSocket = window.WebSocket;
+    window.WebSocket = function(url, protocols) {
+      var ws = new OrigWebSocket(url, protocols);
+      ws.addEventListener('message', function(ev) {
+        try {
+          var data = JSON.parse(ev.data);
+          if (data.type === 'error' && data.err) {
+            var err = data.err;
+            var filePath = (err.loc && err.loc.file) || err.id || '';
+            var cleanPath = filePath.replace(/^\\/+/, '').replace(/^home\\/user\\/app\\//, '');
+            var fullText = [
+              err.plugin ? ('[plugin:' + err.plugin + ']') : '',
+              cleanPath ? (cleanPath + ':') : '',
+              err.message,
+              err.frame
+            ].filter(Boolean).join('\\n');
+            sendError({
+              category: 'compile',
+              message: (err.message || 'Build error').trim(),
+              file: cleanPath,
+              line: err.loc ? err.loc.line : undefined,
+              column: err.loc ? err.loc.column : undefined,
+              codeFrame: err.frame || '',
+              stack: fullText || err.stack || err.message
+            });
+          } else if (data.type === 'update' || data.type === 'connected') {
+            setTimeout(function() {
+              if (!document.querySelector('vite-error-overlay')) {
+                clearError();
+              }
+            }, 150);
+          }
+        } catch(e) {}
+      });
+      return ws;
+    };
+    window.WebSocket.prototype = OrigWebSocket.prototype;
+    window.WebSocket.CONNECTING = OrigWebSocket.CONNECTING;
+    window.WebSocket.OPEN = OrigWebSocket.OPEN;
+    window.WebSocket.CLOSING = OrigWebSocket.CLOSING;
+    window.WebSocket.CLOSED = OrigWebSocket.CLOSED;
+  }
+
+  // 3. Global runtime and promise rejection catchers (capturing phase catches resource load failures)
+  window.addEventListener('error', function(e) {
+    var target = e.target;
+    if (target && target !== window && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+      var src = target.src || target.href || 'resource';
+      var filename = src.split('/').pop() || src;
+      sendError({
+        category: 'runtime',
+        message: 'Failed to load asset or script: ' + filename,
+        file: filename,
+        stack: 'Failed to load network asset: ' + src
+      });
+      return;
+    }
+    var msg = e.message || 'Script error';
+    sendError({
+      category: 'runtime',
+      message: msg,
+      file: (e.filename || '').replace(/^home\\/user\\/app\\//, ''),
+      line: e.lineno,
+      column: e.colno,
+      stack: e.error ? (e.error.stack || e.error.message) : msg
+    });
+  }, true);
+
+  window.addEventListener('unhandledrejection', function(e) {
+    var reason = e.reason;
+    var msg = reason ? (reason.stack || reason.message || String(reason)) : 'Unhandled Promise Rejection';
+    sendError({
+      category: 'runtime',
+      message: msg,
+      stack: msg
+    });
+  });
+
+  // 3b. Intercept console.error for React 19 component render failures
+  var origConsoleError = console.error;
+  console.error = function() {
+    var args = Array.prototype.slice.call(arguments);
+    origConsoleError.apply(console, args);
+    var firstArg = args[0];
+    if (typeof firstArg === 'string' && (firstArg.includes('The above error occurred') || firstArg.includes('Uncaught Error'))) {
+      sendError({
+        category: 'runtime',
+        message: firstArg.slice(0, 300),
+        stack: args.map(function(a) { return typeof a === 'object' ? (a && a.stack ? a.stack : JSON.stringify(a)) : String(a); }).join('\\n')
+      });
+    }
+  };
+
+  // Watchdog: Only surface a notice if React truly encountered a fatal error after a generous grace period (20s)
+  window.addEventListener('load', function() {
+    setTimeout(function() {
+      if (window.__zephyre_mounted) return;
+      var root = document.getElementById('root');
+      var loader = document.getElementById('zephyre-initial-loader');
+      if (window.__zephyre_last_error && root && (!root.childNodes || root.childNodes.length === 0 || (root.childNodes.length === 1 && root.contains(loader)))) {
+        sendError({
+          category: 'runtime',
+          message: window.__zephyre_last_error,
+          stack: window.__zephyre_last_error
+        });
+        if (loader) loader.remove();
+        root.innerHTML = '<div style=\"min-height:100vh;display:flex;align-items:center;justify-content:center;background:#09090b;color:#f87171;font-family:sans-serif;padding:2rem;\"><div style=\"max-width:540px;background:#18181b;padding:1.5rem;border-radius:1rem;border:1px solid #ef444433;box-shadow:0 20px 25px -5px rgba(0,0,0,0.5);\"><h3 style=\"font-weight:700;margin-bottom:0.5rem;color:#fca5a5;font-size:1.1rem;\">Application Runtime Notice</h3><p style=\"font-size:0.875rem;color:#a1a1aa;word-break:break-word;font-family:monospace;background:#09090b;padding:0.75rem;border-radius:0.5rem;border:1px solid #27272a;\">' + window.__zephyre_last_error + '</p><div style=\"margin-top:1rem;display:flex;gap:0.75rem;\"><button onclick=\"location.reload()\" style=\"padding:0.5rem 1rem;background:#ef4444;color:white;border:none;border-radius:0.5rem;font-size:0.75rem;cursor:pointer;font-weight:600;\">Reload App</button></div></div></div>';
+      }
+    }, 20000);
+  });
+
+  // 4. Fallback DOM inspector for <vite-error-overlay> ShadowRoot
+  function checkViteOverlay() {
+    var overlay = document.querySelector('vite-error-overlay');
+    if (overlay && overlay.shadowRoot) {
+      var root = overlay.shadowRoot;
+      var msgEl = root.querySelector('.message-body');
+      var fileEl = root.querySelector('.file');
+      var frameEl = root.querySelector('.frame');
+      var stackEl = root.querySelector('.stack');
+      var rawText = (root.textContent || '').trim();
+      var msg = (msgEl && msgEl.textContent ? msgEl.textContent : '') || rawText.split('\\n')[0] || 'Build error';
+      var frame = frameEl ? frameEl.textContent : '';
+      var fileText = fileEl ? fileEl.textContent : '';
+      var stack = stackEl ? stackEl.textContent : rawText;
+
+      var fileMatch = fileText.match(/(?:[a-zA-Z0-9_\\-\\.\\/]+\\.(?:jsx?|tsx?|css|json|html|py))/i) ||
+                      rawText.match(/(?:[a-zA-Z0-9_\\-\\.\\/]+\\.(?:jsx?|tsx?|css|json|html|py))/i);
+      var lineMatch = fileText.match(/:(\\d+)(?::(\\d+))?/) || rawText.match(/\\((\\d+):(\\d+)\\)/);
+
+      sendError({
+        category: 'compile',
+        message: msg.trim(),
+        file: fileMatch ? fileMatch[0].replace(/^home\\/user\\/app\\//, '') : '',
+        line: lineMatch ? parseInt(lineMatch[1], 10) : undefined,
+        column: lineMatch && lineMatch[2] ? parseInt(lineMatch[2], 10) : undefined,
+        codeFrame: frame || rawText,
+        stack: stack || rawText
+      });
+      return;
+    }
+    if (lastErrorKey && lastErrorKey.includes('compile') && !document.querySelector('vite-error-overlay')) {
+      clearError();
+    }
+  }
+
+  var observer = new MutationObserver(function() {
+    setTimeout(checkViteOverlay, 30);
+  });
+  if (document.documentElement) {
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+  } else {
+    document.addEventListener('DOMContentLoaded', function() {
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+    });
+  }
+
+  // Periodic fallback check
+  setInterval(checkViteOverlay, 400);
+})();
+</script>
+`.trim();
+
+export const ZEPHYRE_INITIAL_LOADER = `
+<div id="zephyre-initial-loader" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#09090b;color:#a1a1aa;font-family:system-ui,-apple-system,sans-serif;gap:12px;z-index:9999;">
+  <div style="width:28px;height:28px;border:2.5px solid rgba(255,255,255,0.1);border-top-color:#f97316;border-radius:50%;animation:zephyre-spin 0.8s linear infinite;"></div>
+  <div style="font-size:12px;font-weight:500;color:#d4d4d8;letter-spacing:0.02em;">Loading preview...</div>
+  <style>@keyframes zephyre-spin{to{transform:rotate(360deg)}}</style>
+</div>
+`.trim();
+
+export const ZEPHYRE_HMR_REPORTER_CODE = `
+// Live mount verification and HMR compilation error reporter for Zephyre IDE
+class ZephyreErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, message: (error && error.message) ? error.message : 'Application render error' };
+  }
+  componentDidCatch(error, info) {
+    try {
+      window.__zephyre_error_caught = true;
+      window.__zephyre_last_error = this.state.message;
+      var loader = document.getElementById('zephyre-initial-loader');
+      if (loader) loader.remove();
+      window.parent.postMessage({
+        source: 'zephyre-preview-error',
+        category: 'runtime',
+        message: this.state.message,
+        file: 'src/App.jsx',
+        stack: [error && error.stack, info && info.componentStack].filter(Boolean).join('\\n')
+      }, '*');
+    } catch (e) {}
+  }
+  render() {
+    if (this.state.hasError) {
+      return React.createElement(
+        'div',
+        { style: { minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#09090b', color: '#fca5a5', fontFamily: 'system-ui, sans-serif', padding: '24px' } },
+        React.createElement(
+          'div',
+          { style: { maxWidth: '520px', background: '#18181b', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '14px', padding: '20px' } },
+          React.createElement('h3', { style: { fontWeight: 700, fontSize: '16px', marginBottom: '8px' } }, 'Application Render Error'),
+          React.createElement('p', { style: { fontSize: '13px', color: '#a1a1aa', fontFamily: 'monospace', wordBreak: 'break-word' } }, this.state.message)
+        )
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function zephyreVerifyRenderedRoot(rootElement) {
+  if (typeof window === 'undefined' || !rootElement) return;
+  setTimeout(() => {
+    try {
+      var initLoader = document.getElementById('zephyre-initial-loader');
+      if (initLoader) initLoader.remove();
+      if (window.__zephyre_error_caught) return;
+
+      var hasDom = rootElement.children.length > 0 || (rootElement.textContent || '').trim().length > 0;
+      if (!hasDom) {
+        var emptyMsg = 'Root component <App /> rendered empty content (missing JSX return or empty output).';
+        window.__zephyre_last_error = emptyMsg;
+        window.parent.postMessage({
+          source: 'zephyre-preview-error',
+          category: 'runtime',
+          message: emptyMsg,
+          file: 'src/App.jsx',
+          stack: emptyMsg
+        }, '*');
+        rootElement.innerHTML = '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#09090b;color:#f87171;font-family:system-ui,sans-serif;padding:24px;"><div style="max-width:520px;background:#18181b;border:1px solid rgba(239,68,68,0.3);border-radius:14px;padding:20px;"><h3 style="font-weight:700;color:#fca5a5;margin:0 0 8px;font-size:16px;">Empty Application Output</h3><p style="font-size:13px;color:#a1a1aa;margin:0 0 14px;">The root App component returned no UI elements. Use Fix now in the workspace to restore the layout.</p><button onclick="location.reload()" style="padding:8px 14px;background:#f97316;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;">Reload Preview</button></div></div>';
+        return;
+      }
+
+      window.__zephyre_mounted = true;
+      window.parent.postMessage({ source: 'zephyre-preview-mounted' }, '*');
+    } catch(e) {}
+  }, 450);
+}
+
+if (import.meta.hot) {
+  import.meta.hot.on('vite:error', (payload) => {
+    try {
+      const err = payload.err || {};
+      const fullText = [
+        err.plugin ? \`[plugin:\${err.plugin}]\` : '',
+        err.id ? \`\${err.id}:\` : '',
+        err.message,
+        err.frame
+      ].filter(Boolean).join('\\n');
+      window.parent.postMessage({
+        source: 'zephyre-preview-error',
+        category: 'compile',
+        message: err.message || 'Build error',
+        file: err.id ? err.id.replace(/^.*\\/src\\//, 'src/').replace(/^.*\\/app\\//, '') : '',
+        line: err.loc?.line,
+        column: err.loc?.column,
+        codeFrame: err.frame || '',
+        stack: fullText
+      }, '*');
+    } catch (e) {}
+  });
+
+  import.meta.hot.on('vite:beforeUpdate', () => {
+    try {
+      window.parent.postMessage({ source: 'zephyre-preview-clear' }, '*');
+    } catch (e) {}
+  });
+}
+`.trim();
+
+/**
+ * Rewrites hardcoded localhost:3001 backend URLs in client source files to relative /api
+ * paths so browser previews route cleanly through Vite's /api proxy.
+ */
+export function normalizeClientApiUrls(code: string): string {
+    return code
+        .replace(/https?:\/\/(?:localhost|127\.0\.0\.1):3001(?=\/api\b)/g, "")
+        .replace(/(['"`])https?:\/\/(?:localhost|127\.0\.0\.1):3001\1/g, "$1$1");
+}
+
+/**
+ * Detects whether a backend script uses CommonJS (require/module.exports/__dirname)
+ * rather than ES module syntax.
+ */
+export function isCommonJsServerCode(code: string): boolean {
+    const hasEsm = /^\s*import\s+[\s\S]*?\s+from\s+['"]|^\s*export\s+/m.test(code);
+    const hasCjs = /\brequire\s*\(|\bmodule\.exports\b|\b__dirname\b|\b__filename\b/.test(code);
+    return hasCjs && !hasEsm;
+}
+
+/**
+ * Normalizes backend server code for port 3001, Node 20 sqlite shimming, and CJS vs ESM
+ * execution compatibility under a `"type": "module"` Vite workspace.
+ */
+export function prepareBackendServerFiles(rawServerCode: string): {
+    isCjs: boolean;
+    files: Record<string, string>;
+} {
+    const portNormalized = rawServerCode
+        .replace(/const\s+PORT\s*=\s*process\.env\.PORT\s*\|\|\s*\d+/g, "const PORT = process.env.BACKEND_PORT || 3001")
+        .replace(/const\s+PORT\s*=\s*3000\b/g, "const PORT = 3001")
+        .replace(/app\.listen\(\s*3000\s*,/g, "app.listen(3001,");
+
+    const isCjs = isCommonJsServerCode(portNormalized);
+    const files: Record<string, string> = {};
+
+    if (isCjs) {
+        files["sqlite-shim.cjs"] = SQLITE_SHIM_CJS_CODE;
+        files["server.cjs"] = portNormalized.includes("node:sqlite")
+            ? portNormalized.replace(/['"]node:sqlite['"]/g, "'./sqlite-shim.cjs'")
+            : portNormalized;
+        files["server.js"] = portNormalized;
+    } else {
+        files["sqlite-shim.js"] = SQLITE_SHIM_CODE;
+        files["server.js"] = portNormalized.includes("node:sqlite")
+            ? portNormalized.replace(/['"]node:sqlite['"]/g, "'./sqlite-shim.js'")
+            : portNormalized;
+    }
+
+    return { isCjs, files };
+}
+
+/**
+ * Starts the Node/Express backend on port 3001 with bounded exponential crash backoff
+ * so persistent startup failures write clearly to `/tmp/backend.log` instead of spinning CPU.
+ */
+export function buildBackendSupervisorCommand(baseDir = "/home/user/app"): string {
+    return `cd ${baseDir} && rm -f /tmp/backend-crash.flag && if [ -f server.cjs ] || [ -f server.js ]; then (nohup bash -c 'entry=$(if [ -f server.cjs ]; then echo server.cjs; else echo server.js; fi); fails=0; delay=1; while true; do start_ts=$(date +%s); env PORT=3001 BACKEND_PORT=3001 node "$entry" >> /tmp/backend.log 2>&1; rc=$?; elapsed=$(( $(date +%s) - start_ts )); if [ "$elapsed" -ge 10 ]; then fails=0; delay=1; else fails=$((fails + 1)); delay=$((delay < 16 ? delay * 2 : 16)); fi; if [ "$fails" -ge 5 ]; then echo "[BACKEND_CRASH_LIMIT] $entry crashed 5 times consecutively (last exit=$rc)." >> /tmp/backend.log; touch /tmp/backend-crash.flag; break; fi; sleep "$delay"; done' > /dev/null 2>&1 &); fi`;
+}
+
+export function buildViteSupervisorCommand(baseDir = "/home/user/app"): string {
+    return `cd ${baseDir} && (nohup bash -c 'export NODE_OPTIONS="--max-old-space-size=384"; while true; do (./node_modules/.bin/vite --host 0.0.0.0 --port 3000 || npx --yes vite --host 0.0.0.0 --port 3000) >> /tmp/dev-server.log 2>&1; sleep 1; done' > /dev/null 2>&1 &)`;
+}
+
+export function buildPythonSupervisorCommand(baseDir = "/home/user/app"): string {
+    return `cd ${baseDir} && touch /tmp/app.log; [ -f /tmp/zephyre-py-sup.pid ] && kill "$(cat /tmp/zephyre-py-sup.pid)" 2>/dev/null || true; rm -f /tmp/zephyre-py-sup.pid; (fuser -k 3000/tcp 2>/dev/null || true); pkill -f "python3 (main|app)\\.py" 2>/dev/null || true; if [ -f main.py ]; then (nohup bash -c 'echo $$ > /tmp/zephyre-py-sup.pid; while true; do python3 main.py >> /tmp/app.log 2>&1; sleep 1; done' > /dev/null 2>&1 &); elif [ -f app.py ]; then (nohup bash -c 'echo $$ > /tmp/zephyre-py-sup.pid; while true; do python3 app.py >> /tmp/app.log 2>&1; sleep 1; done' > /dev/null 2>&1 &); fi`;
+}

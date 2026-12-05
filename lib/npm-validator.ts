@@ -13,7 +13,15 @@ const BUILTIN_SAFE_PACKAGES = new Set([
 const VALID_NPM_PACKAGE_NAME_REGEX =
     /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
 
-const validatedPackageCache = new Map<string, boolean>();
+const NPM_CACHE_TTL_MS = 10 * 60 * 1000;
+const NPM_FETCH_TIMEOUT_MS = 3000;
+
+interface CacheEntry {
+    valid: boolean;
+    expiresAt: number;
+}
+
+const validatedPackageCache = new Map<string, CacheEntry>();
 
 function encodePackagePath(pkg: string): string {
     return pkg
@@ -23,14 +31,37 @@ function encodePackagePath(pkg: string): string {
         .join("/");
 }
 
+async function checkNpmPackageExists(pkg: string): Promise<"valid" | "missing" | "unknown"> {
+    const encodedPath = encodePackagePath(pkg);
+    const url = `https://registry.npmjs.org/${encodedPath}/latest`;
+
+    let res = await fetch(url, {
+        method: "HEAD",
+        signal: AbortSignal.timeout(NPM_FETCH_TIMEOUT_MS),
+    });
+
+    if (res.status === 405) {
+        res = await fetch(url, {
+            method: "GET",
+            signal: AbortSignal.timeout(NPM_FETCH_TIMEOUT_MS),
+        });
+    }
+
+    if (res.ok) return "valid";
+    if (res.status === 404) return "missing";
+    return "unknown";
+}
+
 /**
- * Validates npm dependency names against https://registry.npmjs.org so
- * hallucinated packages cannot break container builds.
+ * Validates npm dependency names against https://registry.npmjs.org using
+ * lightweight HEAD lookups (falling back to GET on 405) and a 10-minute cache
+ * so hallucinated packages cannot break container builds.
  */
 export async function validateDependencies(
     deps: Record<string, string>
 ): Promise<Record<string, string>> {
     const valid: Record<string, string> = {};
+    const now = Date.now();
 
     await Promise.all(
         Object.entries(deps).map(async ([rawPkg, version]) => {
@@ -45,24 +76,29 @@ export async function validateDependencies(
             }
 
             const cached = validatedPackageCache.get(pkg);
-            if (cached === true) {
-                valid[pkg] = version;
+            if (cached && cached.expiresAt > now) {
+                if (cached.valid) {
+                    valid[pkg] = version;
+                }
                 return;
             }
-            if (cached === false) {
-                return;
+            if (cached) {
+                validatedPackageCache.delete(pkg);
             }
 
             try {
-                const encodedPath = encodePackagePath(pkg);
-                const res = await fetch(`https://registry.npmjs.org/${encodedPath}/latest`, {
-                    signal: AbortSignal.timeout(2500),
-                });
-                if (res.ok) {
-                    validatedPackageCache.set(pkg, true);
+                const status = await checkNpmPackageExists(pkg);
+                if (status === "valid") {
+                    validatedPackageCache.set(pkg, {
+                        valid: true,
+                        expiresAt: Date.now() + NPM_CACHE_TTL_MS,
+                    });
                     valid[pkg] = version;
-                } else if (res.status === 404) {
-                    validatedPackageCache.set(pkg, false);
+                } else if (status === "missing") {
+                    validatedPackageCache.set(pkg, {
+                        valid: false,
+                        expiresAt: Date.now() + NPM_CACHE_TTL_MS,
+                    });
                 }
             } catch {
                 // Network failure or timeout: skip unverified package without poisoning cache

@@ -8,11 +8,14 @@ const mockConnectE2bSandbox = vi.fn();
 const mockKillE2bSandbox = vi.fn();
 const mockWriteFilesToSandbox = vi.fn();
 const mockStartSandboxApp = vi.fn();
+const mockDeleteSandboxFiles = vi.fn();
+const mockReadSandboxBackendError = vi.fn();
 const mockUserFindUnique = vi.fn();
 const mockUserUpdateMany = vi.fn();
 const mockWorkspaceFindUnique = vi.fn();
 const mockWorkspaceFindFirst = vi.fn();
 const mockWorkspaceUpdate = vi.fn();
+const mockWorkspaceUpdateMany = vi.fn();
 const mockWorkspaceCreate = vi.fn();
 const mockTransaction = vi.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops));
 const mockStreamGemini = vi.fn();
@@ -39,6 +42,8 @@ vi.mock("@/lib/e2b", () => ({
   killE2bSandbox: (...args: unknown[]) => mockKillE2bSandbox(...args),
   writeFilesToSandbox: (...args: unknown[]) => mockWriteFilesToSandbox(...args),
   startSandboxApp: (...args: unknown[]) => mockStartSandboxApp(...args),
+  deleteSandboxFiles: (...args: unknown[]) => mockDeleteSandboxFiles(...args),
+  readSandboxBackendError: (...args: unknown[]) => mockReadSandboxBackendError(...args),
   E2B_SANDBOX_TIMEOUT_MS: 900_000,
   STANDARD_VITE_CONFIG: "export default {}",
   normalizeClientApiUrls: (c: string) => c,
@@ -59,6 +64,7 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: (...args: unknown[]) => mockWorkspaceFindUnique(...args),
       findFirst: (...args: unknown[]) => mockWorkspaceFindFirst(...args),
       update: (...args: unknown[]) => mockWorkspaceUpdate(...args),
+      updateMany: (...args: unknown[]) => mockWorkspaceUpdateMany(...args),
       create: (...args: unknown[]) => mockWorkspaceCreate(...args),
     },
   },
@@ -91,6 +97,8 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     vi.clearAllMocks();
     mockAjProtect.mockResolvedValue({ isDenied: () => false });
     mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    mockDeleteSandboxFiles.mockResolvedValue(1);
+    mockReadSandboxBackendError.mockResolvedValue(null);
   });
 
   it("blocks cross-user sandbox access with 403 and sets HttpOnly proxy cookie without leaking token in JSON", async () => {
@@ -137,6 +145,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
   it("supports POST in /api/sandbox/proxy, reads HttpOnly cookie token, and blocks external 3xx SSRF redirects", async () => {
     const { POST } = await import("@/app/api/sandbox/proxy/route");
     mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockVerifySandboxOwnership.mockResolvedValue("authorized");
 
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
@@ -552,5 +561,171 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     const recJson = await recRes.json();
     expect(recJson.workspace.activeRequestId).toBe("req-saved-1");
     expect(recJson.credits).toBe(4);
+  });
+
+  it("enforces ownership in both query and path sandbox proxies and rewrites private Vite HTML/ESM assets", async () => {
+    const { GET: queryProxyGet } = await import("@/app/api/sandbox/proxy/route");
+    const { GET: pathProxyGet } = await import("@/app/api/sandbox/proxy/[sandboxId]/[[...path]]/route");
+
+    mockAuth.mockResolvedValue({ userId: "clerk_attacker" });
+    mockVerifySandboxOwnership.mockResolvedValue("forbidden");
+
+    const forbiddenQueryRes = await queryProxyGet(
+      new NextRequest("http://localhost/api/sandbox/proxy?url=https%3A%2F%2F3000-sb_victim.e2b.app%2F")
+    );
+    expect(forbiddenQueryRes.status).toBe(403);
+
+    const forbiddenPathRes = await pathProxyGet(
+      new NextRequest("http://localhost/api/sandbox/proxy/sb_victim/src/App.jsx"),
+      { params: Promise.resolve({ sandboxId: "sb_victim", path: ["src", "App.jsx"] }) }
+    );
+    expect(forbiddenPathRes.status).toBe(403);
+
+    mockAuth.mockResolvedValue({ userId: "clerk_owner" });
+    mockVerifySandboxOwnership.mockResolvedValue("authorized");
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          `<!doctype html><html><head></head><body><script type="module" src="/@vite/client"></script><script type="module" src="/src/main.jsx"></script></body></html>`,
+          {
+            status: 200,
+            headers: {
+              "content-type": "text/html; charset=utf-8",
+              "content-length": "999",
+              "content-encoding": "gzip",
+            },
+          }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          `import App from "/src/App.jsx";\nconst routePath = "/about";\nexport default App;`,
+          {
+            status: 200,
+            headers: { "content-type": "application/javascript" },
+          }
+        )
+      );
+
+    try {
+      const htmlRes = await pathProxyGet(
+        new NextRequest("http://localhost/api/sandbox/proxy/sb_owned1/", {
+          headers: {
+            cookie: "zephyre_e2b_sb_owned1=tok123; zephyre_e2b_host_sb_owned1=https://3000-sb_owned1.e2b.app",
+          },
+        }),
+        { params: Promise.resolve({ sandboxId: "sb_owned1" }) }
+      );
+      expect(htmlRes.status).toBe(200);
+      expect(htmlRes.headers.get("content-length")).toBeNull();
+      expect(htmlRes.headers.get("content-encoding")).toBeNull();
+      const htmlBody = await htmlRes.text();
+      expect(htmlBody).toContain(`src="/api/sandbox/proxy/sb_owned1/@vite/client"`);
+      expect(htmlBody).toContain(`src="/api/sandbox/proxy/sb_owned1/src/main.jsx"`);
+      expect(htmlBody).toContain("window.fetch");
+
+      const sentHeaders = (fetchSpy.mock.calls[0]?.[1] as RequestInit).headers as Headers;
+      expect(sentHeaders.get("e2b-traffic-access-token")).toBe("tok123");
+
+      const jsRes = await pathProxyGet(
+        new NextRequest("http://localhost/api/sandbox/proxy/sb_owned1/src/main.jsx"),
+        { params: Promise.resolve({ sandboxId: "sb_owned1", path: ["src", "main.jsx"] }) }
+      );
+      const jsBody = await jsRes.text();
+      expect(jsBody).toContain(`import App from "/api/sandbox/proxy/sb_owned1/src/App.jsx"`);
+      expect(jsBody).toContain(`const routePath = "/about";`);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("persists workspace.sandboxId, removes deleted files during sync, and reports backendError on health checks", async () => {
+    const { POST: sandboxPost } = await import("@/app/api/sandbox/route");
+
+    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockWorkspaceFindFirst.mockResolvedValueOnce({ id: "ws_1", sandboxId: "sb_stale_old" });
+    mockCreateE2bSandbox.mockResolvedValueOnce({ sandboxId: "sb_new_2" });
+    mockWriteFilesToSandbox.mockResolvedValueOnce({ stack: "react-node" });
+    mockStartSandboxApp.mockResolvedValueOnce({
+      previewUrl: "https://3000-sb_new_2.e2b.app",
+      trafficAccessToken: "priv-tok",
+      isPublic: false,
+    });
+    mockWorkspaceUpdate.mockResolvedValueOnce({ id: "ws_1", sandboxId: "sb_new_2" });
+
+    const startRes = await sandboxPost(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "start",
+          workspaceId: "ws_1",
+          fileData: { files: { "/src/App.jsx": { code: "export default function App() {}" } } },
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(startRes.status).toBe(200);
+    const startJson = await startRes.json();
+    expect(startJson.proxyUrl).toBe("/api/sandbox/proxy/sb_new_2/");
+    expect(mockKillE2bSandbox).toHaveBeenCalledWith("sb_stale_old");
+    expect(mockWorkspaceUpdate).toHaveBeenCalledWith({
+      where: { id: "ws_1" },
+      data: { sandboxId: "sb_new_2" },
+    });
+
+    mockVerifySandboxOwnership.mockResolvedValue("authorized");
+    const mockRun = vi.fn().mockResolvedValue({ stdout: "alive" });
+    const mockWrite = vi.fn().mockResolvedValue(undefined);
+    mockConnectE2bSandbox.mockResolvedValue({
+      sandboxId: "sb_new_2",
+      setTimeout: vi.fn().mockResolvedValue(undefined),
+      getHost: () => "3000-sb_new_2.e2b.app",
+      trafficAccessToken: "priv-tok",
+      files: { write: mockWrite },
+      commands: { run: mockRun },
+    });
+
+    const syncRes = await sandboxPost(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "sync",
+          sandboxId: "sb_new_2",
+          workspaceId: "ws_1",
+          deletedPaths: ["/src/Obsolete.jsx"],
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(syncRes.status).toBe(200);
+    const syncJson = await syncRes.json();
+    expect(syncJson.deletedCount).toBe(1);
+    expect(mockDeleteSandboxFiles).toHaveBeenCalledWith(
+      expect.anything(),
+      ["/src/Obsolete.jsx"],
+      "/home/user/app"
+    );
+
+    mockReadSandboxBackendError.mockResolvedValueOnce(
+      "server.js crashed on port 3001:\nSyntaxError: Unexpected token"
+    );
+    const healthRes = await sandboxPost(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "health",
+          sandboxId: "sb_new_2",
+          workspaceId: "ws_1",
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(healthRes.status).toBe(200);
+    const healthJson = await healthRes.json();
+    expect(healthJson.isPublic).toBe(false);
+    expect(healthJson.proxyUrl).toBe("/api/sandbox/proxy/sb_new_2/");
+    expect(healthJson.backendError).toContain("server.js crashed on port 3001");
   });
 });
