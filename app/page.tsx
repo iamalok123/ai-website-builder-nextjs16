@@ -4,7 +4,7 @@ import { useRef, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import { SignInButton, useAuth } from "@clerk/nextjs";
+import { SignInButton, useAuth, useClerk } from "@clerk/nextjs";
 import { CheckoutButton } from "@clerk/nextjs/experimental";
 import {
   ArrowRight,
@@ -40,6 +40,7 @@ import { toast } from "sonner";
 
 export default function Home() {
   const { isSignedIn, isLoaded, has, getToken } = useAuth();
+  const { openSignIn } = useClerk();
   const router = useRouter();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -96,22 +97,37 @@ export default function Home() {
     setAttachedFiles((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const handleSubmit = () => {
-    if (!prompt.trim() || !isSignedIn) return;
-    if (attachedFiles.length > 0) {
-      try {
-        sessionStorage.setItem(
-          "zephyre_pending_project",
-          JSON.stringify({
-            prompt: prompt.trim(),
-            attachedFiles,
-          })
-        );
-      } catch {
-        // Ignore sessionStorage restrictions in private/constrained browsers
-      }
+  const persistPendingProject = (trimmedPrompt: string) => {
+    if (!trimmedPrompt) return;
+    try {
+      sessionStorage.setItem(
+        "zephyre_pending_project",
+        JSON.stringify({
+          prompt: trimmedPrompt,
+          ...(attachedFiles.length > 0 ? { attachedFiles } : {}),
+        })
+      );
+    } catch {
+      // Ignore sessionStorage restrictions in private/constrained browsers
     }
-    router.push(`/workspace?prompt=${encodeURIComponent(prompt.trim())}`);
+  };
+
+  const handleSubmit = () => {
+    const trimmed = prompt.trim();
+    if (!trimmed) return;
+    const workspaceTarget = `/workspace?prompt=${encodeURIComponent(trimmed)}`;
+    persistPendingProject(trimmed);
+
+    if (!isSignedIn) {
+      if (!isLoaded) return;
+      openSignIn({
+        forceRedirectUrl: workspaceTarget,
+        signUpForceRedirectUrl: workspaceTarget,
+      });
+      return;
+    }
+
+    router.push(workspaceTarget);
   };
 
 
@@ -260,8 +276,23 @@ export default function Home() {
                         <span>Generate</span>
                       </Button>
                     ) : (
-                      <SignInButton mode="modal">
-                        <Button className="h-8 sm:h-8.5 rounded-lg sm:rounded-xl px-3 sm:px-4 text-xs font-semibold bg-linear-to-r from-amber-500 via-orange-500 to-red-500 hover:brightness-110 text-white shadow-md shadow-orange-500/25 flex items-center justify-center gap-1.5 cursor-pointer transition-all hover:scale-[1.02] active:scale-[0.98] border-0 shrink-0">
+                      <SignInButton
+                        mode="modal"
+                        forceRedirectUrl={
+                          prompt.trim()
+                            ? `/workspace?prompt=${encodeURIComponent(prompt.trim())}`
+                            : "/projects"
+                        }
+                        signUpForceRedirectUrl={
+                          prompt.trim()
+                            ? `/workspace?prompt=${encodeURIComponent(prompt.trim())}`
+                            : "/projects"
+                        }
+                      >
+                        <Button
+                          onMouseDown={() => persistPendingProject(prompt.trim())}
+                          className="h-8 sm:h-8.5 rounded-lg sm:rounded-xl px-3 sm:px-4 text-xs font-semibold bg-linear-to-r from-amber-500 via-orange-500 to-red-500 hover:brightness-110 text-white shadow-md shadow-orange-500/25 flex items-center justify-center gap-1.5 cursor-pointer transition-all hover:scale-[1.02] active:scale-[0.98] border-0 shrink-0"
+                        >
                           <Sparkles className="h-3.5 w-3.5" />
                           <span>Generate</span>
                         </Button>
@@ -480,7 +511,7 @@ export default function Home() {
                 Instant AI Generation
               </h3>
               <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed font-normal mb-6">
-                Describe your website in plain English. Gemini AI returns production-ready Next.js, React, and Tailwind code with clear page structures in seconds.
+                Describe your website in plain English. Gemini AI returns production-ready React, Tailwind, Node.js, or Python code with structured files in seconds.
               </p>
             </div>
 
@@ -720,7 +751,7 @@ export default function Home() {
 
           {/* Subtitle */}
           <p className="text-xs sm:text-sm text-zinc-400 max-w-md leading-relaxed">
-            Start for free with daily credits. Upgrade when you&apos;re ready to build more and move faster.
+            Start free with starter credits. Upgrade when you&apos;re ready for higher capacity and AI agent editing.
           </p>
         </div>
 
@@ -1307,6 +1338,16 @@ export default function Home() {
                 </h3>
                 <ul className="space-y-2.5 text-xs text-zinc-400 font-medium">
                   <li>
+                    <a href="#hero" className="hover:text-white transition-colors">
+                      Overview
+                    </a>
+                  </li>
+                  <li>
+                    <a href="#demo" className="hover:text-white transition-colors">
+                      Live Demo
+                    </a>
+                  </li>
+                  <li>
                     <a href="#features" className="hover:text-white transition-colors">
                       Features
                     </a>
@@ -1317,87 +1358,77 @@ export default function Home() {
                     </a>
                   </li>
                   <li>
-                    <a href="#templates" className="hover:text-white transition-colors">
-                      Templates
-                    </a>
-                  </li>
-                  <li>
                     <a href="#pricing" className="hover:text-white transition-colors">
                       Pricing
                     </a>
                   </li>
+                </ul>
+              </div>
+
+              {/* Workspace */}
+              <div>
+                <h3 className="text-xs font-bold text-zinc-200 uppercase tracking-wider mb-4">
+                  Workspace
+                </h3>
+                <ul className="space-y-2.5 text-xs text-zinc-400 font-medium">
                   <li>
-                    <a href="#changelog" className="hover:text-white transition-colors">
-                      Changelog
+                    <Link href="/workspace" className="hover:text-white transition-colors">
+                      AI Studio
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/projects" className="hover:text-white transition-colors">
+                      My Projects
+                    </Link>
+                  </li>
+                  <li>
+                    <a href="#faq" className="hover:text-white transition-colors">
+                      FAQ
+                    </a>
+                  </li>
+                  <li>
+                    <a href="#cta" className="hover:text-white transition-colors">
+                      Get Started
                     </a>
                   </li>
                 </ul>
               </div>
 
-              {/* Resources */}
+              {/* Connect */}
               <div>
                 <h3 className="text-xs font-bold text-zinc-200 uppercase tracking-wider mb-4">
-                  Resources
+                  Connect
                 </h3>
                 <ul className="space-y-2.5 text-xs text-zinc-400 font-medium">
                   <li>
-                    <a href="#docs" className="hover:text-white transition-colors">
-                      Documentation
+                    <a
+                      href="https://github.com/iamalok123"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:text-white transition-colors"
+                    >
+                      GitHub
                     </a>
                   </li>
                   <li>
-                    <a href="#tutorials" className="hover:text-white transition-colors">
-                      Tutorials
+                    <a
+                      href="https://x.com/_alok_h"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:text-white transition-colors"
+                    >
+                      X (Twitter)
                     </a>
                   </li>
                   <li>
-                    <a href="#blog" className="hover:text-white transition-colors">
-                      Blog
-                    </a>
+                    <Link href="/sign-in" className="hover:text-white transition-colors">
+                      Sign In
+                    </Link>
                   </li>
                   <li>
-                    <a href="#community" className="hover:text-white transition-colors">
-                      Community
-                    </a>
-                  </li>
-                  <li>
-                    <a href="#support" className="hover:text-white transition-colors">
-                      Support
-                    </a>
-                  </li>
-                </ul>
-              </div>
-
-              {/* Company */}
-              <div>
-                <h3 className="text-xs font-bold text-zinc-200 uppercase tracking-wider mb-4">
-                  Company
-                </h3>
-                <ul className="space-y-2.5 text-xs text-zinc-400 font-medium">
-                  <li>
-                    <a href="#about" className="hover:text-white transition-colors">
-                      About
-                    </a>
-                  </li>
-                  <li>
-                    <a href="#careers" className="hover:text-white transition-colors">
-                      Careers
-                    </a>
-                  </li>
-                  <li>
-                    <a href="#contact" className="hover:text-white transition-colors">
-                      Contact
-                    </a>
-                  </li>
-                  <li>
-                    <a href="#press" className="hover:text-white transition-colors">
-                      Press
-                    </a>
-                  </li>
-                  <li>
-                    <a href="#terms" className="hover:text-white transition-colors">
-                      Terms {"&"} Privacy
-                    </a>
+                    <Link href="/sign-up" className="hover:text-white transition-colors">
+                      Create Account
+                    </Link>
                   </li>
                 </ul>
               </div>

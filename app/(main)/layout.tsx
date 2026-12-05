@@ -6,7 +6,7 @@ const layout = ({
     children: React.ReactNode
 }>) => {
     return (
-        <div className='mt-16'>
+        <div className='min-h-screen bg-black'>
             {children}
         </div>
     )

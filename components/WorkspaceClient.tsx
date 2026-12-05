@@ -93,14 +93,6 @@ export function WorkspaceClient({
     }, [plan]);
 
     useEffect(() => {
-        setCredits(userCredits);
-    }, [userCredits]);
-
-    useEffect(() => {
-        setPlan(userPlan);
-    }, [userPlan]);
-
-    useEffect(() => {
         const handleSubscriptionUpdated = (event: Event) => {
             const detail = (event as CustomEvent<UserCreditInfo | undefined>).detail;
             if (!detail) return;
@@ -199,7 +191,10 @@ export function WorkspaceClient({
             displayContent?: string
         ) => {
             if (isGenerating || isImproving) return;
-            if (credits < MIN_CREDITS_TO_GENERATE) return;
+            if (credits < MIN_CREDITS_TO_GENERATE) {
+                toast.error("You're out of credits. Upgrade your plan to keep building.");
+                return;
+            }
 
             const isArray = Array.isArray(attachmentOrUrl);
             const attachedFiles = isArray ? attachmentOrUrl : undefined;
@@ -353,7 +348,10 @@ export function WorkspaceClient({
     const handleImprove = useCallback(
         async (userRequest: string) => {
             if (isGenerating || isImproving) return;
-            if (credits < MIN_CREDITS_TO_GENERATE) return;
+            if (credits < MIN_CREDITS_TO_GENERATE) {
+                toast.error("You're out of credits. Upgrade your plan to use Improve.");
+                return;
+            }
             if (!workspaceIdRef.current) return;
 
             // Read fileData from ref — never stale, never causes recreating this fn

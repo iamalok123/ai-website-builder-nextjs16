@@ -71,7 +71,7 @@ export const STEPS = [
     {
         number: "04",
         label: "Export and deploy",
-        desc: "Open in CodeSandbox, copy the source, and deploy to a live URL.",
+        desc: "Preview live in your cloud sandbox, download the full project as a ZIP archive, or deploy anywhere.",
     },
 ];
 
@@ -90,19 +90,19 @@ export const FAQS = [
   },
   {
     question: "How does the AI website builder work?",
-    answer: "Zephyre AI analyzes your prompt to generate full sitemaps, wireframes, style guides, and production-ready Next.js code tailored to your brand in seconds."
+    answer: "Zephyre AI analyzes your prompt to generate complete file trees, modular React & Tailwind or Python apps, and instant live cloud previews tailored to your idea in seconds."
   },
   {
-    question: "What are daily credits and how do they work?",
-    answer: "Daily credits let you generate and iterate on websites every day. Free accounts receive 10 generations upon sign up, and paid plans unlock unlimited daily credits."
+    question: "What are credits and how do they work?",
+    answer: "Credits let you generate and iterate on applications with AI. Free accounts receive 10 starter credits upon sign up, while Standard (25 credits) and Pro (40 credits + AI Improve Agent) expand your build quota."
   },
   {
     question: "Can I collaborate with my team?",
-    answer: "Yes! You can share workspace links, invite team members, leave real-time feedback, and export assets together."
+    answer: "Yes! Every project saves automatically to your workspace history so you can revisit, refine in the code editor, and export complete packages anytime."
   },
   {
-    question: "Can I export my designs to other tools?",
-    answer: "Absolutely. You can export clean React/Next.js TypeScript code, CSS styles, or copy raw HTML directly into your favorite editors."
+    question: "Can I export my projects to other tools?",
+    answer: "Absolutely. You can download your full React + Tailwind or Python project as a ready-to-run ZIP archive or inspect and copy individual source files directly."
   },
   {
     question: "Is my data private and secure?",

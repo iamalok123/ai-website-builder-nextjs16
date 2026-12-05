@@ -23,28 +23,24 @@ interface MobileHeaderMenuProps {
 export const MobileHeaderMenu = ({ user: initialUser }: MobileHeaderMenuProps) => {
     const [isOpen, setIsOpen] = useState(false)
     const { user: clerkUser, isSignedIn } = useUser()
-    const [liveUser, setLiveUser] = useState<UserCreditInfo | null>(initialUser ?? null)
+    const [syncedUser, setSyncedUser] = useState<UserCreditInfo | null>(null)
+
+    const user = syncedUser ?? initialUser ?? null;
 
     useEffect(() => {
-        if (initialUser) {
-            setLiveUser(initialUser)
-        }
-    }, [initialUser])
-
-    useEffect(() => {
-        if (!isOpen || !isSignedIn || liveUser) return;
+        if (!isOpen || !isSignedIn || user) return;
         getUserCreditInfo()
             .then((data) => {
-                if (data) setLiveUser(data);
+                if (data) setSyncedUser(data);
             })
             .catch(() => {});
-    }, [isOpen, isSignedIn, liveUser]);
+    }, [isOpen, isSignedIn, user]);
 
     useEffect(() => {
         const handleSubscriptionUpdated = (event: Event) => {
             const detail = (event as CustomEvent<UserCreditInfo | undefined>).detail;
             if (detail) {
-                setLiveUser((prev) => ({ ...(prev ?? {}), ...detail }));
+                setSyncedUser((prev) => ({ ...(prev ?? {}), ...detail }));
             }
         };
         window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
@@ -52,8 +48,6 @@ export const MobileHeaderMenu = ({ user: initialUser }: MobileHeaderMenuProps) =
             window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
         };
     }, []);
-
-    const user = liveUser;
     const displayName = user?.name || clerkUser?.fullName || clerkUser?.firstName || 'My Account'
     const displayEmail = user?.email || clerkUser?.primaryEmailAddress?.emailAddress || ''
 

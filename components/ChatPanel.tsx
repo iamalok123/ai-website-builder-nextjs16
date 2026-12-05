@@ -251,6 +251,7 @@ export function ChatPanel({
     const [isUploading, setIsUploading] = useState(false);
 
     const hasAutoSubmittedRef = useRef(false);
+    const hasShownNoCreditsToastRef = useRef(false);
     const noCredits = credits <= 0;
 
     // The last message is the live-streaming assistant placeholder during improve
@@ -273,33 +274,58 @@ export function ChatPanel({
     }, [messages, isGenerating, isImproving]);
 
     useEffect(() => {
-        if (hasAutoSubmittedRef.current || messages.length > 0)
+        if (hasAutoSubmittedRef.current || messages.length > 0) {
             return;
+        }
 
-        // Check if there are pending files and prompt passed from the home screen
+        let hasPendingStoragePrompt = false;
+        let pendingParsed: { prompt?: string; attachedFiles?: AttachedFile[] } | null = null;
         try {
-            const pendingRaw = typeof window !== "undefined" ? sessionStorage.getItem("zephyre_pending_project") : null;
+            const pendingRaw =
+                typeof window !== "undefined"
+                    ? sessionStorage.getItem("zephyre_pending_project")
+                    : null;
             if (pendingRaw) {
-                const pending = JSON.parse(pendingRaw);
-                sessionStorage.removeItem("zephyre_pending_project");
-                if (pending.prompt) {
-                    hasAutoSubmittedRef.current = true;
-                    onGenerate(pending.prompt, pending.attachedFiles);
-                    return;
-                }
+                pendingParsed = JSON.parse(pendingRaw) as {
+                    prompt?: string;
+                    attachedFiles?: AttachedFile[];
+                };
+                hasPendingStoragePrompt = Boolean(pendingParsed?.prompt);
             }
         } catch {}
+
+        if (noCredits) {
+            if ((hasPendingStoragePrompt || initialPrompt) && !hasShownNoCreditsToastRef.current) {
+                hasShownNoCreditsToastRef.current = true;
+                toast.error("You're out of credits. Upgrade your plan to generate this app.");
+            }
+            return;
+        }
+
+        // Check if there are pending files and prompt passed from the home screen
+        if (pendingParsed?.prompt) {
+            try {
+                sessionStorage.removeItem("zephyre_pending_project");
+            } catch {}
+            hasAutoSubmittedRef.current = true;
+            onGenerate(pendingParsed.prompt, pendingParsed.attachedFiles);
+            return;
+        }
 
         if (initialPrompt) {
             hasAutoSubmittedRef.current = true;
             onGenerate(initialPrompt);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [noCredits]);
 
     const handleSubmit = async () => {
         const trimmed = input.trim();
-        if (!trimmed || isGenerating || isImproving || noCredits) return;
+        if (!trimmed || isGenerating || isImproving) return;
+        if (noCredits) {
+            toast.error("You're out of credits. Upgrade your plan to keep building.");
+            return;
+        }
         const toSend = [...pendingFiles];
         const finalPrompt = selectedTarget
             ? `[Target Component/Element: ${selectedTarget}]\n${trimmed}`
