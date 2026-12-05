@@ -78,6 +78,9 @@ export function WorkspaceClient({
     const [workspaceId, setWorkspaceId] = useState<string | null>(
         workspace?.id ?? null
     );
+    const [workspaceSandboxId, setWorkspaceSandboxId] = useState<string | null>(
+        workspace?.sandboxId ?? null
+    );
     const [messages, setMessages] = useState<Message[]>(
         parseMessages(workspace?.messages)
     );
@@ -354,6 +357,9 @@ export function WorkspaceClient({
                                     isManualEditRef.current = false;
                                     setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
                                     setFileData(parseFileData(recData.workspace.fileData));
+                                    if (typeof recData.workspace.sandboxId === "string" || recData.workspace.sandboxId === null) {
+                                        setWorkspaceSandboxId(recData.workspace.sandboxId);
+                                    }
                                     if (typeof recData.credits === "number") {
                                         setCredits(recData.credits);
                                     }
@@ -555,6 +561,9 @@ export function WorkspaceClient({
                                     isManualEditRef.current = false;
                                     setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
                                     setFileData(parseFileData(recData.workspace.fileData));
+                                    if (typeof recData.workspace.sandboxId === "string" || recData.workspace.sandboxId === null) {
+                                        setWorkspaceSandboxId(recData.workspace.sandboxId);
+                                    }
                                     if (typeof recData.credits === "number") {
                                         setCredits(recData.credits);
                                     }
@@ -664,6 +673,7 @@ export function WorkspaceClient({
                 >
                     <CodePanel
                         workspaceId={workspaceId}
+                        workspaceSandboxId={workspaceSandboxId}
                         fileData={fileData}
                         isGenerating={isGenerating}
                         statusLog={statusLog}
