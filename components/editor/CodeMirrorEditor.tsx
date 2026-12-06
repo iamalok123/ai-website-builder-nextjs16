@@ -19,6 +19,7 @@ interface CodeMirrorEditorProps {
     onChange: (value: string) => void;
     readOnly?: boolean;
     isSyncing?: boolean;
+    isStreamingFile?: boolean;
     getFileIcon?: (filename: string) => React.ReactNode;
 }
 
@@ -55,11 +56,41 @@ export function CodeMirrorEditor({
     onChange,
     readOnly = false,
     isSyncing = false,
+    isStreamingFile = false,
     getFileIcon = defaultGetFileIcon,
 }: CodeMirrorEditorProps) {
     const [copied, setCopied] = useState(false);
     const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
     const copyTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const editorContainerRef = useRef<HTMLDivElement | null>(null);
+    const userScrolledUpRef = useRef(false);
+
+    useEffect(() => {
+        userScrolledUpRef.current = false;
+    }, [filePath, isStreamingFile]);
+
+    useEffect(() => {
+        const container = editorContainerRef.current;
+        if (!container) return;
+        const scroller = container.querySelector(".cm-scroller") as HTMLElement | null;
+        if (!scroller) return;
+
+        const handleScroll = () => {
+            const distanceFromBottom =
+                scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+            userScrolledUpRef.current = distanceFromBottom > 48;
+        };
+
+        scroller.addEventListener("scroll", handleScroll, { passive: true });
+        return () => scroller.removeEventListener("scroll", handleScroll);
+    }, [filePath, isStreamingFile]);
+
+    useEffect(() => {
+        if (!isStreamingFile || userScrolledUpRef.current) return;
+        const scroller = editorContainerRef.current?.querySelector(".cm-scroller") as HTMLElement | null;
+        if (!scroller) return;
+        scroller.scrollTop = scroller.scrollHeight;
+    }, [value, isStreamingFile]);
 
     useEffect(() => {
         return () => {
@@ -136,8 +167,13 @@ export function CodeMirrorEditor({
                 </div>
 
                 <div className="flex items-center gap-3 shrink-0">
-                    {/* Live E2B Sandbox Sync Status Pill */}
-                    {isSyncing ? (
+                    {/* Live Streaming / E2B Sandbox Sync Status Pill */}
+                    {isStreamingFile ? (
+                        <div className="flex items-center gap-1.5 text-[10px] text-amber-300 font-medium">
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
+                            <span>Streaming code…</span>
+                        </div>
+                    ) : isSyncing ? (
                         <div className="flex items-center gap-1.5 text-[10px] text-amber-400 font-medium">
                             <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
                             <span>Syncing...</span>
@@ -165,7 +201,10 @@ export function CodeMirrorEditor({
             </div>
 
             {/* ── CodeMirror 6 Pure Black Editor Container ── */}
-            <div className="flex-1 relative min-h-0 min-w-0 bg-black overflow-hidden select-text">
+            <div
+                ref={editorContainerRef}
+                className="flex-1 relative min-h-0 min-w-0 bg-black overflow-hidden select-text"
+            >
                 <CodeMirror
                     value={value}
                     height="100%"

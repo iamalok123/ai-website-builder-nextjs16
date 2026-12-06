@@ -66,6 +66,11 @@ interface CodePanelProps {
     workspaceId?: string | null;
     workspaceSandboxId?: string | null;
     fileData: FileData | null;
+    authoritativeFileData?: FileData | null;
+    streamingPaths?: Set<string>;
+    activeStreamingFile?: string | null;
+    streamRunId?: number;
+    onVisualCodeVisibilityChange?: (isVisible: boolean) => void;
     isGenerating: boolean;
     statusLog: StatusStep[];
     onImprove: (userRequest: string) => Promise<void>;
@@ -87,6 +92,11 @@ export function CodePanel({
     workspaceId,
     workspaceSandboxId,
     fileData,
+    authoritativeFileData,
+    streamingPaths,
+    activeStreamingFile,
+    streamRunId = 0,
+    onVisualCodeVisibilityChange,
     isGenerating,
     statusLog,
     onImprove,
@@ -116,6 +126,13 @@ export function CodePanel({
     const [isFixingError, setIsFixingError] = useState(false);
     const [isInspectorActive, setIsInspectorActive] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
+    const [manualOverrideRunId, setManualOverrideRunId] = useState<number | null>(null);
+
+    const realFileData = authoritativeFileData !== undefined ? authoritativeFileData : fileData;
+
+    useEffect(() => {
+        onVisualCodeVisibilityChange?.(activeTab === "code");
+    }, [activeTab, onVisualCodeVisibilityChange]);
 
     const {
         sandboxId,
@@ -136,14 +153,14 @@ export function CodePanel({
     } = useSandbox({
         workspaceId,
         workspaceSandboxId,
-        fileData,
+        fileData: realFileData,
         isGenerating,
         isImproving,
         previewError,
     });
 
     const previewUrlRef = useRef<string | null>(previewUrl);
-    const fileDataRef = useRef(fileData);
+    const fileDataRef = useRef(realFileData);
     const sandboxIdRef = useRef<string | null>(sandboxId);
     const startSandboxRef = useRef(startSandbox);
 
@@ -152,8 +169,8 @@ export function CodePanel({
     }, [previewUrl]);
 
     useEffect(() => {
-        fileDataRef.current = fileData;
-    }, [fileData]);
+        fileDataRef.current = realFileData;
+    }, [realFileData]);
 
     useEffect(() => {
         sandboxIdRef.current = sandboxId;
@@ -235,11 +252,11 @@ export function CodePanel({
     }, [previewError, backendError, sandboxError]);
 
     const handleFixActiveError = useCallback(async () => {
-        if (!activeError || !fileData) return;
+        if (!activeError || !realFileData) return;
         setIsFixingError(true);
         markFixPending(true);
         try {
-            const prompt = buildErrorFixPrompt(activeError, fileData);
+            const prompt = buildErrorFixPrompt(activeError, realFileData);
             const display = formatErrorFixDisplay(activeError);
             await onFixError(prompt, display);
         } catch (err) {
@@ -249,7 +266,7 @@ export function CodePanel({
         } finally {
             setIsFixingError(false);
         }
-    }, [activeError, fileData, onFixError, markFixPending]);
+    }, [activeError, realFileData, onFixError, markFixPending]);
 
     const handleDismissError = useCallback(() => {
         setPreviewError(null);
@@ -276,6 +293,18 @@ export function CodePanel({
     }, [fileList, searchQuery]);
 
     const activeFile = useMemo(() => {
+        const userOverrodeCurrentRun =
+            manualOverrideRunId !== null && manualOverrideRunId === streamRunId;
+        if (activeStreamingFile && !userOverrodeCurrentRun) {
+            const streamExists =
+                files[activeStreamingFile] ||
+                (activeStreamingFile.startsWith("/") && files[activeStreamingFile.slice(1)]) ||
+                (!activeStreamingFile.startsWith("/") && files["/" + activeStreamingFile]);
+            if (streamExists) {
+                return activeStreamingFile;
+            }
+        }
+
         if (fileList.length === 0) return selectedFile;
         const hasExact = files[selectedFile];
         const hasAlt1 = selectedFile.startsWith("/") && files[selectedFile.slice(1)];
@@ -296,7 +325,31 @@ export function CodePanel({
             : files["/index.html"]
             ? "/index.html"
             : fileList[0] || selectedFile;
-    }, [fileList, files, selectedFile]);
+    }, [
+        activeStreamingFile,
+        fileList,
+        files,
+        manualOverrideRunId,
+        selectedFile,
+        streamRunId,
+    ]);
+
+    const effectiveCollapsedFolders = useMemo(() => {
+        if (!activeStreamingFile || collapsedFolders.size === 0) {
+            return collapsedFolders;
+        }
+        const next = new Set(collapsedFolders);
+        const parts = activeStreamingFile.split("/").filter(Boolean);
+        let acc = "";
+        let changed = false;
+        for (let i = 0; i < parts.length - 1; i++) {
+            acc += "/" + parts[i];
+            if (next.delete(acc)) {
+                changed = true;
+            }
+        }
+        return changed ? next : collapsedFolders;
+    }, [collapsedFolders, activeStreamingFile]);
 
     const selectedCode = useMemo(() => {
         if (files[activeFile]) return files[activeFile].code;
@@ -309,17 +362,28 @@ export function CodePanel({
         return "";
     }, [files, activeFile]);
 
+    const handleSelectFileManually = useCallback(
+        (path: string) => {
+            if (isGenerating || isImproving || (streamingPaths && streamingPaths.size > 0)) {
+                setManualOverrideRunId(streamRunId);
+            }
+            setSelectedFile(path);
+        },
+        [isGenerating, isImproving, streamRunId, streamingPaths]
+    );
+
     const handleCodeChange = (newCode: string) => {
-        if (!fileData || !activeFile || isGenerating || isImproving) return;
+        if (!realFileData || !activeFile || isGenerating || isImproving) return;
 
         let targetKey = activeFile;
-        if (!files[targetKey]) {
-            if (targetKey.startsWith("/") && files[targetKey.slice(1)]) targetKey = targetKey.slice(1);
-            else if (!targetKey.startsWith("/") && files["/" + targetKey]) targetKey = "/" + targetKey;
+        const baseFiles = realFileData.files || {};
+        if (!baseFiles[targetKey]) {
+            if (targetKey.startsWith("/") && baseFiles[targetKey.slice(1)]) targetKey = targetKey.slice(1);
+            else if (!targetKey.startsWith("/") && baseFiles["/" + targetKey]) targetKey = "/" + targetKey;
         }
 
         const updatedFiles = {
-            ...files,
+            ...baseFiles,
             [targetKey]: { code: newCode },
         };
 
@@ -334,8 +398,8 @@ export function CodePanel({
         onFilePatch(
             {
                 files: updatedFiles,
-                dependencies: fileData.dependencies ?? {},
-                title: fileData.title,
+                dependencies: realFileData.dependencies ?? {},
+                title: realFileData.title,
             },
             { replaceFiles: true }
         );
@@ -378,13 +442,13 @@ export function CodePanel({
     };
 
     const handleExportZip = async () => {
-        if (isExporting || !fileData?.files) return;
+        if (isExporting || !realFileData?.files) return;
         setIsExporting(true);
 
         try {
             const { default: JSZip } = await import("jszip");
             const zip = new JSZip();
-            for (const [path, fileObj] of Object.entries(fileData.files)) {
+            for (const [path, fileObj] of Object.entries(realFileData.files)) {
                 const cleanPath = path.startsWith("/") ? path.slice(1) : path;
                 zip.file(cleanPath, fileObj.code);
             }
@@ -393,7 +457,7 @@ export function CodePanel({
             const url = URL.createObjectURL(blob);
             const a = document.createElement("a");
             a.href = url;
-            a.download = `${(fileData.title || "zephyre-app").toLowerCase().replace(/\s+/g, "-")}.zip`;
+            a.download = `${(realFileData.title || "zephyre-app").toLowerCase().replace(/\s+/g, "-")}.zip`;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -556,7 +620,7 @@ export function CodePanel({
                                 <Button
                                     variant="ghost"
                                     size="sm"
-                                    onClick={() => fileData && startSandbox(fileData, sandboxId)}
+                                    onClick={() => realFileData && startSandbox(realFileData, sandboxId)}
                                     title="Restart cloud sandbox container"
                                     className="hidden md:inline-flex h-8 gap-1.5 px-2 text-xs text-zinc-400 hover:text-orange-300 hover:bg-orange-500/10 cursor-pointer"
                                 >
@@ -681,8 +745,8 @@ export function CodePanel({
                         showErrorDetails={showErrorDetails}
                         onToggleDetails={() => setShowErrorDetails((prev) => !prev)}
                         isFixingError={isFixingError}
-                        hasFiles={Boolean(fileData)}
-                        onRetryStart={() => fileData && startSandbox(fileData)}
+                        hasFiles={Boolean(realFileData)}
+                        onRetryStart={() => realFileData && startSandbox(realFileData)}
                         onFixError={handleFixActiveError}
                         onDismissError={handleDismissError}
                     />
@@ -700,11 +764,13 @@ export function CodePanel({
                     <FileExplorer
                         filteredFileList={filteredFileList}
                         activeFile={activeFile}
-                        onSelectFile={setSelectedFile}
-                        collapsedFolders={collapsedFolders}
+                        onSelectFile={handleSelectFileManually}
+                        collapsedFolders={effectiveCollapsedFolders}
                         onToggleFolder={handleToggleFolder}
                         searchQuery={searchQuery}
                         onSearchChange={setSearchQuery}
+                        streamingPaths={streamingPaths}
+                        activeStreamingFile={activeStreamingFile}
                     />
 
                     <div className="relative flex-1 flex flex-col min-w-0 h-full overflow-hidden">
@@ -712,8 +778,16 @@ export function CodePanel({
                             value={selectedCode}
                             filePath={activeFile}
                             onChange={handleCodeChange}
-                            readOnly={isGenerating || isImproving}
+                            readOnly={
+                                isGenerating ||
+                                isImproving ||
+                                Boolean(streamingPaths?.has(activeFile))
+                            }
                             isSyncing={isSyncing && !isGenerating && !isImproving}
+                            isStreamingFile={Boolean(
+                                activeStreamingFile === activeFile ||
+                                    streamingPaths?.has(activeFile)
+                            )}
                             getFileIcon={getFileIcon}
                         />
 

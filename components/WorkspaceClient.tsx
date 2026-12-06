@@ -31,6 +31,7 @@ import type { UserCreditInfo } from "@/actions/user";
 import { buildErrorFixPrompt, formatErrorFixDisplay, parseRawError } from "@/lib/error-fixer";
 import { SUBSCRIPTION_UPDATED_EVENT } from "@/lib/subscription-sync";
 import { sanitizeMessagesForPersistence } from "@/lib/message-sanitizer";
+import { useStreamingFileReveal } from "@/hooks/useStreamingFileReveal";
 
 
 
@@ -88,9 +89,21 @@ export function WorkspaceClient({
     const [messages, setMessages] = useState<Message[]>(
         parseMessages(workspace?.messages)
     );
-    const [fileData, setFileData] = useState<FileData | null>(
-        parseFileData(workspace?.fileData)
-    );
+    const {
+        authoritativeFileData: fileData,
+        authoritativeFileDataRef: fileDataRef,
+        visualFileData,
+        streamingPaths,
+        activeStreamingFile,
+        streamRunId,
+        beginRun,
+        enqueueStreamedFile,
+        finalizeAuthoritative,
+        snapToAuthoritative,
+        cancelRun,
+        applyManualFilePatch,
+        setPauseVisualRepaints,
+    } = useStreamingFileReveal(parseFileData(workspace?.fileData));
     const [snapshots, setSnapshots] = useState<WorkspaceSnapshotSummary[]>(
         Array.isArray(workspace?.snapshots) ? workspace.snapshots : []
     );
@@ -148,14 +161,6 @@ export function WorkspaceClient({
     useEffect(() => {
         workspaceIdRef.current = workspaceId;
     }, [workspaceId]);
-
-
-    // fileData ref — so handleImprove never closes over stale fileData
-    // even as file_patch events stream in
-    const fileDataRef = useRef<FileData | null>(fileData);
-    useEffect(() => {
-        fileDataRef.current = fileData;
-    }, [fileData]);
 
     // Auto-save manual edits to the database (only when user actively typed in editor)
     useEffect(() => {
@@ -244,6 +249,7 @@ export function WorkspaceClient({
             setMessages((prev) => [...prev, userMessage]);
             setIsGenerating(true);
             setStatusLog([{ label: "Thinking…", status: "running" }]);
+            beginRun(preGenerateFileData);
 
             // Flush any pending manual editor changes so Postgres stays authoritative before generating
             if (currentWorkspaceId && isManualEditRef.current && fileDataRef.current) {
@@ -353,20 +359,12 @@ export function WorkspaceClient({
                                 typeof event.code === "string"
                             ) {
                                 isManualEditRef.current = false;
-                                setFileData((prev) => ({
-                                    title: prev?.title || "Zephyre App",
-                                    dependencies: prev?.dependencies || {},
-                                    ...(prev || {}),
-                                    files: {
-                                        ...(prev?.files || {}),
-                                        [event.path]: { code: event.code },
-                                    },
-                                }));
+                                enqueueStreamedFile(event.path, event.code);
                             } else if (event.type === "done") {
                                 completeSteps();
                                 isManualEditRef.current = false;
                                 setWorkspaceId(event.workspaceId);
-                                setFileData(event.fileData);
+                                finalizeAuthoritative(event.fileData);
                                 if (typeof event.version === "number") {
                                     workspaceVersionRef.current = event.version;
                                 }
@@ -393,7 +391,7 @@ export function WorkspaceClient({
                                 );
                             } else if (event.type === "error") {
                                 toast.error(event.message);
-                                setFileData(preGenerateFileData);
+                                cancelRun(preGenerateFileData);
                                 setMessages((prev) => prev.slice(0, -1));
                                 return;
                             }
@@ -414,7 +412,7 @@ export function WorkspaceClient({
                                 if (recData?.workspace?.activeRequestId === requestId) {
                                     isManualEditRef.current = false;
                                     setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
-                                    setFileData(parseFileData(recData.workspace.fileData));
+                                    snapToAuthoritative(parseFileData(recData.workspace.fileData));
                                     if (typeof recData.workspace.version === "number") {
                                         workspaceVersionRef.current = recData.workspace.version;
                                     }
@@ -437,14 +435,14 @@ export function WorkspaceClient({
                     }
                     console.error("Stream reading error:", streamErr);
                     toast.error("Connection lost, please try again");
-                    setFileData(preGenerateFileData);
+                    cancelRun(preGenerateFileData);
                     setMessages((prev) => prev.slice(0, -1));
                     return;
                 }
             } catch (err) {
                 // User-initiated stop — silently roll back the user message
                 if (err instanceof Error && err.name === "AbortError") {
-                    setFileData(preGenerateFileData);
+                    cancelRun(preGenerateFileData);
                     setMessages((prev) => prev.slice(0, -1));
                     return;
                 }
@@ -452,7 +450,7 @@ export function WorkspaceClient({
                 toast.error(
                     err instanceof Error ? err.message : "Something went wrong."
                 );
-                setFileData(preGenerateFileData);
+                cancelRun(preGenerateFileData);
                 setMessages((prev) => prev.slice(0, -1));
             } finally {
                 generateAbortRef.current = null;
@@ -460,8 +458,7 @@ export function WorkspaceClient({
                 setStatusLog([]);
             }
         },
-        [credits, isGenerating, isImproving, userId]
-        // fileData intentionally omitted — read via fileDataRef
+        [beginRun, cancelRun, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, snapToAuthoritative, userId]
     );
 
     const handleImprove = useCallback(
@@ -478,6 +475,7 @@ export function WorkspaceClient({
             if (!currentFileData) return;
 
             setIsImproving(true);
+            beginRun(currentFileData);
 
             setMessages((prev) => [
                 ...prev,
@@ -558,11 +556,6 @@ export function WorkspaceClient({
                 let buffer = "";
                 let accumulatedThinking = "";
 
-                // Accumulate patches locally — only apply to state at done.
-                // Applying on every file_patch event would update fileData state,
-                // which feeds into SandpackProvider and can cause remounts mid-stream.
-                const localPatches: Record<string, { code: string }> = {};
-
                 try {
                     while (true) {
                         const { done, value } = await reader.read();
@@ -592,13 +585,17 @@ export function WorkspaceClient({
                                     };
                                     return updated;
                                 });
-                            } else if (event.type === "file_patch") {
-                                // Accumulate locally — don't touch state yet
-                                localPatches[event.path] = { code: event.code };
+                            } else if (
+                                event.type === "file_patch" &&
+                                typeof event.path === "string" &&
+                                typeof event.code === "string"
+                            ) {
+                                // Stream directly into visual Explorer + Editor while keeping authoritative state isolated
+                                enqueueStreamedFile(event.path, event.code);
                             } else if (event.type === "done") {
-                                // Apply all patches at once now that the stream is complete
+                                // Finalize authoritative files for E2B/ZIP/DB while animation converges cleanly
                                 isManualEditRef.current = false;
-                                setFileData(event.fileData);
+                                finalizeAuthoritative(event.fileData);
                                 if (typeof event.version === "number") {
                                     workspaceVersionRef.current = event.version;
                                 }
@@ -622,6 +619,7 @@ export function WorkspaceClient({
                                 });
                             } else if (event.type === "error") {
                                 toast.error(event.message);
+                                cancelRun(currentFileData);
                                 setMessages((prev) => prev.slice(0, -2));
                                 return;
                             }
@@ -641,7 +639,7 @@ export function WorkspaceClient({
                                 if (recData?.workspace?.activeRequestId === requestId) {
                                     isManualEditRef.current = false;
                                     setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
-                                    setFileData(parseFileData(recData.workspace.fileData));
+                                    snapToAuthoritative(parseFileData(recData.workspace.fileData));
                                     if (typeof recData.workspace.version === "number") {
                                         workspaceVersionRef.current = recData.workspace.version;
                                     }
@@ -662,24 +660,26 @@ export function WorkspaceClient({
                     }
                     console.error("Stream reading error:", streamErr);
                     toast.error("Connection lost, please try again");
+                    cancelRun(currentFileData);
                     setMessages((prev) => prev.slice(0, -2));
                     return;
                 }
             } catch (err) {
                 // User-initiated stop — silently roll back the user + placeholder messages
                 if (err instanceof Error && err.name === "AbortError") {
+                    cancelRun(currentFileData);
                     setMessages((prev) => prev.slice(0, -2));
                     return;
                 }
                 toast.error(err instanceof Error ? err.message : "Improve failed.");
+                cancelRun(currentFileData);
                 setMessages((prev) => prev.slice(0, -2));
             } finally {
                 improveAbortRef.current = null;
                 setIsImproving(false);
             }
         },
-        // fileData intentionally omitted — read via fileDataRef above
-        [credits, isGenerating, isImproving, userId]
+        [beginRun, cancelRun, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, snapToAuthoritative, userId]
     );
 
     // Cancel whichever stream is currently in-flight
@@ -692,7 +692,7 @@ export function WorkspaceClient({
     const handleFilePatch = useCallback(
         (patches: FileData, options?: { replaceFiles?: boolean }) => {
             isManualEditRef.current = true;
-            setFileData((prev) => {
+            applyManualFilePatch((prev) => {
                 if (!prev) return patches;
                 return {
                     ...prev,
@@ -700,9 +700,9 @@ export function WorkspaceClient({
                     files: options?.replaceFiles
                         ? { ...(patches.files || {}) }
                         : {
-                            ...prev.files,
-                            ...(patches.files || {}),
-                        },
+                              ...prev.files,
+                              ...(patches.files || {}),
+                          },
                     dependencies: {
                         ...prev.dependencies,
                         ...(patches.dependencies || {}),
@@ -710,7 +710,7 @@ export function WorkspaceClient({
                 };
             });
         },
-        []
+        [applyManualFilePatch]
     );
 
 
@@ -726,7 +726,7 @@ export function WorkspaceClient({
                     return;
                 }
                 isManualEditRef.current = false;
-                setFileData(res.fileData);
+                snapToAuthoritative(res.fileData);
                 if (typeof res.version === "number") {
                     workspaceVersionRef.current = res.version;
                 }
@@ -740,7 +740,7 @@ export function WorkspaceClient({
                 setIsRevertingSnapshot(false);
             }
         },
-        [isGenerating, isImproving, isRevertingSnapshot]
+        [isGenerating, isImproving, isRevertingSnapshot, snapToAuthoritative]
     );
 
     const toggleMobileView = useCallback(() => {
@@ -797,7 +797,12 @@ export function WorkspaceClient({
                     <CodePanel
                         workspaceId={workspaceId}
                         workspaceSandboxId={workspaceSandboxId}
-                        fileData={fileData}
+                        fileData={visualFileData}
+                        authoritativeFileData={fileData}
+                        streamingPaths={streamingPaths}
+                        activeStreamingFile={activeStreamingFile}
+                        streamRunId={streamRunId}
+                        onVisualCodeVisibilityChange={(isVisible) => setPauseVisualRepaints(!isVisible)}
                         isGenerating={isGenerating}
                         statusLog={statusLog}
                         onImprove={handleImprove}

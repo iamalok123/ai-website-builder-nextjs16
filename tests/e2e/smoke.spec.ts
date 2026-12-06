@@ -239,9 +239,14 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         expect(sandboxActionsSeen).toContain("warm");
         expect(sandboxActionsSeen).toContain("start");
 
-        // Switch to Code tab and verify incrementally streamed component file exists
+        // Switch to Code tab and verify incrementally streamed component file and converged CodeMirror text
         await page.getByRole("tab", { name: /Code/i }).click();
-        await expect(page.getByText("TimerDisplay.jsx")).toBeVisible();
+        const timerFileBtn = page.getByText("TimerDisplay.jsx").first();
+        await expect(timerFileBtn).toBeVisible();
+        await timerFileBtn.click();
+        await expect(page.locator(".cm-content")).toContainText("25:00 Focus", {
+            timeout: 10_000,
+        });
 
         // Open History dropdown and verify snapshot checkpoints are rendered
         await page.getByRole("button", { name: /History/i }).click();

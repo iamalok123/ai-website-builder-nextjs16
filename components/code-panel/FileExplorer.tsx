@@ -79,6 +79,8 @@ function FileTreeNodeItem({
     collapsedFolders,
     onToggleFolder,
     isSearching = false,
+    streamingPaths,
+    activeStreamingFile,
 }: {
     node: FileTreeNode;
     depth: number;
@@ -87,6 +89,8 @@ function FileTreeNodeItem({
     collapsedFolders: Set<string>;
     onToggleFolder: (path: string) => void;
     isSearching?: boolean;
+    streamingPaths?: Set<string>;
+    activeStreamingFile?: string | null;
 }) {
     if (node.isFolder) {
         const isCollapsed = isSearching ? false : collapsedFolders.has(node.path);
@@ -121,6 +125,8 @@ function FileTreeNodeItem({
                                 collapsedFolders={collapsedFolders}
                                 onToggleFolder={onToggleFolder}
                                 isSearching={isSearching}
+                                streamingPaths={streamingPaths}
+                                activeStreamingFile={activeStreamingFile}
                             />
                         ))}
                     </div>
@@ -134,18 +140,49 @@ function FileTreeNodeItem({
         (node.path.startsWith("/") && selectedFile === node.path.slice(1)) ||
         (!node.path.startsWith("/") && selectedFile === "/" + node.path);
 
+    const isStreaming = Boolean(
+        streamingPaths &&
+            (streamingPaths.has(node.path) ||
+                (node.path.startsWith("/") && streamingPaths.has(node.path.slice(1))) ||
+                (!node.path.startsWith("/") && streamingPaths.has("/" + node.path)))
+    );
+    const isActivelyTyping =
+        Boolean(activeStreamingFile) &&
+        (activeStreamingFile === node.path ||
+            (node.path.startsWith("/") && activeStreamingFile === node.path.slice(1)) ||
+            (!node.path.startsWith("/") && activeStreamingFile === "/" + node.path));
+
     return (
         <button
             onClick={() => onSelectFile(node.path)}
             style={{ paddingLeft: `${depth * 14 + 16}px` }}
-            className={`w-full flex items-center gap-2 py-1.5 pr-2.5 rounded-md text-xs font-mono transition-colors text-left truncate ${
+            className={`w-full flex items-center justify-between gap-2 py-1.5 pr-2.5 rounded-md text-xs font-mono transition-colors text-left truncate ${
                 isSelected
                     ? "bg-orange-500/20 text-orange-300 font-medium border-l-2 border-orange-500"
-                    : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5"
+                    : isStreaming
+                      ? "text-amber-200/90 hover:bg-white/5"
+                      : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5"
             }`}
         >
-            {getFileIcon(node.name)}
-            <span className="truncate">{node.name}</span>
+            <span className="flex items-center gap-2 min-w-0">
+                {getFileIcon(node.name)}
+                <span className="truncate">{node.name}</span>
+            </span>
+            {isStreaming && (
+                <span
+                    className="relative flex h-2 w-2 shrink-0"
+                    title={isActivelyTyping ? "Streaming code…" : "Queued to stream"}
+                >
+                    {isActivelyTyping && (
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                    )}
+                    <span
+                        className={`relative inline-flex h-2 w-2 rounded-full ${
+                            isActivelyTyping ? "bg-amber-400" : "bg-amber-400/50"
+                        }`}
+                    />
+                </span>
+            )}
         </button>
     );
 }
@@ -158,6 +195,8 @@ interface FileExplorerProps {
     onToggleFolder: (path: string) => void;
     searchQuery: string;
     onSearchChange: (value: string) => void;
+    streamingPaths?: Set<string>;
+    activeStreamingFile?: string | null;
 }
 
 export function FileExplorer({
@@ -168,6 +207,8 @@ export function FileExplorer({
     onToggleFolder,
     searchQuery,
     onSearchChange,
+    streamingPaths,
+    activeStreamingFile,
 }: FileExplorerProps) {
     const fileTree = useMemo(() => buildFileTree(filteredFileList), [filteredFileList]);
 
@@ -212,6 +253,8 @@ export function FileExplorer({
                         collapsedFolders={collapsedFolders}
                         onToggleFolder={onToggleFolder}
                         isSearching={Boolean(searchQuery.trim())}
+                        streamingPaths={streamingPaths}
+                        activeStreamingFile={activeStreamingFile}
                     />
                 ))}
                 {filteredFileList.length === 0 && (
