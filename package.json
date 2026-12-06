@@ -12,9 +12,9 @@
     "postinstall": "prisma generate",
     "e2b:build-template": "node ./scripts/build-e2b-template.mjs",
     "lint": "eslint",
-    "e2b:build-template": "node ./scripts/build-e2b-template.mjs",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@arcjet/next": "^1.8.0",
@@ -52,6 +52,8 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@clerk/testing": "^2.3.13",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^22",
     "@types/react": "^19",

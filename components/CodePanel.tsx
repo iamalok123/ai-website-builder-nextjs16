@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import {
     DropdownMenu,
     DropdownMenuContent,
+    DropdownMenuGroup,
     DropdownMenuItem,
     DropdownMenuLabel,
     DropdownMenuSeparator,
@@ -598,39 +599,41 @@ export function CodePanel({
                                     align="end"
                                     className="w-72 border border-white/10 bg-[#12121a] text-zinc-200 shadow-2xl"
                                 >
-                                    <DropdownMenuLabel className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                                        <span>Saved Checkpoints</span>
-                                        <span className="text-[10px] font-mono text-zinc-500">Latest 5</span>
-                                    </DropdownMenuLabel>
-                                    <DropdownMenuSeparator className="bg-white/10" />
-                                    {snapshots.map((snap) => {
-                                        const ts = new Date(snap.createdAt);
-                                        const timeLabel = Number.isNaN(ts.getTime())
-                                            ? ""
-                                            : ts.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-                                        return (
-                                            <DropdownMenuItem
-                                                key={snap.id}
-                                                onClick={() => onRevertSnapshot(snap.id)}
-                                                className="flex flex-col items-start gap-1 py-2 px-2.5 cursor-pointer hover:bg-white/5 focus:bg-white/10 focus:text-white"
-                                            >
-                                                <div className="flex w-full items-center justify-between gap-2">
-                                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-white">
-                                                        <RotateCcw className="h-3 w-3 text-orange-400" />
-                                                        v{snap.version} · {snap.source}
-                                                    </span>
-                                                    <span className="text-[10px] font-mono text-zinc-500">
-                                                        {timeLabel}
-                                                    </span>
-                                                </div>
-                                                {snap.summary && (
-                                                    <span className="line-clamp-1 w-full text-[11px] text-zinc-400">
-                                                        {snap.summary}
-                                                    </span>
-                                                )}
-                                            </DropdownMenuItem>
-                                        );
-                                    })}
+                                    <DropdownMenuGroup>
+                                        <DropdownMenuLabel className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                                            <span>Saved Checkpoints</span>
+                                            <span className="text-[10px] font-mono text-zinc-500">Latest 5</span>
+                                        </DropdownMenuLabel>
+                                        <DropdownMenuSeparator className="bg-white/10" />
+                                        {snapshots.map((snap) => {
+                                            const ts = new Date(snap.createdAt);
+                                            const timeLabel = Number.isNaN(ts.getTime())
+                                                ? ""
+                                                : ts.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                                            return (
+                                                <DropdownMenuItem
+                                                    key={snap.id}
+                                                    onClick={() => onRevertSnapshot(snap.id)}
+                                                    className="flex flex-col items-start gap-1 py-2 px-2.5 cursor-pointer hover:bg-white/5 focus:bg-white/10 focus:text-white"
+                                                >
+                                                    <div className="flex w-full items-center justify-between gap-2">
+                                                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-white">
+                                                            <RotateCcw className="h-3 w-3 text-orange-400" />
+                                                            v{snap.version} · {snap.source}
+                                                        </span>
+                                                        <span className="text-[10px] font-mono text-zinc-500">
+                                                            {timeLabel}
+                                                        </span>
+                                                    </div>
+                                                    {snap.summary && (
+                                                        <span className="line-clamp-1 w-full text-[11px] text-zinc-400">
+                                                            {snap.summary}
+                                                        </span>
+                                                    )}
+                                                </DropdownMenuItem>
+                                            );
+                                        })}
+                                    </DropdownMenuGroup>
                                 </DropdownMenuContent>
                             </DropdownMenu>
                         )}
