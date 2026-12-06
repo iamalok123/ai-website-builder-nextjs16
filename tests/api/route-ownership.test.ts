@@ -1160,5 +1160,55 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(auditJson.clean).toBe(false);
     expect(auditJson.issues.some((i: string) => i.includes("45px"))).toBe(true);
     expect(auditJson.surgicalFixPrompt).toContain("Collapse header navigation");
+
+    // 5. Classified 422 response when sandbox preview port 3000 is not responding
+    mockAuth.mockResolvedValueOnce({ userId: "clerk_user_a" });
+    mockWorkspaceFindFirst.mockResolvedValueOnce({
+      id: "ws_1",
+      userId: "db_user_a",
+      fileData: { files: { "/src/App.jsx": { code: "export default function App(){}" } } },
+    });
+    mockVerifySandboxOwnership.mockResolvedValueOnce("owner");
+    mockConnectE2bSandbox.mockResolvedValueOnce({
+      setTimeout: vi.fn().mockResolvedValue(undefined),
+    });
+    mockCaptureSandboxScreenshots.mockRejectedValueOnce(
+      new Error("AUDIT_ERROR: Preview server is not responding on port 3000.")
+    );
+    const previewDownRes = await auditPost(
+      new NextRequest("http://localhost/api/visual-audit", {
+        method: "POST",
+        body: JSON.stringify({ sandboxId: "sb_1", workspaceId: "ws_1" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(previewDownRes.status).toBe(422);
+    const previewDownJson = await previewDownRes.json();
+    expect(previewDownJson.code).toBe("PREVIEW_NOT_READY");
+
+    // 6. Classified 503 response when Chromium shared libs remain unavailable
+    mockAuth.mockResolvedValueOnce({ userId: "clerk_user_a" });
+    mockWorkspaceFindFirst.mockResolvedValueOnce({
+      id: "ws_1",
+      userId: "db_user_a",
+      fileData: { files: { "/src/App.jsx": { code: "export default function App(){}" } } },
+    });
+    mockVerifySandboxOwnership.mockResolvedValueOnce("owner");
+    mockConnectE2bSandbox.mockResolvedValueOnce({
+      setTimeout: vi.fn().mockResolvedValue(undefined),
+    });
+    mockCaptureSandboxScreenshots.mockRejectedValueOnce(
+      new Error("error while loading shared libraries: libnspr4.so")
+    );
+    const browserMissingRes = await auditPost(
+      new NextRequest("http://localhost/api/visual-audit", {
+        method: "POST",
+        body: JSON.stringify({ sandboxId: "sb_1", workspaceId: "ws_1" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(browserMissingRes.status).toBe(503);
+    const browserMissingJson = await browserMissingRes.json();
+    expect(browserMissingJson.code).toBe("SANDBOX_CHROMIUM_UNAVAILABLE");
   });
 });

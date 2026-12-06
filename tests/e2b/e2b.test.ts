@@ -8,6 +8,7 @@ import {
   createE2bSandbox,
   prewarmSandboxBase,
   startSandboxApp,
+  captureSandboxScreenshots,
 } from "@/lib/e2b";
 
 describe("E2B Sandbox Configuration & Stack Detection", () => {
@@ -173,6 +174,91 @@ describe("E2B Sandbox Configuration & Stack Detection", () => {
 
       await prewarmSandboxBase(fakeSandbox);
       expect(commandsRun.some((c) => c.includes("cp -al /opt/zephyre-base/node_modules"))).toBe(true);
+    });
+
+    it("recovers from missing libnspr4.so shared library in legacy containers by installing OS Chromium deps as root and retrying", async () => {
+      const samplePayload = {
+        desktopBase64: "ZGVza3RvcA==",
+        mobileBase64: "bW9iaWxl",
+        mimeType: "image/jpeg",
+        metrics: {
+          desktopWidth: 1440,
+          desktopScrollWidth: 1440,
+          desktopOverflowPx: 0,
+          mobileWidth: 375,
+          mobileScrollWidth: 375,
+          mobileOverflowPx: 0,
+          emptyRoot: false,
+          brokenImageCount: 0,
+          bodyBg: "rgb(255, 255, 255)",
+          bodyColor: "rgb(0, 0, 0)",
+          h1FontSize: "36px",
+          consoleErrors: [],
+        },
+      };
+
+      const callOpts: Array<Record<string, unknown> | undefined> = [];
+      let attempt = 0;
+      const runMock = vi.fn(async (cmd: string, opts?: Record<string, unknown>) => {
+        callOpts.push(opts);
+        if (cmd.startsWith("rm -f ")) {
+          return { stdout: "", stderr: "", exitCode: 0 };
+        }
+        attempt++;
+        if (attempt === 1) {
+          throw Object.assign(new Error("exit status 1"), {
+            result: {
+              exitCode: 1,
+              stdout: "",
+              stderr: "error while loading shared libraries: libnspr4.so: cannot open shared object file",
+            },
+          });
+        }
+        if (attempt === 2) {
+          expect(opts?.user).toBe("root");
+          expect(cmd).toContain("install-deps chromium");
+          return { stdout: "deps ok", stderr: "", exitCode: 0 };
+        }
+        return {
+          stdout: `__ZEPHYRE_AUDIT_JSON__${JSON.stringify(samplePayload)}__END_ZEPHYRE_AUDIT_JSON__`,
+          stderr: "",
+          exitCode: 0,
+        };
+      });
+
+      const writeMock = vi.fn(async () => undefined);
+      const fakeSandbox = {
+        files: { write: writeMock },
+        commands: { run: runMock },
+      } as unknown as Sandbox;
+
+      const shot = await captureSandboxScreenshots(fakeSandbox);
+      expect(shot.desktopBase64).toBe("ZGVza3RvcA==");
+      expect(writeMock).toHaveBeenCalledWith("/tmp/zephyre-audit.cjs", expect.any(String));
+      expect(callOpts.some((o) => o?.user === "root")).toBe(true);
+      expect(runMock).toHaveBeenCalledWith("rm -f /tmp/zephyre-audit.cjs");
+    });
+
+    it("surfaces non-Chromium port 3000 errors immediately without invoking root bootstrap", async () => {
+      const runMock = vi.fn(async (cmd: string) => {
+        if (cmd.startsWith("rm -f ")) return { stdout: "", stderr: "", exitCode: 0 };
+        throw Object.assign(new Error("exit status 1"), {
+          result: {
+            exitCode: 1,
+            stdout: "",
+            stderr: "AUDIT_ERROR: Preview server is not responding on port 3000.",
+          },
+        });
+      });
+      const fakeSandbox = {
+        files: { write: vi.fn(async () => undefined) },
+        commands: { run: runMock },
+      } as unknown as Sandbox;
+
+      await expect(captureSandboxScreenshots(fakeSandbox)).rejects.toThrow(
+        "Preview server is not responding on port 3000"
+      );
+      expect(runMock).toHaveBeenCalledTimes(2); // 1 audit run + 1 cleanup
     });
   });
 });

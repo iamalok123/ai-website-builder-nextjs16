@@ -651,7 +651,13 @@ const { chromium } = require("playwright");
   const consoleErrors = [];
   const browser = await chromium.launch({
     headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+    args: [
+      "--no-sandbox",
+      "--disable-setuid-sandbox",
+      "--disable-dev-shm-usage",
+      "--disable-gpu",
+      "--no-zygote",
+    ],
   });
 
   try {
@@ -667,9 +673,23 @@ const { chromium } = require("playwright");
       }
     });
 
-    await page.goto("http://127.0.0.1:3000/", { waitUntil: "networkidle", timeout: 20000 }).catch(() => {});
-    await page.evaluate(() => (document.fonts ? document.fonts.ready : Promise.resolve())).catch(() => {});
-    await page.waitForTimeout(550);
+    const navResponse = await page.goto("http://127.0.0.1:3000/", {
+      waitUntil: "domcontentloaded",
+      timeout: 15000,
+    });
+    if (navResponse && navResponse.status() >= 500) {
+      throw new Error("Preview server returned HTTP " + navResponse.status());
+    }
+    await page.waitForLoadState("load", { timeout: 5000 }).catch(() => {});
+    await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
+    await page
+      .evaluate(() =>
+        document.fonts
+          ? Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))])
+          : Promise.resolve()
+      )
+      .catch(() => {});
+    await page.waitForTimeout(450);
 
     const desktopMetrics = await page.evaluate(() => {
       const root = document.getElementById("root") || document.body;
@@ -690,7 +710,7 @@ const { chromium } = require("playwright");
       };
     });
 
-    const desktopBuf = await page.screenshot({ type: "jpeg", quality: 75, fullPage: false });
+    const desktopBuf = await page.screenshot({ type: "jpeg", quality: 72, fullPage: false });
 
     await page.setViewportSize({ width: 375, height: 812 });
     await page.waitForTimeout(350);
@@ -701,7 +721,7 @@ const { chromium } = require("playwright");
       mobileOverflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
     }));
 
-    const mobileBuf = await page.screenshot({ type: "jpeg", quality: 75, fullPage: false });
+    const mobileBuf = await page.screenshot({ type: "jpeg", quality: 72, fullPage: false });
 
     const payload = {
       desktopBase64: desktopBuf.toString("base64"),
@@ -723,9 +743,29 @@ const { chromium } = require("playwright");
 });
 `;
 
+function extractCommandErrorDetails(err: unknown): string {
+    if (!err || typeof err !== "object") return String(err || "");
+    const e = err as {
+        message?: string;
+        result?: { stderr?: string; stdout?: string; exitCode?: number };
+    };
+    return [e.result?.stderr, e.result?.stdout, e.message]
+        .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        .join("\n")
+        .trim();
+}
+
+function isPlaywrightBootstrapNeeded(errorText: string): boolean {
+    return /cannot find module ['"]playwright['"]|executable doesn't exist|error while loading shared libraries|libnspr4|libnss3|libgbm|exitCode=127/i.test(
+        errorText
+    );
+}
+
 /**
  * Captures real desktop (1440x900) and mobile (375x812) browser screenshots + layout metrics
  * directly inside the E2B sandbox without running Chromium inside the Next.js server host.
+ * If running against an un-rebuilt sandbox missing Playwright or OS Chromium shared libraries
+ * (`libnspr4.so`, `libnss3.so`), automatically installs them as `root` once and retries.
  */
 export async function captureSandboxScreenshots(
     sandbox: Sandbox,
@@ -736,37 +776,98 @@ export async function captureSandboxScreenshots(
 
     await sandbox.files.write(scriptPath, SANDBOX_PLAYWRIGHT_AUDIT_CJS);
     try {
-        const ensureCmd = allowLazyInstall
-            ? `
+        const runAuditCmd = `
 export PLAYWRIGHT_BROWSERS_PATH="\$( [ -d /opt/ms-playwright ] && [ "\$(ls -A /opt/ms-playwright 2>/dev/null)" ] && echo /opt/ms-playwright || echo /tmp/ms-playwright )"
 export NODE_PATH="/usr/local/lib/node_modules:/tmp/pw-audit/node_modules"
-if ! node -e "const { chromium } = require('playwright'); const fs = require('fs'); if (!fs.existsSync(chromium.executablePath())) process.exit(1);" 2>/dev/null; then
-  mkdir -p /tmp/pw-audit /tmp/ms-playwright
-  (npm --prefix /tmp/pw-audit install --no-save --no-audit --no-fund playwright >/tmp/pw-install.log 2>&1 || true)
-  PLAYWRIGHT_BROWSERS_PATH=/tmp/ms-playwright npx --yes --prefix /tmp/pw-audit playwright install chromium >>/tmp/pw-install.log 2>&1
+PORT_OK=0
+for i in \$(seq 1 8); do
+  if curl -s -f http://127.0.0.1:3000/ >/dev/null 2>&1; then
+    PORT_OK=1
+    break
+  fi
+  sleep 0.5
+done
+if [ "$PORT_OK" -ne 1 ]; then
+  echo "AUDIT_ERROR: Preview server is not responding on port 3000." >&2
+  exit 1
 fi
-node ${scriptPath}
-`
-            : `
-export PLAYWRIGHT_BROWSERS_PATH="\$( [ -d /opt/ms-playwright ] && [ "\$(ls -A /opt/ms-playwright 2>/dev/null)" ] && echo /opt/ms-playwright || echo /tmp/ms-playwright )"
-export NODE_PATH="/usr/local/lib/node_modules:/tmp/pw-audit/node_modules"
 node ${scriptPath}
 `;
 
-        const res = await sandbox.commands.run(ensureCmd, { timeoutMs: 110_000 });
-        const stdout = res.stdout || "";
-        const startToken = "__ZEPHYRE_AUDIT_JSON__";
-        const endToken = "__END_ZEPHYRE_AUDIT_JSON__";
-        const startIdx = stdout.indexOf(startToken);
-        const endIdx = stdout.indexOf(endToken, startIdx + startToken.length);
-        if (startIdx === -1 || endIdx === -1) {
-            throw new Error(
-                `Visual audit failed to return screenshot payload: ${(res.stderr || stdout).slice(-300)}`
-            );
-        }
+        const parseAuditResult = (stdout: string, stderr: string): SandboxScreenshotResult => {
+            const startToken = "__ZEPHYRE_AUDIT_JSON__";
+            const endToken = "__END_ZEPHYRE_AUDIT_JSON__";
+            const startIdx = stdout.indexOf(startToken);
+            const endIdx = stdout.indexOf(endToken, startIdx + startToken.length);
+            if (startIdx === -1 || endIdx === -1) {
+                throw new Error(
+                    `Visual audit failed to return screenshot payload: ${(stderr || stdout).slice(-400)}`
+                );
+            }
+            const jsonStr = stdout.slice(startIdx + startToken.length, endIdx);
+            return JSON.parse(jsonStr) as SandboxScreenshotResult;
+        };
 
-        const jsonStr = stdout.slice(startIdx + startToken.length, endIdx);
-        return JSON.parse(jsonStr) as SandboxScreenshotResult;
+        try {
+            const res = await sandbox.commands.run(runAuditCmd, { timeoutMs: 45_000 });
+            return parseAuditResult(res.stdout || "", res.stderr || "");
+        } catch (firstErr: unknown) {
+            const details = extractCommandErrorDetails(firstErr);
+            if (!allowLazyInstall || !isPlaywrightBootstrapNeeded(details)) {
+                const auditLine = details
+                    .split("\n")
+                    .find((l) => l.includes("AUDIT_ERROR:"))
+                    ?.trim();
+                throw new Error(auditLine || details.slice(-400) || "Visual audit execution failed");
+            }
+
+            const rootBootstrapCmd = `
+set -e
+export DEBIAN_FRONTEND=noninteractive
+BROWSERS_DIR="/tmp/ms-playwright"
+if [ -d /opt/ms-playwright ] && [ "\$(ls -A /opt/ms-playwright 2>/dev/null)" ]; then
+  BROWSERS_DIR="/opt/ms-playwright"
+fi
+export PLAYWRIGHT_BROWSERS_PATH="$BROWSERS_DIR"
+export NODE_PATH="/usr/local/lib/node_modules:/tmp/pw-audit/node_modules"
+
+if ! node -e "require.resolve('playwright')" >/dev/null 2>&1; then
+  mkdir -p /tmp/pw-audit /tmp/ms-playwright
+  npm --prefix /tmp/pw-audit install --no-save --no-audit --no-fund playwright >/tmp/pw-install.log 2>&1 || { tail -n 30 /tmp/pw-install.log >&2; exit 1; }
+fi
+
+PW_BIN="/usr/local/bin/playwright"
+if [ -x /tmp/pw-audit/node_modules/.bin/playwright ]; then
+  PW_BIN="/tmp/pw-audit/node_modules/.bin/playwright"
+fi
+
+if ! node -e "const { chromium } = require('playwright'); (async () => { const b = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] }); await b.close(); })().catch(() => process.exit(1));" 2>/dev/null; then
+  mkdir -p "$BROWSERS_DIR"
+  (
+    "$PW_BIN" install-deps chromium >>/tmp/pw-install.log 2>&1 &&
+    "$PW_BIN" install chromium >>/tmp/pw-install.log 2>&1
+  ) || "$PW_BIN" install --with-deps chromium >>/tmp/pw-install.log 2>&1 || {
+    tail -n 35 /tmp/pw-install.log >&2
+    exit 1
+  }
+fi
+chown -R user:user /tmp/pw-audit "$BROWSERS_DIR" 2>/dev/null || true
+`;
+
+            await sandbox.commands.run(rootBootstrapCmd, {
+                user: "root",
+                timeoutMs: 180_000,
+            });
+
+            const retryRes = await sandbox.commands.run(runAuditCmd, { timeoutMs: 45_000 });
+            return parseAuditResult(retryRes.stdout || "", retryRes.stderr || "");
+        }
+    } catch (err: unknown) {
+        const msg = extractCommandErrorDetails(err);
+        if (err instanceof Error && msg === err.message) {
+            throw err;
+        }
+        throw new Error(msg.slice(-450) || "Visual audit screenshot capture failed");
     } finally {
         await sandbox.commands.run(`rm -f ${scriptPath}`).catch(() => {});
     }

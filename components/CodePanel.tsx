@@ -486,6 +486,7 @@ export function CodePanel({
             return;
         }
         setIsPolishingUi(true);
+        const toastId = toast.loading("Auditing live desktop & mobile layouts…");
         try {
             const res = await fetch("/api/visual-audit", {
                 method: "POST",
@@ -494,19 +495,24 @@ export function CodePanel({
             });
             const data = await res.json();
             if (!res.ok) {
-                toast.error(data.error || "Visual UI audit failed");
+                toast.error(data.error || "Visual UI audit failed", { id: toastId });
                 return;
             }
             if (data.clean || !data.surgicalFixPrompt) {
-                toast.success(data.summary || "Visual audit passed — layout looks crisp!");
+                toast.success(data.summary || "Visual audit passed — layout looks crisp!", {
+                    id: toastId,
+                });
                 return;
             }
             const issueCount = Array.isArray(data.issues) ? data.issues.length : 1;
-            toast.info(`Found ${issueCount} visual fix${issueCount > 1 ? "es" : ""} — polishing UI…`);
+            toast.info(
+                `Found ${issueCount} visual fix${issueCount > 1 ? "es" : ""} — polishing UI…`,
+                { id: toastId }
+            );
             await onImprove(data.surgicalFixPrompt);
         } catch (err) {
             console.error("[CodePanel] Visual audit failed:", err);
-            toast.error("Visual audit failed. Please try again.");
+            toast.error("Visual audit failed. Please try again.", { id: toastId });
         } finally {
             setIsPolishingUi(false);
         }

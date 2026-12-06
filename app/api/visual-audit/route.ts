@@ -13,6 +13,7 @@ import {
 import { runGeminiVisualAudit } from "@/lib/visual-audit";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 180;
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
 
@@ -114,10 +115,42 @@ export async function POST(req: NextRequest) {
         });
     } catch (error: unknown) {
         console.error("[Visual Audit API Error]:", error);
-        const message =
-            error instanceof Error && error.message
-                ? error.message
-                : "Visual UI audit failed";
-        return NextResponse.json({ error: message }, { status: 500 });
+        const errObj = error as {
+            result?: { stderr?: string; stdout?: string };
+            message?: string;
+        };
+        const rawDetail =
+            errObj?.result?.stderr?.trim() ||
+            errObj?.message ||
+            "Visual UI audit failed";
+
+        const isPreviewDown = /not responding on port 3000|ECONNREFUSED|status 5\d\d/i.test(
+            rawDetail
+        );
+        if (isPreviewDown) {
+            return NextResponse.json(
+                {
+                    error: "Preview server is not ready yet. Click Restart or wait for preview to finish booting.",
+                    code: "PREVIEW_NOT_READY",
+                },
+                { status: 422 }
+            );
+        }
+
+        const isBrowserMissing = /libnspr4|shared libraries|executable doesn't exist|playwright/i.test(
+            rawDetail
+        );
+        if (isBrowserMissing) {
+            return NextResponse.json(
+                {
+                    error: "Headless Chromium setup failed in this sandbox. Try Restart preview, or rebuild your E2B template via npm run e2b:build-template.",
+                    detail: rawDetail.slice(-300),
+                    code: "SANDBOX_CHROMIUM_UNAVAILABLE",
+                },
+                { status: 503 }
+            );
+        }
+
+        return NextResponse.json({ error: rawDetail.slice(-400) }, { status: 500 });
     }
 }
