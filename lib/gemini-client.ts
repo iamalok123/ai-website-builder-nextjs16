@@ -614,7 +614,7 @@ export async function generateGeminiContentWithFallback(
                     ...(externalSignal ? { abortSignal: externalSignal } : {}),
                     httpOptions: {
                         ...(config.httpOptions || {}),
-                        timeout: timeoutMs,
+                        timeout: Math.max(10_000, timeoutMs),
                     },
                 },
             });

@@ -211,10 +211,12 @@ describe("Gemini Client Resilience & Failover", () => {
 
     it("supports non-streaming AST syntax repair fallback via generateGeminiContentWithFallback", async () => {
         const calls: string[] = [];
+        let observedTimeout: number | undefined;
         const mockClient: GeminiModelsClient = {
             generateContentStream: vi.fn(),
-            generateContent: vi.fn(async ({ model }) => {
+            generateContent: vi.fn(async ({ model, config }) => {
                 calls.push(model);
+                observedTimeout = config?.httpOptions?.timeout;
                 if (model === "gemini-3.5-flash") {
                     const err = new Error("503 high demand") as Error & { status: number };
                     err.status = 503;
@@ -229,9 +231,11 @@ describe("Gemini Client Resilience & Failover", () => {
             preferredModel: "gemini-3.5-flash",
             contents: [{ role: "user", parts: [{ text: "Repair" }] }],
             config: { responseMimeType: "application/json" },
+            timeoutMs: 4000,
             retryDelayMs: 0,
         });
 
+        expect(observedTimeout).toBe(10_000);
         expect(calls).toEqual(["gemini-3.5-flash", "gemini-4-hydrogen"]);
         expect(res.modelUsed).toBe("gemini-4-hydrogen");
         expect(res.text).toBe('{"files":{}}');

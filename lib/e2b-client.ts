@@ -777,8 +777,12 @@ export async function captureSandboxScreenshots(
     await sandbox.files.write(scriptPath, SANDBOX_PLAYWRIGHT_AUDIT_CJS);
     try {
         const runAuditCmd = `
-export PLAYWRIGHT_BROWSERS_PATH="\$( [ -d /opt/ms-playwright ] && [ "\$(ls -A /opt/ms-playwright 2>/dev/null)" ] && echo /opt/ms-playwright || echo /tmp/ms-playwright )"
-export NODE_PATH="/usr/local/lib/node_modules:/tmp/pw-audit/node_modules"
+if [ -d /opt/ms-playwright ] && [ "\$(ls -A /opt/ms-playwright 2>/dev/null)" ]; then
+  export PLAYWRIGHT_BROWSERS_PATH="/opt/ms-playwright"
+else
+  export PLAYWRIGHT_BROWSERS_PATH="/tmp/ms-playwright"
+fi
+export NODE_PATH="/usr/local/lib/node_modules:/opt/zephyre-playwright/node_modules:/tmp/pw-audit/node_modules"
 PORT_OK=0
 for i in \$(seq 1 8); do
   if curl -s -f http://127.0.0.1:3000/ >/dev/null 2>&1; then
@@ -824,34 +828,48 @@ node ${scriptPath}
             const rootBootstrapCmd = `
 set -e
 export DEBIAN_FRONTEND=noninteractive
-BROWSERS_DIR="/tmp/ms-playwright"
+LOG_FILE="/var/log/zephyre-pw-install.log"
+rm -f /tmp/pw-install.log "$LOG_FILE"
+: > "$LOG_FILE"
+
+BROWSERS_DIR="/opt/ms-playwright"
 if [ -d /opt/ms-playwright ] && [ "\$(ls -A /opt/ms-playwright 2>/dev/null)" ]; then
   BROWSERS_DIR="/opt/ms-playwright"
+elif [ -d /tmp/ms-playwright ] && [ "\$(ls -A /tmp/ms-playwright 2>/dev/null)" ]; then
+  BROWSERS_DIR="/tmp/ms-playwright"
 fi
+mkdir -p /opt/zephyre-playwright "$BROWSERS_DIR"
 export PLAYWRIGHT_BROWSERS_PATH="$BROWSERS_DIR"
-export NODE_PATH="/usr/local/lib/node_modules:/tmp/pw-audit/node_modules"
+export NODE_PATH="/usr/local/lib/node_modules:/opt/zephyre-playwright/node_modules:/tmp/pw-audit/node_modules"
 
 if ! node -e "require.resolve('playwright')" >/dev/null 2>&1; then
-  mkdir -p /tmp/pw-audit /tmp/ms-playwright
-  npm --prefix /tmp/pw-audit install --no-save --no-audit --no-fund playwright >/tmp/pw-install.log 2>&1 || { tail -n 30 /tmp/pw-install.log >&2; exit 1; }
+  npm --prefix /opt/zephyre-playwright install --no-save --no-audit --no-fund playwright >>"$LOG_FILE" 2>&1 || {
+    tail -n 35 "$LOG_FILE" >&2
+    exit 1
+  }
 fi
 
 PW_BIN="/usr/local/bin/playwright"
-if [ -x /tmp/pw-audit/node_modules/.bin/playwright ]; then
+if [ -x /opt/zephyre-playwright/node_modules/.bin/playwright ]; then
+  PW_BIN="/opt/zephyre-playwright/node_modules/.bin/playwright"
+elif [ -x /tmp/pw-audit/node_modules/.bin/playwright ]; then
   PW_BIN="/tmp/pw-audit/node_modules/.bin/playwright"
 fi
 
 if ! node -e "const { chromium } = require('playwright'); (async () => { const b = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] }); await b.close(); })().catch(() => process.exit(1));" 2>/dev/null; then
-  mkdir -p "$BROWSERS_DIR"
-  (
-    "$PW_BIN" install-deps chromium >>/tmp/pw-install.log 2>&1 &&
-    "$PW_BIN" install chromium >>/tmp/pw-install.log 2>&1
-  ) || "$PW_BIN" install --with-deps chromium >>/tmp/pw-install.log 2>&1 || {
-    tail -n 35 /tmp/pw-install.log >&2
-    exit 1
-  }
+  "$PW_BIN" install-deps chromium >>"$LOG_FILE" 2>&1 || true
+  if ! node -e "const { chromium } = require('playwright'); (async () => { const b = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] }); await b.close(); })().catch(() => process.exit(1));" 2>/dev/null; then
+    (
+      "$PW_BIN" install chromium >>"$LOG_FILE" 2>&1 &&
+      "$PW_BIN" install-deps chromium >>"$LOG_FILE" 2>&1
+    ) || "$PW_BIN" install --with-deps chromium >>"$LOG_FILE" 2>&1 || {
+      tr '\\r' '\\n' < "$LOG_FILE" | tail -n 35 >&2
+      exit 1
+    }
+  fi
 fi
-chown -R user:user /tmp/pw-audit "$BROWSERS_DIR" 2>/dev/null || true
+chown -R user:user /opt/zephyre-playwright "$BROWSERS_DIR" 2>/dev/null || true
+if [ -d /tmp/pw-audit ]; then chown -R user:user /tmp/pw-audit 2>/dev/null || true; fi
 `;
 
             await sandbox.commands.run(rootBootstrapCmd, {

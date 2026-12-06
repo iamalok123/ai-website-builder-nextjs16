@@ -81,7 +81,7 @@ export async function generateDesignSpec(options: {
         prompt,
         preferredModel = process.env.GEMINI_ARCHITECT_MODEL || DEFAULT_ARCHITECT_GEMINI_MODEL,
         externalSignal,
-        timeoutMs = 8_000,
+        timeoutMs = 15_000,
     } = options;
 
     const trimmedPrompt = prompt.trim();
