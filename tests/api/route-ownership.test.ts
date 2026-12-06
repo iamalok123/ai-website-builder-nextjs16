@@ -730,4 +730,66 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(healthJson.proxyUrl).toBe("/api/sandbox/proxy/sb_new_2/");
     expect(healthJson.backendError).toContain("server.js crashed on port 3001");
   });
+
+  it("emits incremental SSE file events during streaming before final done event", async () => {
+    const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
+
+    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 5, plan: "free" });
+    mockUserUpdateMany.mockResolvedValueOnce({ count: 1 });
+    mockWorkspaceCreate.mockResolvedValue({ id: "ws_stream_1" });
+    mockWorkspaceUpdate.mockResolvedValue({ id: "ws_stream_1" });
+
+    const finalJson = JSON.stringify({
+      assistantMessage: "Built cleanly",
+      title: "Live Stream",
+      files: {
+        "/src/components/Hero.jsx": {
+          code: "export default function Hero() { return <section>Hero</section>; }",
+        },
+        "/src/App.jsx": {
+          code: "import Hero from './components/Hero';\nexport default function App() { return <main><Hero /></main>; }",
+        },
+      },
+      dependencies: {},
+    });
+
+    mockStreamGemini.mockImplementationOnce(async (opts: { onTextChunk?: (t: string) => void }) => {
+      const splitPoint = finalJson.indexOf('"/src/App.jsx"');
+      opts.onTextChunk?.(finalJson.slice(0, splitPoint));
+      opts.onTextChunk?.(finalJson);
+      return {
+        text: finalJson,
+        modelUsed: "gemini-3.6-flash",
+        finishReason: "STOP",
+        recoveredPartial: false,
+      };
+    });
+
+    const req = new NextRequest("http://localhost/api/gen-ai-code", {
+      method: "POST",
+      body: JSON.stringify({
+        workspaceId: null,
+        userId: "db_user_a",
+        requestId: "req-stream-1",
+        messages: [{ role: "user", content: "Build a hero landing page" }],
+        fileData: null,
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    const res = await genPost(req);
+    expect(res.status).toBe(200);
+    const rawSse = await res.text();
+    const events = rawSse
+      .split("\n\n")
+      .filter((line) => line.startsWith("data: "))
+      .map((line) => JSON.parse(line.slice(6)));
+
+    const fileEvents = events.filter((e) => e.type === "file");
+    expect(fileEvents).toHaveLength(2);
+    expect(fileEvents[0]).toMatchObject({ path: "/src/components/Hero.jsx" });
+    expect(fileEvents[1]).toMatchObject({ path: "/src/App.jsx" });
+    expect(events.some((e) => e.type === "done" && e.workspaceId === "ws_stream_1")).toBe(true);
+  });
 });

@@ -231,6 +231,34 @@ export function normalizeFilePaths(
     return result;
 }
 
+export interface StreamedFileChange {
+    path: string;
+    code: string;
+}
+
+/**
+ * Normalizes LLM-generated code for a canonical workspace file path
+ * (fixing escaped JSX closing tags and pinning sandbox Express backend ports).
+ */
+function normalizeGeneratedFileCode(cleanPath: string, rawCode: string): string {
+    let code = rawCode;
+    if (
+        cleanPath.endsWith(".jsx") ||
+        cleanPath.endsWith(".tsx") ||
+        cleanPath.endsWith(".js") ||
+        cleanPath.endsWith(".ts")
+    ) {
+        code = code.replace(/\\\s*(\/?>)/g, " $1");
+    }
+    if (cleanPath === "/server.js") {
+        code = code
+            .replace(/const\s+PORT\s*=\s*process\.env\.PORT\s*\|\|\s*\d+/g, "const PORT = process.env.BACKEND_PORT || 3001")
+            .replace(/const\s+PORT\s*=\s*3000\b/g, "const PORT = 3001")
+            .replace(/app\.listen\(\s*3000\s*,/g, "app.listen(3001,");
+    }
+    return code;
+}
+
 /**
  * Merges incoming LLM file changes (both full files and surgical patch blocks)
  * into an existing codebase and returns a fully normalized file map.
@@ -247,17 +275,7 @@ export function applyFileChanges(
 
         // Case 1: Full code replacement or brand new file
         if (typeof change.code === "string") {
-            let code = change.code;
-            if (cleanPath.endsWith(".jsx") || cleanPath.endsWith(".tsx") || cleanPath.endsWith(".js") || cleanPath.endsWith(".ts")) {
-                code = code.replace(/\\\s*(\/?>)/g, " $1");
-            }
-            if (cleanPath === "/server.js") {
-                code = code
-                    .replace(/const\s+PORT\s*=\s*process\.env\.PORT\s*\|\|\s*\d+/g, "const PORT = process.env.BACKEND_PORT || 3001")
-                    .replace(/const\s+PORT\s*=\s*3000\b/g, "const PORT = 3001")
-                    .replace(/app\.listen\(\s*3000\s*,/g, "app.listen(3001,");
-            }
-            result[cleanPath] = { code };
+            result[cleanPath] = { code: normalizeGeneratedFileCode(cleanPath, change.code) };
         }
         // Case 2: Patch search/replace array
         else if ("patches" in change && Array.isArray(change.patches) && change.patches.length > 0) {
@@ -412,14 +430,287 @@ export function isJsSyntaxValid(code: string, filePath = "/file.jsx"): boolean {
     }
 }
 
+interface ParsedImportRef {
+    specifier: string;
+    kind: "default" | "named" | "namespace" | "side-effect";
+    importedName?: string;
+    line?: number;
+    column?: number;
+}
+
+interface ParsedModuleInfo {
+    hasDefault: boolean;
+    named: Set<string>;
+    reExportsAll: string[];
+    isCommonJs: boolean;
+    imports: ParsedImportRef[];
+}
+
+const IMPORT_RESOLUTION_EXTENSIONS = [".jsx", ".js", ".tsx", ".ts", ".mjs", ".cjs", ".json", ".css"];
+const IMPORT_INDEX_CANDIDATES = ["/index.jsx", "/index.js", "/index.tsx", "/index.ts"];
+const IGNORED_ASSET_EXTENSION_RE = /\.(?:png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|mp3|mp4|webm|pdf)$/i;
+
 /**
- * Validates syntax and structural completeness of all code/JSON files in a workspace.
- * Uses @babel/parser for JS/JSX/TS/TSX and JSON.parse for .json files.
+ * Resolves a relative import/export specifier (`./...` or `../...`) against known workspace file keys.
+ */
+function resolveRelativeWorkspaceImport(
+    fromPath: string,
+    specifier: string,
+    workspaceKeys: Set<string>
+): string | null {
+    const dir = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/")) : "";
+    const rawJoined = specifier.startsWith("./")
+        ? `${dir}/${specifier.slice(2)}`
+        : `${dir}/${specifier}`;
+    const parts = rawJoined.split("/").filter(Boolean);
+    const stack: string[] = [];
+    for (const part of parts) {
+        if (part === ".") continue;
+        if (part === "..") stack.pop();
+        else stack.push(part);
+    }
+    const normalized = "/" + stack.join("/");
+
+    if (workspaceKeys.has(normalized)) return normalized;
+
+    for (const ext of IMPORT_RESOLUTION_EXTENSIONS) {
+        const candidate = `${normalized}${ext}`;
+        if (workspaceKeys.has(candidate)) return candidate;
+    }
+
+    for (const idxSuffix of IMPORT_INDEX_CANDIDATES) {
+        const candidate = `${normalized}${idxSuffix}`;
+        if (workspaceKeys.has(candidate)) return candidate;
+    }
+
+    return null;
+}
+
+function getAstNodeName(node: unknown): string | null {
+    if (!node || typeof node !== "object") return null;
+    const obj = node as { type?: string; name?: string; value?: string };
+    if (obj.type === "Identifier" && typeof obj.name === "string") return obj.name;
+    if (obj.type === "StringLiteral" && typeof obj.value === "string") return obj.value;
+    return null;
+}
+
+function collectPatternIdentifiers(pattern: unknown, out: Set<string>): void {
+    if (!pattern || typeof pattern !== "object") return;
+    const node = pattern as Record<string, unknown>;
+    switch (node.type) {
+        case "Identifier":
+            if (typeof node.name === "string") out.add(node.name);
+            break;
+        case "ObjectPattern":
+            if (Array.isArray(node.properties)) {
+                for (const prop of node.properties as Record<string, unknown>[]) {
+                    collectPatternIdentifiers(
+                        prop?.type === "RestElement" ? prop.argument : prop?.value,
+                        out
+                    );
+                }
+            }
+            break;
+        case "ArrayPattern":
+            if (Array.isArray(node.elements)) {
+                for (const el of node.elements) {
+                    collectPatternIdentifiers(el, out);
+                }
+            }
+            break;
+        case "RestElement":
+            collectPatternIdentifiers(node.argument, out);
+            break;
+        case "AssignmentPattern":
+            collectPatternIdentifiers(node.left, out);
+            break;
+    }
+}
+
+function extractModuleInfo(
+    ast: ReturnType<typeof babelParser.parse>,
+    code: string
+): ParsedModuleInfo {
+    const info: ParsedModuleInfo = {
+        hasDefault: false,
+        named: new Set<string>(),
+        reExportsAll: [],
+        isCommonJs: false,
+        imports: [],
+    };
+
+    const body = (ast.program?.body ?? []) as unknown as Record<string, unknown>[];
+
+    for (const node of body) {
+        const nodeType = node.type as string | undefined;
+
+        if (nodeType === "ExportDefaultDeclaration") {
+            info.hasDefault = true;
+            continue;
+        }
+
+        if (nodeType === "ExportAllDeclaration") {
+            const source = node.source as { value?: string; loc?: { start?: { line?: number; column?: number } } } | undefined;
+            if (typeof source?.value === "string") {
+                info.reExportsAll.push(source.value);
+                info.imports.push({
+                    specifier: source.value,
+                    kind: "side-effect",
+                    line: source.loc?.start?.line,
+                    column: source.loc?.start?.column,
+                });
+            }
+            continue;
+        }
+
+        if (nodeType === "ExportNamedDeclaration") {
+            const decl = node.declaration as Record<string, unknown> | null | undefined;
+            if (decl) {
+                if (decl.type === "VariableDeclaration" && Array.isArray(decl.declarations)) {
+                    for (const d of decl.declarations as { id?: unknown }[]) {
+                        collectPatternIdentifiers(d?.id, info.named);
+                    }
+                } else {
+                    const declName = getAstNodeName(decl.id);
+                    if (declName) info.named.add(declName);
+                }
+            }
+
+            const specifiers = node.specifiers as Record<string, unknown>[] | undefined;
+            const source = node.source as { value?: string } | null | undefined;
+            if (Array.isArray(specifiers)) {
+                for (const spec of specifiers) {
+                    const exportedName = getAstNodeName(spec.exported);
+                    if (spec.type === "ExportDefaultSpecifier" || exportedName === "default") {
+                        info.hasDefault = true;
+                    } else if (exportedName) {
+                        info.named.add(exportedName);
+                    }
+
+                    if (typeof source?.value === "string" && spec.type === "ExportSpecifier") {
+                        const localName = getAstNodeName(spec.local);
+                        if (localName) {
+                            const loc = spec.loc as { start?: { line?: number; column?: number } } | undefined;
+                            info.imports.push({
+                                specifier: source.value,
+                                kind: localName === "default" ? "default" : "named",
+                                importedName: localName,
+                                line: loc?.start?.line,
+                                column: loc?.start?.column,
+                            });
+                        }
+                    }
+                }
+            } else if (typeof source?.value === "string") {
+                const loc = (node.source as { loc?: { start?: { line?: number; column?: number } } })?.loc;
+                info.imports.push({
+                    specifier: source.value,
+                    kind: "side-effect",
+                    line: loc?.start?.line,
+                    column: loc?.start?.column,
+                });
+            }
+            continue;
+        }
+
+        if (nodeType === "ImportDeclaration") {
+            if (node.importKind === "type") continue;
+            const source = node.source as { value?: string } | undefined;
+            const specifier = source?.value;
+            if (typeof specifier !== "string") continue;
+
+            const loc = node.loc as { start?: { line?: number; column?: number } } | undefined;
+            const specifiers = (node.specifiers as Record<string, unknown>[] | undefined) ?? [];
+
+            if (specifiers.length === 0) {
+                info.imports.push({
+                    specifier,
+                    kind: "side-effect",
+                    line: loc?.start?.line,
+                    column: loc?.start?.column,
+                });
+                continue;
+            }
+
+            for (const spec of specifiers) {
+                if (spec.importKind === "type") continue;
+                const specLoc = (spec.loc as { start?: { line?: number; column?: number } } | undefined) ?? loc;
+                if (spec.type === "ImportDefaultSpecifier") {
+                    info.imports.push({
+                        specifier,
+                        kind: "default",
+                        line: specLoc?.start?.line,
+                        column: specLoc?.start?.column,
+                    });
+                } else if (spec.type === "ImportNamespaceSpecifier") {
+                    info.imports.push({
+                        specifier,
+                        kind: "namespace",
+                        line: specLoc?.start?.line,
+                        column: specLoc?.start?.column,
+                    });
+                } else if (spec.type === "ImportSpecifier") {
+                    const importedName = getAstNodeName(spec.imported);
+                    if (importedName) {
+                        info.imports.push({
+                            specifier,
+                            kind: importedName === "default" ? "default" : "named",
+                            importedName,
+                            line: specLoc?.start?.line,
+                            column: specLoc?.start?.column,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if (!info.hasDefault && info.named.size === 0) {
+        if (/\bmodule\.exports\b/.test(code) || /\bexports\.[A-Za-z_$]/.test(code)) {
+            info.isCommonJs = true;
+        }
+    }
+
+    return info;
+}
+
+function hasResolvedNamedExport(
+    targetPath: string,
+    exportName: string,
+    moduleMap: Map<string, ParsedModuleInfo>,
+    workspaceKeys: Set<string>,
+    visited: Set<string> = new Set()
+): boolean {
+    if (visited.has(targetPath)) return false;
+    visited.add(targetPath);
+
+    const mod = moduleMap.get(targetPath);
+    if (!mod) return true;
+    if (mod.isCommonJs || mod.named.has(exportName)) return true;
+
+    for (const reExportSpec of mod.reExportsAll) {
+        if (!reExportSpec.startsWith("./") && !reExportSpec.startsWith("../")) {
+            return true;
+        }
+        const resolved = resolveRelativeWorkspaceImport(targetPath, reExportSpec, workspaceKeys);
+        if (resolved && hasResolvedNamedExport(resolved, exportName, moduleMap, workspaceKeys, visited)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Validates syntax, structural completeness, and cross-file relative imports/exports
+ * across workspace files using a single Babel AST pass per JS/TS file.
  */
 export function validateProjectSyntax(
     files: Record<string, { code: string }>
 ): FileSyntaxError[] {
     const errors: FileSyntaxError[] = [];
+    const workspaceKeys = new Set(Object.keys(files || {}));
+    const moduleMap = new Map<string, ParsedModuleInfo>();
 
     for (const [path, fileObj] of Object.entries(files || {})) {
         const code = fileObj?.code;
@@ -491,10 +782,329 @@ export function validateProjectSyntax(
                     message: "Incomplete HTML document string detected (missing closing </html>)",
                 });
             }
+
+            moduleMap.set(path, extractModuleInfo(parsedAst, code));
+        }
+    }
+
+    // Cross-file relative import & export verification for multi-file workspaces
+    if (workspaceKeys.size > 1) {
+        const reported = new Set<string>();
+        for (const [sourcePath, info] of moduleMap.entries()) {
+            for (const imp of info.imports) {
+                if (!imp.specifier.startsWith("./") && !imp.specifier.startsWith("../")) {
+                    continue;
+                }
+                if (IGNORED_ASSET_EXTENSION_RE.test(imp.specifier)) {
+                    continue;
+                }
+
+                const resolvedTarget = resolveRelativeWorkspaceImport(
+                    sourcePath,
+                    imp.specifier,
+                    workspaceKeys
+                );
+
+                if (!resolvedTarget) {
+                    const key = `${sourcePath}|missing|${imp.specifier}`;
+                    if (!reported.has(key)) {
+                        reported.add(key);
+                        errors.push({
+                            path: sourcePath,
+                            message: `Unresolved relative import "${imp.specifier}" (target file does not exist in workspace)`,
+                            line: imp.line,
+                            column: imp.column,
+                        });
+                    }
+                    continue;
+                }
+
+                const targetMod = moduleMap.get(resolvedTarget);
+                if (!targetMod || targetMod.isCommonJs) {
+                    continue;
+                }
+
+                if (imp.kind === "default" && !targetMod.hasDefault) {
+                    const key = `${sourcePath}|default|${resolvedTarget}`;
+                    if (!reported.has(key)) {
+                        reported.add(key);
+                        errors.push({
+                            path: sourcePath,
+                            message: `Missing default export in "${resolvedTarget}" (imported by "${sourcePath}")`,
+                            line: imp.line,
+                            column: imp.column,
+                        });
+                    }
+                } else if (imp.kind === "named" && imp.importedName) {
+                    if (!hasResolvedNamedExport(resolvedTarget, imp.importedName, moduleMap, workspaceKeys)) {
+                        const key = `${sourcePath}|named|${resolvedTarget}|${imp.importedName}`;
+                        if (!reported.has(key)) {
+                            reported.add(key);
+                            errors.push({
+                                path: sourcePath,
+                                message: `"${resolvedTarget}" does not export "${imp.importedName}" (imported by "${sourcePath}")`,
+                                line: imp.line,
+                                column: imp.column,
+                            });
+                        }
+                    }
+                }
+            }
         }
     }
 
     return errors;
+}
+
+/**
+ * Stateful single-pass incremental JSON extractor for streaming Gemini output.
+ * Emits newly completed `"<path>": { "code": "..." }` entries immediately as chunks arrive,
+ * resetting safely if failover restarts the accumulated text stream.
+ */
+export function createStreamingJsonFileExtractor(): {
+    push: (accumulatedText: string) => StreamedFileChange[];
+    reset: () => void;
+} {
+    let lastLength = 0;
+    let lastPrefix = "";
+    let filesObjContentStart = -1;
+    let committedPos = -1;
+    let finishedFilesObj = false;
+    const emittedByPath = new Map<string, string>();
+
+    const skipWs = (text: string, idx: number): number => {
+        while (idx < text.length && /\s/.test(text[idx])) idx++;
+        return idx;
+    };
+
+    const readJsonString = (text: string, quoteIdx: number): { endQuote: number; rawSlice: string } | null => {
+        if (quoteIdx >= text.length || text[quoteIdx] !== '"') return null;
+        let i = quoteIdx + 1;
+        while (i < text.length) {
+            const ch = text[i];
+            if (ch === "\\") {
+                if (i + 1 >= text.length) return null;
+                i += 2;
+                continue;
+            }
+            if (ch === '"') {
+                return { endQuote: i, rawSlice: text.slice(quoteIdx + 1, i) };
+            }
+            i++;
+        }
+        return null;
+    };
+
+    const skipJsonValue = (text: string, startIdx: number): number => {
+        const i = skipWs(text, startIdx);
+        if (i >= text.length) return -1;
+        const first = text[i];
+        if (first === '"') {
+            const str = readJsonString(text, i);
+            return str ? str.endQuote + 1 : -1;
+        }
+        if (first === "{" || first === "[") {
+            let depth = 0;
+            let cursor = i;
+            while (cursor < text.length) {
+                const ch = text[cursor];
+                if (ch === '"') {
+                    const str = readJsonString(text, cursor);
+                    if (!str) return -1;
+                    cursor = str.endQuote + 1;
+                    continue;
+                }
+                if (ch === "{" || ch === "[") depth++;
+                else if (ch === "}" || ch === "]") {
+                    depth--;
+                    if (depth === 0) return cursor + 1;
+                }
+                cursor++;
+            }
+            return -1;
+        }
+        let cursor = i;
+        while (cursor < text.length && !/[,}\]\s]/.test(text[cursor])) cursor++;
+        return cursor < text.length ? cursor : -1;
+    };
+
+    const locateFilesObjectStart = (text: string): number => {
+        const rootBrace = text.indexOf("{");
+        if (rootBrace === -1) return -1;
+        let pos = rootBrace + 1;
+        while (pos < text.length) {
+            pos = skipWs(text, pos);
+            if (pos >= text.length) return -1;
+            if (text[pos] === ",") {
+                pos++;
+                continue;
+            }
+            if (text[pos] === "}") return -1;
+            if (text[pos] !== '"') {
+                pos++;
+                continue;
+            }
+            const keyStr = readJsonString(text, pos);
+            if (!keyStr) return -1;
+            let keyName: string;
+            try {
+                keyName = JSON.parse(`"${keyStr.rawSlice}"`);
+            } catch {
+                keyName = decodeLooseJsonString(keyStr.rawSlice);
+            }
+            pos = skipWs(text, keyStr.endQuote + 1);
+            if (pos >= text.length || text[pos] !== ":") return -1;
+            pos = skipWs(text, pos + 1);
+            if (pos >= text.length) return -1;
+            if (keyName === "files" && text[pos] === "{") {
+                return pos + 1;
+            }
+            const nextPos = skipJsonValue(text, pos);
+            if (nextPos === -1) return -1;
+            pos = nextPos;
+        }
+        return -1;
+    };
+
+    const reset = () => {
+        lastLength = 0;
+        lastPrefix = "";
+        filesObjContentStart = -1;
+        committedPos = -1;
+        finishedFilesObj = false;
+    };
+
+    const push = (accumulatedText: string): StreamedFileChange[] => {
+        if (!accumulatedText) return [];
+
+        const prefixCheckLen = Math.min(lastLength, 128);
+        if (
+            accumulatedText.length < lastLength ||
+            (prefixCheckLen > 0 && !accumulatedText.startsWith(lastPrefix))
+        ) {
+            reset();
+        }
+        lastLength = accumulatedText.length;
+        lastPrefix = accumulatedText.slice(0, 128);
+
+        if (finishedFilesObj) return [];
+
+        if (filesObjContentStart === -1) {
+            filesObjContentStart = locateFilesObjectStart(accumulatedText);
+            if (filesObjContentStart === -1) return [];
+            committedPos = filesObjContentStart;
+        }
+
+        const completed: StreamedFileChange[] = [];
+        let pos = committedPos;
+
+        while (pos < accumulatedText.length) {
+            pos = skipWs(accumulatedText, pos);
+            if (pos >= accumulatedText.length) break;
+            if (accumulatedText[pos] === ",") {
+                pos++;
+                pos = skipWs(accumulatedText, pos);
+            }
+            if (pos >= accumulatedText.length) break;
+            if (accumulatedText[pos] === "}") {
+                finishedFilesObj = true;
+                committedPos = pos + 1;
+                break;
+            }
+            if (accumulatedText[pos] !== '"') break;
+
+            const pathStr = readJsonString(accumulatedText, pos);
+            if (!pathStr) break;
+
+            let rawPath: string;
+            try {
+                rawPath = JSON.parse(`"${pathStr.rawSlice}"`);
+            } catch {
+                rawPath = decodeLooseJsonString(pathStr.rawSlice);
+            }
+
+            let inner = skipWs(accumulatedText, pathStr.endQuote + 1);
+            if (inner >= accumulatedText.length || accumulatedText[inner] !== ":") break;
+            inner = skipWs(accumulatedText, inner + 1);
+            if (inner >= accumulatedText.length) break;
+
+            if (accumulatedText[inner] !== "{") {
+                const afterVal = skipJsonValue(accumulatedText, inner);
+                if (afterVal === -1) break;
+                committedPos = afterVal;
+                pos = afterVal;
+                continue;
+            }
+
+            let objCursor = inner + 1;
+            let decodedCode: string | null = null;
+            let entryClosed = false;
+
+            while (objCursor < accumulatedText.length) {
+                objCursor = skipWs(accumulatedText, objCursor);
+                if (objCursor >= accumulatedText.length) break;
+                if (accumulatedText[objCursor] === ",") {
+                    objCursor++;
+                    objCursor = skipWs(accumulatedText, objCursor);
+                }
+                if (objCursor >= accumulatedText.length) break;
+                if (accumulatedText[objCursor] === "}") {
+                    objCursor++;
+                    entryClosed = true;
+                    break;
+                }
+                if (accumulatedText[objCursor] !== '"') break;
+
+                const propKey = readJsonString(accumulatedText, objCursor);
+                if (!propKey) break;
+
+                let propName: string;
+                try {
+                    propName = JSON.parse(`"${propKey.rawSlice}"`);
+                } catch {
+                    propName = propKey.rawSlice;
+                }
+
+                let valPos = skipWs(accumulatedText, propKey.endQuote + 1);
+                if (valPos >= accumulatedText.length || accumulatedText[valPos] !== ":") break;
+                valPos = skipWs(accumulatedText, valPos + 1);
+                if (valPos >= accumulatedText.length) break;
+
+                if (propName === "code" && accumulatedText[valPos] === '"') {
+                    const codeStr = readJsonString(accumulatedText, valPos);
+                    if (!codeStr) break;
+                    try {
+                        decodedCode = JSON.parse(`"${codeStr.rawSlice}"`);
+                    } catch {
+                        decodedCode = decodeLooseJsonString(codeStr.rawSlice);
+                    }
+                    objCursor = codeStr.endQuote + 1;
+                } else {
+                    const nextVal = skipJsonValue(accumulatedText, valPos);
+                    if (nextVal === -1) break;
+                    objCursor = nextVal;
+                }
+            }
+
+            if (!entryClosed) break;
+
+            committedPos = objCursor;
+            pos = objCursor;
+
+            if (decodedCode !== null) {
+                const cleanPath = canonicalizeWorkspacePath(rawPath);
+                const finalCode = normalizeGeneratedFileCode(cleanPath, decodedCode);
+                if (emittedByPath.get(cleanPath) !== finalCode) {
+                    emittedByPath.set(cleanPath, finalCode);
+                    completed.push({ path: cleanPath, code: finalCode });
+                }
+            }
+        }
+
+        return completed;
+    };
+
+    return { push, reset };
 }
 
 /**
@@ -1316,6 +1926,7 @@ export default function App() {
     // 2. Cross-check named exports between local project files
     // If a component imports { X } from './data/mockData', ensure target file exports X
     const exportMap: Record<string, Set<string>> = {};
+    const fileKeys = new Set(Object.keys(updatedFiles));
     for (const [path, fileObj] of Object.entries(updatedFiles)) {
         if (!path.endsWith(".js") && !path.endsWith(".jsx")) continue;
         const code = fileObj.code;
@@ -1326,26 +1937,7 @@ export default function App() {
                 .split(",")
                 .map((s) => s.trim().split(/\s+as\s+/)[0].trim())
                 .filter(Boolean);
-            const rawTarget = match[2];
-            const dir = path.substring(0, path.lastIndexOf("/"));
-            const rawJoined = rawTarget.startsWith("./")
-                ? `${dir}/${rawTarget.slice(2)}`
-                : `${dir}/${rawTarget}`;
-            const parts = rawJoined.split("/").filter(Boolean);
-            const stack: string[] = [];
-            for (const p of parts) {
-                if (p === ".") continue;
-                if (p === "..") stack.pop();
-                else stack.push(p);
-            }
-            const normalizedTarget = "/" + stack.join("/");
-            const targetKey = Object.keys(updatedFiles).find(
-                (k) =>
-                    k === normalizedTarget ||
-                    k === `${normalizedTarget}.js` ||
-                    k === `${normalizedTarget}.jsx` ||
-                    k.replace(/\.[^.]+$/, "") === normalizedTarget.replace(/\.[^.]+$/, "")
-            );
+            const targetKey = resolveRelativeWorkspaceImport(path, match[2], fileKeys);
             if (targetKey) {
                 if (!exportMap[targetKey]) exportMap[targetKey] = new Set();
                 for (const name of importNames) {

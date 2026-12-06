@@ -6,6 +6,7 @@ import {
   repairTruncatedCode,
   validateProjectSyntax,
   isJsSyntaxValid,
+  createStreamingJsonFileExtractor,
 } from "@/lib/ai-json-parser";
 import {
   canonicalizeWorkspacePath,
@@ -362,5 +363,105 @@ export default function App() {
 
     expect(files["/package.json"].code).toBe(brokenPkg);
     expect(validateProjectSyntax(files).some((e) => e.path === "/package.json")).toBe(true);
+  });
+
+  it("scaffolds React apps with bundled Tailwind CSS v4 instead of cdn.tailwindcss.com", () => {
+    const { files } = ensureStandardFiles(
+      {
+        "/src/App.jsx": { code: "export default function App() { return <div className='p-4'>Hi</div>; }" },
+        "/index.html": {
+          code: `<!DOCTYPE html><html><head><script src="https://cdn.tailwindcss.com"></script></head><body><div id="root"></div></body></html>`,
+        },
+      },
+      {},
+      "Tailwind v4 App"
+    );
+
+    expect(files["/index.html"].code).not.toContain("cdn.tailwindcss.com");
+    expect(files["/src/index.css"]?.code).toContain('@import "tailwindcss";');
+    expect(files["/src/main.jsx"]?.code).toContain("import './index.css';");
+    expect(files["/vite.config.js"]?.code).toContain("@tailwindcss/vite");
+    const pkg = JSON.parse(files["/package.json"].code);
+    expect(pkg.devDependencies?.tailwindcss).toBeDefined();
+    expect(pkg.devDependencies?.["@tailwindcss/vite"]).toBeDefined();
+  });
+
+  it("streams completed files incrementally in single pass without waiting for full JSON end", () => {
+    const extractor = createStreamingJsonFileExtractor();
+    const fullPayload = JSON.stringify({
+      assistantMessage: "Built files widget with \"files\": { decoy } inside prose",
+      title: "Streaming App",
+      files: {
+        "/App.jsx": {
+          code: 'import { Card } from "./components/Card"; export default function App() { return <Card\\ />; }',
+        },
+        "/src/components/PatchOnly.jsx": {
+          patches: [{ search: "a", replace: "b" }],
+        },
+        "/src/components/Card.jsx": {
+          code: "export function Card() { return <section>Card</section>; }",
+        },
+      },
+      dependencies: {},
+    });
+
+    const emitted: Array<{ path: string; code: string }> = [];
+    // Simulate uneven SSE chunks cutting right through strings and headers
+    for (let i = 0; i < fullPayload.length; i += 23) {
+      const slice = fullPayload.slice(0, Math.min(fullPayload.length, i + 23));
+      emitted.push(...extractor.push(slice));
+    }
+
+    expect(emitted).toHaveLength(2);
+    expect(emitted[0].path).toBe("/src/App.jsx");
+    expect(emitted[0].code).toContain("<Card />");
+    expect(emitted[1].path).toBe("/src/components/Card.jsx");
+
+    // Simulate model failover resetting accumulated text
+    const fallbackPayload = JSON.stringify({
+      assistantMessage: "Failover stream",
+      files: {
+        "/src/components/Card.jsx": {
+          code: "export function Card() { return <section>Fallback Card</section>; }",
+        },
+      },
+    });
+    const failoverEmitted = extractor.push(fallbackPayload);
+    expect(failoverEmitted).toEqual([
+      {
+        path: "/src/components/Card.jsx",
+        code: "export function Card() { return <section>Fallback Card</section>; }",
+      },
+    ]);
+  });
+
+  it("detects missing relative files and broken default/named cross-file exports in validateProjectSyntax", () => {
+    const brokenFiles = {
+      "/src/App.jsx": {
+        code: `import React from 'react';
+import MissingModal from './components/MissingModal';
+import Header, { NonExistentBadge } from './components/Header';
+import { Button } from './components/ui';
+export default function App() { return <div><MissingModal /><Header /><NonExistentBadge /><Button /></div>; }`,
+      },
+      "/src/components/Header.jsx": {
+        code: `export function HeaderTitle() { return <h1>Hi</h1>; }`,
+      },
+      "/src/components/ui/index.js": {
+        code: `export * from './Button';`,
+      },
+      "/src/components/ui/Button.jsx": {
+        code: `export function Button() { return <button>Click</button>; }`,
+      },
+    };
+
+    const errors = validateProjectSyntax(brokenFiles);
+    const messages = errors.map((e) => e.message);
+
+    expect(messages.some((m) => m.includes('Unresolved relative import "./components/MissingModal"'))).toBe(true);
+    expect(messages.some((m) => m.includes('Missing default export in "/src/components/Header.jsx"'))).toBe(true);
+    expect(messages.some((m) => m.includes('"/src/components/Header.jsx" does not export "NonExistentBadge"'))).toBe(true);
+    // Transitive `export * from './Button'` via `/src/components/ui/index.js` must resolve cleanly
+    expect(messages.some((m) => m.includes("Button"))).toBe(false);
   });
 });

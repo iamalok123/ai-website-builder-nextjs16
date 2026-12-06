@@ -215,6 +215,7 @@ export function WorkspaceClient({
 
             const currentMessages = messagesRef.current;
             const currentWorkspaceId = workspaceIdRef.current;
+            const preGenerateFileData = fileDataRef.current;
 
             setMessages((prev) => [...prev, userMessage]);
             setIsGenerating(true);
@@ -311,6 +312,21 @@ export function WorkspaceClient({
                                 // Gemini thought label – adds a new step to the status log
                                 // e.g. "Designing layout...", "Adding interactivity..."
                                 pushStep(event.message);
+                            } else if (
+                                event.type === "file" &&
+                                typeof event.path === "string" &&
+                                typeof event.code === "string"
+                            ) {
+                                isManualEditRef.current = false;
+                                setFileData((prev) => ({
+                                    title: prev?.title || "Zephyre App",
+                                    dependencies: prev?.dependencies || {},
+                                    ...(prev || {}),
+                                    files: {
+                                        ...(prev?.files || {}),
+                                        [event.path]: { code: event.code },
+                                    },
+                                }));
                             } else if (event.type === "done") {
                                 completeSteps();
                                 isManualEditRef.current = false;
@@ -336,6 +352,7 @@ export function WorkspaceClient({
                                 );
                             } else if (event.type === "error") {
                                 toast.error(event.message);
+                                setFileData(preGenerateFileData);
                                 setMessages((prev) => prev.slice(0, -1));
                                 return;
                             }
@@ -373,12 +390,14 @@ export function WorkspaceClient({
                     }
                     console.error("Stream reading error:", streamErr);
                     toast.error("Connection lost, please try again");
+                    setFileData(preGenerateFileData);
                     setMessages((prev) => prev.slice(0, -1));
                     return;
                 }
             } catch (err) {
                 // User-initiated stop — silently roll back the user message
                 if (err instanceof Error && err.name === "AbortError") {
+                    setFileData(preGenerateFileData);
                     setMessages((prev) => prev.slice(0, -1));
                     return;
                 }
@@ -386,6 +405,7 @@ export function WorkspaceClient({
                 toast.error(
                     err instanceof Error ? err.message : "Something went wrong."
                 );
+                setFileData(preGenerateFileData);
                 setMessages((prev) => prev.slice(0, -1));
             } finally {
                 generateAbortRef.current = null;

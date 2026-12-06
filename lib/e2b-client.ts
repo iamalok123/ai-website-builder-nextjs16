@@ -263,10 +263,16 @@ export async function readSandboxBackendError(
                     echo "PYTHON_LOG:";
                     tail -n 25 /tmp/app.log 2>&1 || true;
                 fi
-            elif [ -f ${baseDir}/server.cjs ] || [ -f ${baseDir}/server.js ]; then
-                if ! curl -s --max-time 2 http://127.0.0.1:3001/ > /dev/null 2>&1 && [ -s /tmp/backend.log ]; then
+            else
+                if ( [ -f ${baseDir}/server.cjs ] || [ -f ${baseDir}/server.js ] ) && ! curl -s --max-time 2 http://127.0.0.1:3001/ > /dev/null 2>&1 && [ -s /tmp/backend.log ]; then
                     echo "BACKEND_LOG:";
                     tail -n 25 /tmp/backend.log 2>&1 || true;
+                elif [ -s /tmp/dev-server.log ]; then
+                    VITE_ERR=$(tail -n 60 /tmp/dev-server.log 2>&1 | grep -E "Pre-transform error|Failed to resolve import|Internal server error|SyntaxError|does not provide an export|Transform failed" -A 4 -B 1 | tail -n 25 || true);
+                    if [ -n "$VITE_ERR" ]; then
+                        echo "VITE_LOG:";
+                        printf '%s\n' "$VITE_ERR";
+                    fi
                 fi
             fi`
         );
@@ -279,6 +285,10 @@ export async function readSandboxBackendError(
         if (out.startsWith("PYTHON_LOG:")) {
             const snippet = out.slice("PYTHON_LOG:".length).trim();
             return snippet ? `Python app error on port 3000:\n${snippet}` : null;
+        }
+        if (out.startsWith("VITE_LOG:")) {
+            const snippet = out.slice("VITE_LOG:".length).trim();
+            return snippet ? `Vite build/transform error on port 3000:\n${snippet}` : null;
         }
         return null;
     } catch {
@@ -542,6 +552,7 @@ export async function startSandboxApp(
         stack === "python"
             ? ""
             : `curl -s http://127.0.0.1:3000/@vite/client > /dev/null 2>&1 || true
+                    curl -s http://127.0.0.1:3000/src/index.css > /dev/null 2>&1 || true
                     curl -s http://127.0.0.1:3000/src/main.jsx > /dev/null 2>&1 || true
                     curl -s http://127.0.0.1:3000/src/App.jsx > /dev/null 2>&1 || true`;
     try {

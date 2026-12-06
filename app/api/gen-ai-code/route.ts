@@ -6,7 +6,7 @@ import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
 import type { Message, FileData } from "@/types/workspace";
 import { aj, classifyArcjetDenial, warnIfArcjetUnconfigured } from "@/lib/arcjet";
 import { revalidatePath } from "next/cache";
-import { parseLlmJson, ensureStandardFiles, applyFileChanges, validateProjectSyntax, type ParsedLlmResponse } from "@/lib/ai-json-parser";
+import { parseLlmJson, ensureStandardFiles, applyFileChanges, validateProjectSyntax, createStreamingJsonFileExtractor, type ParsedLlmResponse } from "@/lib/ai-json-parser";
 import { DIAGNOSTIC_FIX_SYSTEM_PROMPT, getSystemPrompt, synthesizeDomainBlueprint, buildSyntaxRepairPrompt } from "@/lib/ai-prompts";
 import {
     DEFAULT_GEMINI_MODEL,
@@ -391,6 +391,7 @@ export async function POST(req: NextRequest) {
                 const isFixRequest = isDiagnosticPrompt(lastUserMessage);
                 const preferredModel = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
                 const contents = await buildContents(authoritativeMessages, effectiveFileData);
+                const fileExtractor = createStreamingJsonFileExtractor();
 
                 const generationResult = await streamGeminiWithFallback({
                     client: ai.models,
@@ -409,6 +410,12 @@ export async function POST(req: NextRequest) {
                     externalSignal: req.signal,
                     onThoughtLabel: (label) => enqueue(sseEvent("status", { message: label })),
                     onStatus: (message) => enqueue(sseEvent("status", { message })),
+                    onTextChunk: (accumulatedText) => {
+                        const newlyCompleted = fileExtractor.push(accumulatedText);
+                        for (const streamedFile of newlyCompleted) {
+                            enqueue(sseEvent("file", streamedFile));
+                        }
+                    },
                     canRecoverPartial: (text) => {
                         if (text.trim().length < 150) return false;
                         try {
@@ -490,7 +497,7 @@ export async function POST(req: NextRequest) {
                 enqueue(sseEvent("status", { message: "Verifying build integrity…" }));
                 let syntaxErrors = validateProjectSyntax(fullFiles);
                 let healAttempts = 0;
-                const MAX_HEAL_ATTEMPTS = 2;
+                const MAX_HEAL_ATTEMPTS = Number(process.env.GEMINI_MAX_HEAL_ATTEMPTS) || 1;
 
                 while (syntaxErrors.length > 0 && healAttempts < MAX_HEAL_ATTEMPTS) {
                     healAttempts++;

@@ -249,6 +249,7 @@ export interface StreamWithFallbackOptions {
     config: Omit<GenerateContentConfig, "abortSignal">;
     onThoughtLabel?: (label: string) => void;
     onStatus?: (message: string) => void;
+    onTextChunk?: (accumulatedText: string) => void;
     canRecoverPartial?: (accumulatedText: string) => boolean;
     externalSignal?: AbortSignal;
     timeouts?: {
@@ -286,6 +287,7 @@ export async function streamGeminiWithFallback(
         config,
         onThoughtLabel,
         onStatus,
+        onTextChunk,
         canRecoverPartial,
         externalSignal,
         timeouts,
@@ -372,6 +374,7 @@ export async function streamGeminiWithFallback(
                             }
                         } else {
                             accumulated += part.text;
+                            onTextChunk?.(accumulated);
                         }
                     }
                 }
