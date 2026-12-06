@@ -20,8 +20,12 @@ const mockWorkspaceUpdateMany = vi.fn();
 const mockWorkspaceCreate = vi.fn();
 const mockTransaction = vi.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops));
 const mockStreamGemini = vi.fn();
+const mockGenerateGemini = vi.fn();
+const mockRunImproveAgent = vi.fn();
+const mockInteractionsCreate = vi.fn();
+const mockInteractionsGet = vi.fn();
+const mockInteractionsCancel = vi.fn();
 const mockCheckUser = vi.fn();
-const mockAgentCtor = vi.fn();
 
 const mockAjProtect = vi.fn();
 
@@ -29,12 +33,23 @@ vi.mock("@clerk/nextjs/server", () => ({
   auth: () => mockAuth(),
 }));
 
-vi.mock("@cline/sdk", () => ({
-  Agent: function MockAgent(config: unknown) {
-    return mockAgentCtor(config);
-  },
-  createTool: vi.fn((def: unknown) => def),
-}));
+vi.mock("@google/genai", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@google/genai")>();
+  return {
+    ...actual,
+    GoogleGenAI: function MockGoogleGenAI() {
+      return {
+        models: {},
+        chats: {},
+        interactions: {
+          create: (...args: unknown[]) => mockInteractionsCreate(...args),
+          get: (...args: unknown[]) => mockInteractionsGet(...args),
+          cancel: (...args: unknown[]) => mockInteractionsCancel(...args),
+        },
+      };
+    },
+  };
+});
 
 vi.mock("@/lib/e2b", () => ({
   verifySandboxOwnership: (...args: unknown[]) => mockVerifySandboxOwnership(...args),
@@ -46,6 +61,7 @@ vi.mock("@/lib/e2b", () => ({
   startSandboxApp: (...args: unknown[]) => mockStartSandboxApp(...args),
   deleteSandboxFiles: (...args: unknown[]) => mockDeleteSandboxFiles(...args),
   readSandboxBackendError: (...args: unknown[]) => mockReadSandboxBackendError(...args),
+  prewarmSandboxBase: vi.fn(),
   E2B_SANDBOX_TIMEOUT_MS: 300_000,
   STANDARD_VITE_CONFIG: "export default {}",
   normalizeClientApiUrls: (c: string) => c,
@@ -84,7 +100,8 @@ vi.mock("@/lib/arcjet", async (importOriginal) => {
 vi.mock("@/lib/gemini-client", () => ({
   DEFAULT_GEMINI_MODEL: "gemini-3.6-flash",
   streamGeminiWithFallback: (...args: unknown[]) => mockStreamGemini(...args),
-  generateGeminiContentWithFallback: vi.fn(),
+  generateGeminiContentWithFallback: (...args: unknown[]) => mockGenerateGemini(...args),
+  runGeminiImproveAgent: (...args: unknown[]) => mockRunImproveAgent(...args),
   getImproveCandidateModels: () => ["gemini-3.5-flash"],
   classifyGeminiError: () => ({ kind: "fatal", isRetryable: false, message: "err" }),
   formatUserFacingGeminiError: () => "err",
@@ -284,43 +301,58 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       .mockResolvedValueOnce({ credits: 24 });
     mockWorkspaceFindUnique.mockResolvedValue({
       id: "ws_1",
+      version: 1,
       messages: [{ role: "user", content: "Create dashboard" }],
+      fileData: {
+        title: "Analytics App",
+        dependencies: { react: "^19.0.0" },
+        files: {
+          "/src/App.jsx": { code: "export default function App() { return <main>Hi</main>; }" },
+          "/src/main.jsx": { code: "import App from './App.jsx';" },
+          "/index.html": { code: '<!DOCTYPE html><html><head><script id="zephyre-error-bridge"></script></head><body><div id="root"></div></body></html>' },
+          "/vite.config.js": { code: "export default { server: { allowedHosts: true, watch: { usePolling: true } } };" },
+          "/src/lib/utils.js": { code: "export const cn = (...a) => a.join(' ');" },
+          "/README.md": { code: "# Analytics" },
+          "/package.json": {
+            code: JSON.stringify({
+              name: "zephyre-app",
+              type: "module",
+              scripts: { dev: "vite --host 0.0.0.0 --port 3000" },
+              dependencies: { react: "^19.0.0" },
+            }),
+          },
+        },
+      },
     });
     mockWorkspaceUpdate.mockResolvedValue({ id: "ws_1" });
     mockUserUpdateMany.mockResolvedValue({ count: 1 });
 
-    mockAgentCtor.mockImplementation((config: {
-      tools: Array<{
-        name: string;
-        execute: (input: Record<string, unknown>) => Promise<string>;
-      }>;
-    }) => ({
-      subscribe: vi.fn(),
-      run: async () => {
-        const updateTool = config.tools.find((t) => t.name === "update_file");
-        const doneTool = config.tools.find((t) => t.name === "done_improving");
-        await updateTool?.execute({
-          path: "/package.json",
-          code: JSON.stringify(
-            {
-              name: "zephyre-app",
-              type: "module",
-              scripts: { dev: "vite --host 0.0.0.0 --port 3000" },
-              dependencies: {
-                react: "^19.0.0",
-                recharts: "^2.15.0",
-                "fake-hallucinated-zephyre-pkg-xyz": "^1.0.0",
-              },
+    mockRunImproveAgent.mockImplementationOnce(
+      async (opts: {
+        onFilePatch: (path: string, code: string, reason: string) => void;
+      }) => {
+        const nextPkg = JSON.stringify(
+          {
+            name: "zephyre-app",
+            type: "module",
+            scripts: { dev: "vite --host 0.0.0.0 --port 3000" },
+            dependencies: {
+              react: "^19.0.0",
+              recharts: "^2.15.0",
+              "fake-hallucinated-zephyre-pkg-xyz": "^1.0.0",
             },
-            null,
-            2
-          ),
-          reason: "Install charting dependency",
-        });
-        await doneTool?.execute({ summary: "Added Recharts for analytics charts." });
-        return { status: "completed", outputText: "Added Recharts for analytics charts." };
-      },
-    }));
+          },
+          null,
+          2
+        );
+        opts.onFilePatch("/package.json", nextPkg, "Install charting dependency");
+        return {
+          summary: "Added Recharts for analytics charts.",
+          updatedFiles: { "/package.json": { code: nextPkg } },
+          modelUsed: "gemini-3.5-flash",
+        };
+      }
+    );
 
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
@@ -791,5 +823,130 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(fileEvents[0]).toMatchObject({ path: "/src/components/Hero.jsx" });
     expect(fileEvents[1]).toMatchObject({ path: "/src/App.jsx" });
     expect(events.some((e) => e.type === "done" && e.workspaceId === "ws_stream_1")).toBe(true);
+  });
+
+  it("validates request payloads with Zod, skips historical binary image fetches to cap memory, and enables conditional search/URL tools", async () => {
+    const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
+    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+
+    // Missing required userId should fail Zod boundary validation with 400
+    const badReqRes = await genPost(
+      new NextRequest("http://localhost/api/gen-ai-code", {
+        method: "POST",
+        body: JSON.stringify({ messages: [{ role: "user", content: "Build" }] }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(badReqRes.status).toBe(400);
+
+    // Valid follow-up with an OLD image attachment and a NEW URL prompt
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 5, plan: "free" });
+    mockUserUpdateMany.mockResolvedValueOnce({ count: 1 });
+    mockWorkspaceCreate.mockResolvedValueOnce({ id: "ws_mem_1", version: 1, title: "Docs Site" });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+
+    let capturedTools: unknown;
+    let capturedContents: Array<{ role: string; parts: Array<{ inlineData?: unknown; text?: string }> }> = [];
+
+    mockStreamGemini.mockImplementationOnce(async (opts: { config?: { tools?: unknown }; contents?: typeof capturedContents }) => {
+      capturedTools = opts.config?.tools;
+      capturedContents = opts.contents ?? [];
+      return {
+        text: JSON.stringify({
+          assistantMessage: "Built from reference URL",
+          title: "Linear Style SaaS",
+          files: { "/src/App.jsx": { code: "export default function App() { return <main>SaaS</main>; }" } },
+          dependencies: {},
+        }),
+        modelUsed: "gemini-3.6-flash",
+        finishReason: "STOP",
+        recoveredPartial: false,
+        groundingSources: [{ title: "Linear", uri: "https://linear.app" }],
+      };
+    });
+
+    try {
+      const res = await genPost(
+        new NextRequest("http://localhost/api/gen-ai-code", {
+          method: "POST",
+          body: JSON.stringify({
+            workspaceId: null,
+            userId: "db_user_a",
+            useWebSearch: true,
+            messages: [
+              {
+                role: "user",
+                content: "First turn mockup",
+                attachedFiles: [
+                  {
+                    name: "old-mockup.png",
+                    type: "image/png",
+                    size: 500000,
+                    url: "https://cdn.example.com/old-mockup.png",
+                  },
+                ],
+              },
+              { role: "assistant", content: "Built initial version." },
+              {
+                role: "user",
+                content: "Redesign inspired by https://linear.app and http://127.0.0.1:8080/internal",
+              },
+            ],
+          }),
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+      expect(res.status).toBe(200);
+      const sseText = await res.text();
+      expect(sseText).toContain("https://linear.app");
+
+      // Old attachment URL must NOT be fetched or loaded into Node RAM as inlineData
+      const fetchedUrls = fetchSpy.mock.calls.map(([u]) => String(u));
+      expect(fetchedUrls).not.toContain("https://cdn.example.com/old-mockup.png");
+      expect(capturedContents[0]?.parts?.every((p) => !p.inlineData)).toBe(true);
+
+      // Both googleSearch and urlContext must be passed cleanly
+      expect(capturedTools).toEqual([{ googleSearch: {} }, { urlContext: {} }]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("gates /api/research to Pro users cleanly and runs grounded fallback when preview agent is unavailable", async () => {
+    const { POST: researchPost } = await import("@/app/api/research/route");
+
+    mockAuth.mockResolvedValue({ userId: "clerk_user_a", has: () => false });
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "free" });
+    const freeRes = await researchPost(
+      new NextRequest("http://localhost/api/research", {
+        method: "POST",
+        body: JSON.stringify({ userId: "db_user_a", topic: "AI SaaS analytics benchmark" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(freeRes.status).toBe(403);
+
+    mockAuth.mockResolvedValue({ userId: "clerk_user_a", has: ({ plan }: { plan: string }) => plan === "pro" });
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
+    mockInteractionsCreate.mockRejectedValueOnce(new Error("Preview agent unavailable on current tier"));
+    mockGenerateGemini.mockResolvedValueOnce({
+      text: "1. Real-time MRR cards\n2. Cohort retention grid",
+      modelUsed: "gemini-3.6-flash",
+    });
+
+    const proRes = await researchPost(
+      new NextRequest("http://localhost/api/research", {
+        method: "POST",
+        body: JSON.stringify({ userId: "db_user_a", topic: "AI SaaS analytics benchmark" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(proRes.status).toBe(200);
+    const proJson = await proRes.json();
+    expect(proJson.status).toBe("completed");
+    expect(proJson.brief).toContain("Real-time MRR cards");
   });
 });

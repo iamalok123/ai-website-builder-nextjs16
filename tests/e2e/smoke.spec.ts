@@ -46,6 +46,11 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         await textarea.fill("Build a minimalist SaaS KPI dashboard");
         await expect(textarea).toHaveValue("Build a minimalist SaaS KPI dashboard");
 
+        const searchBtn = page.locator("section#hero").getByRole("button", { name: /^Search$/i });
+        await expect(searchBtn).toHaveAttribute("aria-pressed", "false");
+        await searchBtn.click();
+        await expect(searchBtn).toHaveAttribute("aria-pressed", "true");
+
         const healthRes = await request.get("/api/health");
         expect(healthRes.status()).toBe(200);
         const healthBody = await healthRes.json();
@@ -150,10 +155,28 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
             });
         });
 
-        // Intercept E2B sandbox lifecycle APIs without provisioning any microVM
+        // Intercept E2B sandbox lifecycle APIs (speculative warm + start) without provisioning any microVM
         const previewProxyPath = "/api/sandbox/proxy/e2e_mock_sb/";
         const previewFullUrl = `${baseURL}${previewProxyPath}`;
+        const sandboxActionsSeen: string[] = [];
         await page.route("**/api/sandbox", async (route) => {
+            const reqJson = route.request().postDataJSON() as { action?: string } | null;
+            const action = reqJson?.action || "start";
+            sandboxActionsSeen.push(action);
+
+            if (action === "warm") {
+                await route.fulfill({
+                    status: 200,
+                    contentType: "application/json",
+                    body: JSON.stringify({
+                        success: true,
+                        sandboxId: "e2e_mock_sb",
+                        warmed: true,
+                    }),
+                });
+                return;
+            }
+
             await route.fulfill({
                 status: 200,
                 contentType: "application/json",
@@ -201,6 +224,8 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         await expect(
             previewFrame.getByRole("heading", { name: /Mocked Pomodoro Timer Running/i })
         ).toBeVisible({ timeout: 15_000 });
+        expect(sandboxActionsSeen).toContain("warm");
+        expect(sandboxActionsSeen).toContain("start");
 
         // Switch to Code tab and verify incrementally streamed component file exists
         await page.getByRole("tab", { name: /Code/i }).click();

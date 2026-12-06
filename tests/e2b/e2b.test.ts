@@ -6,6 +6,7 @@ import {
   E2B_SANDBOX_TIMEOUT_MS,
   pruneStaleSandboxes,
   createE2bSandbox,
+  prewarmSandboxBase,
   startSandboxApp,
 } from "@/lib/e2b";
 
@@ -157,6 +158,21 @@ describe("E2B Sandbox Configuration & Stack Detection", () => {
       expect(res.previewUrl).toBe("https://3000-sb_prewarmed.e2b.app");
       const installCmd = commandsRun.find((c) => c.includes("/opt/zephyre-base/node_modules"));
       expect(installCmd).toContain("cp -al /opt/zephyre-base/node_modules /home/user/app/node_modules");
+    });
+
+    it("prewarmSandboxBase prepares directories and hardlinks pre-warmed node_modules", async () => {
+      const commandsRun: string[] = [];
+      const fakeSandbox = {
+        commands: {
+          run: vi.fn(async (cmd: string) => {
+            commandsRun.push(cmd);
+            return { stdout: "", stderr: "", exitCode: 0 };
+          }),
+        },
+      } as unknown as Sandbox;
+
+      await prewarmSandboxBase(fakeSandbox);
+      expect(commandsRun.some((c) => c.includes("cp -al /opt/zephyre-base/node_modules"))).toBe(true);
     });
   });
 });

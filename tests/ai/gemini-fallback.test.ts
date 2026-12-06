@@ -8,6 +8,7 @@ import {
     generateGeminiContentWithFallback,
     getGeminiCandidateModels,
     getImproveCandidateModels,
+    runGeminiImproveAgent,
     streamGeminiWithFallback,
     type GeminiModelsClient,
 } from "@/lib/gemini-client";
@@ -239,5 +240,155 @@ describe("Gemini Client Resilience & Failover", () => {
         expect(formatUserFacingGeminiError({ status: 429, message: "RESOURCE_EXHAUSTED" })).toContain("quota");
         expect(formatUserFacingGeminiError({ status: 503, message: "UNAVAILABLE" })).toContain("high demand");
         expect(formatUserFacingGeminiError({ status: 404, message: "NOT_FOUND" })).toContain("GEMINI_MODEL");
+    });
+
+    it("gracefully drops external tools if a model rejects tools with JSON output and extracts grounding sources", async () => {
+        const generateStreamMock = vi
+            .fn()
+            .mockRejectedValueOnce(
+                Object.assign(new Error("controlled generation is not supported with google_search"), {
+                    status: 400,
+                })
+            )
+            .mockResolvedValueOnce(
+                yieldChunks([
+                    {
+                        candidates: [
+                            {
+                                finishReason: "STOP",
+                                groundingMetadata: {
+                                    groundingChunks: [
+                                        { web: { title: "Stripe Docs", uri: "https://stripe.com/docs" } },
+                                    ],
+                                },
+                                content: {
+                                    role: "model",
+                                    parts: [{ text: '{"assistantMessage":"Done","files":{"/src/App.jsx":{"code":"export default function App(){}"}}}' }],
+                                },
+                            },
+                        ],
+                    } as unknown as GenerateContentResponse,
+                ])
+            );
+
+        const res = await streamGeminiWithFallback({
+            client: { generateContentStream: generateStreamMock, generateContent: vi.fn() },
+            preferredModel: "gemini-3.6-flash",
+            contents: [{ role: "user", parts: [{ text: "Build pricing" }] }],
+            config: {
+                responseMimeType: "application/json",
+                tools: [{ googleSearch: {} }],
+            },
+            retryDelayMs: 0,
+        });
+
+        expect(res.modelUsed).toBe("gemini-3.6-flash");
+        expect(generateStreamMock).toHaveBeenCalledTimes(2);
+        expect(res.groundingSources).toEqual([
+            { title: "Stripe Docs", uri: "https://stripe.com/docs" },
+        ]);
+    });
+
+    it("executes native Gemini function-calling improve loop across read_file, patch_file, and done_improving", async () => {
+        const patched: Array<{ path: string; code: string; reason: string }> = [];
+        let turnCount = 0;
+
+        const mockChats = {
+            create: () => ({
+                sendMessageStream: vi.fn(async ({ message }) => {
+                    turnCount++;
+                    if (turnCount === 1) {
+                        expect(typeof message).toBe("string");
+                        return yieldChunks([
+                            {
+                                candidates: [
+                                    {
+                                        content: {
+                                            role: "model",
+                                            parts: [
+                                                {
+                                                    functionCall: {
+                                                        id: "fc_1",
+                                                        name: "read_file",
+                                                        args: { path: "/src/App.jsx" },
+                                                    },
+                                                },
+                                            ],
+                                        },
+                                    },
+                                ],
+                            } as unknown as GenerateContentResponse,
+                        ]);
+                    }
+                    if (turnCount === 2) {
+                        const fnParts = message as Array<{ functionResponse?: { response?: { code?: string } } }>;
+                        expect(fnParts[0]?.functionResponse?.response?.code).toContain("Light Theme");
+                        return yieldChunks([
+                            {
+                                candidates: [
+                                    {
+                                        content: {
+                                            role: "model",
+                                            parts: [
+                                                {
+                                                    functionCall: {
+                                                        id: "fc_2",
+                                                        name: "patch_file",
+                                                        args: {
+                                                            path: "/src/App.jsx",
+                                                            search: "<div>Light Theme</div>",
+                                                            replace: "<div className=\"dark\">Dark Theme</div>",
+                                                            reason: "Enabled dark styling",
+                                                        },
+                                                    },
+                                                },
+                                            ],
+                                        },
+                                    },
+                                ],
+                            } as unknown as GenerateContentResponse,
+                        ]);
+                    }
+                    return yieldChunks([
+                        {
+                            candidates: [
+                                {
+                                    content: {
+                                        role: "model",
+                                        parts: [
+                                            {
+                                                functionCall: {
+                                                    id: "fc_3",
+                                                    name: "done_improving",
+                                                    args: { summary: "Switched app to dark theme." },
+                                                },
+                                            },
+                                        ],
+                                    },
+                                },
+                            ],
+                        } as unknown as GenerateContentResponse,
+                    ]);
+                }),
+            }),
+        };
+
+        const result = await runGeminiImproveAgent({
+            chats: mockChats,
+            systemInstruction: "System prompt",
+            initialPrompt: "Switch to dark theme",
+            files: {
+                "/src/App.jsx": {
+                    code: "export default function App() { return <div>Light Theme</div>; }",
+                },
+            },
+            onFilePatch: (path, code, reason) => patched.push({ path, code, reason }),
+            retryDelayMs: 0,
+        });
+
+        expect(result.summary).toBe("Switched app to dark theme.");
+        expect(patched).toHaveLength(1);
+        expect(patched[0].path).toBe("/src/App.jsx");
+        expect(patched[0].code).toContain("Dark Theme");
     });
 });

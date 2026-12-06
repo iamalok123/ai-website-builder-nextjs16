@@ -30,6 +30,7 @@ vi.mock("@/lib/e2b", () => ({
   startSandboxApp: (...args: unknown[]) => mockStartSandboxApp(...args),
   deleteSandboxFiles: (...args: unknown[]) => mockDeleteSandboxFiles(...args),
   readSandboxBackendError: (...args: unknown[]) => mockReadSandboxBackendError(...args),
+  prewarmSandboxBase: vi.fn().mockResolvedValue(undefined),
   E2B_SANDBOX_TIMEOUT_MS: 300_000,
   STANDARD_VITE_CONFIG: "export default {}",
   normalizeClientApiUrls: (code: string) => code,
@@ -180,5 +181,57 @@ describe("Real /api/sandbox & /api/sandbox/proxy Handlers", () => {
       new NextRequest("http://localhost/api/sandbox/proxy?url=https%3A%2F%2Fmalicious-site.com%2Fsteal")
     );
     expect(ssrfRes.status).toBe(403);
+  });
+
+  it("supports speculative warm action and reuses warmSandboxId on start without recreating a sandbox", async () => {
+    const { POST } = await import("@/app/api/sandbox/route");
+
+    mockCreateE2bSandbox.mockResolvedValueOnce({ sandboxId: "sb_warm_99" });
+    mockWorkspaceFindFirst.mockResolvedValueOnce({ id: "ws_1", sandboxId: null });
+    mockWorkspaceUpdate.mockResolvedValueOnce({ id: "ws_1", sandboxId: "sb_warm_99" });
+
+    const warmRes = await POST(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({ action: "warm", workspaceId: "ws_1" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(warmRes.status).toBe(200);
+    expect(await warmRes.json()).toEqual({
+      success: true,
+      sandboxId: "sb_warm_99",
+      warmed: true,
+    });
+
+    mockVerifySandboxOwnership.mockResolvedValueOnce("authorized");
+    mockConnectE2bSandbox.mockResolvedValueOnce({
+      sandboxId: "sb_warm_99",
+      setTimeout: vi.fn().mockResolvedValue(undefined),
+    });
+    mockWriteFilesToSandbox.mockResolvedValueOnce({ stack: "react-node", needsNpmInstall: false });
+    mockStartSandboxApp.mockResolvedValueOnce({
+      previewUrl: "https://3000-sb_warm_99.e2b.app",
+      isPublic: true,
+    });
+    mockWorkspaceFindFirst.mockResolvedValueOnce({ id: "ws_1", sandboxId: "sb_warm_99" });
+
+    const startFromWarmRes = await POST(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "start",
+          workspaceId: "ws_1",
+          warmSandboxId: "sb_warm_99",
+          fileData: { files: { "/src/App.jsx": { code: "export default function App() {}" } } },
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    expect(startFromWarmRes.status).toBe(200);
+    expect(mockKillE2bSandbox).not.toHaveBeenCalled();
+    expect(mockCreateE2bSandbox).toHaveBeenCalledTimes(1);
+    expect(mockConnectE2bSandbox).toHaveBeenCalledWith("sb_warm_99");
   });
 });
