@@ -16,11 +16,6 @@ const nextConfig: NextConfig = {
   },
   serverExternalPackages: [
     "@arcjet/next",
-    "@cline/sdk",
-    "@cline/core",
-    "@cline/agents",
-    "@cline/llms",
-    "@cline/shared",
   ],
   async headers() {
     return [

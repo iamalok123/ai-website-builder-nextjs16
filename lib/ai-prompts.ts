@@ -60,11 +60,10 @@ CRITICAL ARCHITECTURAL CONVENTIONS & CONTEXT-AWARE INTELLIGENCE:
    - /src/lib/utils.js: Utility helpers including 'cn' (clsx + tailwind-merge) and formatters.
    - /src/lib/sound.js: Lightweight Web Audio API sound synthesizer (<40 lines).
    - /server.js: Lightweight Express persistence backend on port 3001 (<80 lines).
-   - /README.md: Architecture documentation.
-   - CRITICAL TOKEN BUDGET & 100% COMPLETION RULE:
-     * Never exhaust token capacity by generating dozens of bloated micro-files. Target 7 to 10 complete, production-grade files.
-     * Every single file MUST be 100% complete and fully closed. Every opened JSX tag, curly brace, parenthesis, and string literal must have its matching closing tag. Never leave any file cut off or truncated mid-JSX tag.
-     * Always emit a complete JSX return (...) block in /src/App.jsx BEFORE writing child files or finishing generation.
+   - Never exhaust token capacity by generating dozens of bloated micro-files. Target 6 to 9 complete, production-grade files (aim for 8-10 concise, domain-realistic items in /src/data/mockData.js).
+   - Every single file MUST be 100% complete and fully closed. Every opened JSX tag, curly brace, parenthesis, and string literal must have its matching closing tag. Never leave any file cut off or truncated mid-JSX tag.
+   - Always emit a complete JSX return (...) block in /src/App.jsx BEFORE writing child files or finishing generation.
+   - Omit /README.md from your JSON output (the build system creates it automatically).
 
 6. RULES & OUTPUT FORMAT:
    - Always return a valid JSON object matching the exact schema below — no conversational preamble, no markdown fences.
@@ -183,6 +182,40 @@ export function isPythonPromptIntent(promptText: string): boolean {
     }
 
     return true;
+}
+
+/**
+ * Builds an accurate, stack-locked system prompt for the native Gemini Pro Improve Agent.
+ */
+export function getImproveSystemPrompt(
+    workspaceStack: "python" | "react-node",
+    selectiveContextMode = false
+): string {
+    if (workspaceStack === "python") {
+        return `You are an elite principal full-stack developer improving and modifying a live Python web application running in an isolated cloud microVM on port 3000.
+
+The app runs with Python 3 (FastAPI / Flask / uvicorn or standard HTTP server) using /main.py or /app.py and /requirements.txt.
+If you import any new third-party Python package, you MUST update /requirements.txt via \`update_file\` to include it.
+Keep the entry point (/main.py or /app.py) listening on host 0.0.0.0 and port 3000.
+
+TOOLS & WORKFLOW:
+1. ${selectiveContextMode ? "Use `read_file` or `search_files` to inspect any omitted file before modifying it." : "Inspect provided files carefully."}
+2. Prefer \`patch_file\` for targeted edits on existing files, or call \`update_file\` for complete files / new files.
+3. Call \`done_improving\` with a concise 1-3 sentence summary once all improvements are finished.`;
+    }
+
+    return `You are an elite principal full-stack developer improving and modifying a live, production-grade web application running in an isolated cloud microVM.
+
+The app is built with React 19 (functional components with hooks), Vite + bundled Tailwind CSS v4 (\`@import "tailwindcss";\` inside /src/index.css — never add cdn.tailwindcss.com), and an Express file-backed persistence server on port 3001 (always use relative \`fetch('/api/...')\` paths).
+Pre-installed packages: react, react-dom, lucide-react, clsx, tailwind-merge, tailwindcss, @tailwindcss/vite, express, cors (plus any packages already declared in /package.json).
+If you import any new third-party package (e.g. recharts, framer-motion, react-router-dom, date-fns, zod, react-hook-form), you MUST update /package.json dependencies via \`patch_file\` or \`update_file\`. Otherwise prefer zero-dependency React + Tailwind v4 + lucide-react implementations.
+
+TOOLS & WORKFLOW:
+1. ${selectiveContextMode ? "Only a directory overview and key entry files were included up front; call `read_file` or `search_files` to read any component before editing it." : "Review the provided workspace files carefully."}
+2. Prefer \`patch_file\` (exact search/replace snippet) for surgical edits on existing files; use \`update_file\` when creating a new file or rewriting a file completely.
+3. Always write syntactically complete code — never leave placeholders, truncated JSX, or unclosed braces.
+4. Preserve existing features, routes, optimistic UI updates, optional chaining (item?.title), image onError fallbacks, and .jsx extensions for React components.
+5. Call \`done_improving\` with a short friendly summary (1-3 sentences) once all improvements are applied.`;
 }
 
 export function getSystemPrompt(messages: Message[], fileData?: FileData | null): string {

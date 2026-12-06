@@ -1,109 +1,131 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest } from "next/server";
-import { GoogleGenAI } from "@google/genai";
-import { Agent, createTool } from "@cline/sdk";
-import { z } from "zod";
+import { GoogleGenAI, type Tool } from "@google/genai";
 import { db } from "@/lib/prisma";
+import type { FileData } from "@/types/workspace";
 import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
-import type { FileData, Message } from "@/types/workspace";
-import { revalidatePath } from "next/cache";
-import { aj, classifyArcjetDenial, warnIfArcjetUnconfigured } from "@/lib/arcjet";
-import { validateDependencies } from "@/lib/npm-validator";
-import { resolveAuthorizedUser } from "@/lib/user-sync";
 import { detectWorkspaceStack } from "@/lib/workspace-paths";
-import {
-    extractWorkspaceMessageMeta,
-    sanitizeMessagesForPersistence,
-} from "@/lib/message-sanitizer";
-import {
-    createPrunedWorkspaceSnapshot,
-    hydrateWorkspaceMessages,
-    syncWorkspaceMessages,
-} from "@/lib/workspace-persistence";
-import {
-    applyFileChanges,
-    ensureStandardFiles,
-    normalizeFilePaths,
-    parseLlmJson,
-    validateProjectSyntax,
-} from "@/lib/ai-json-parser";
-import {
-    buildSyntaxRepairPrompt,
-    DIAGNOSTIC_FIX_SYSTEM_PROMPT,
-} from "@/lib/ai-prompts";
+import { applyFileChanges } from "@/lib/ai-json-parser";
+import { getImproveSystemPrompt } from "@/lib/ai-prompts";
 import {
     classifyGeminiError,
+    DEFAULT_GEMINI_MODEL,
     formatUserFacingGeminiError,
     generateGeminiContentWithFallback,
-    getImproveCandidateModels,
+    runGeminiImproveAgent,
 } from "@/lib/gemini-client";
+import { hydrateWorkspaceMessages } from "@/lib/workspace-persistence";
+import {
+    ImproveRequestSchema,
+    extractSafePromptUrls,
+    parseJsonBodyWithSchema,
+} from "@/lib/ai-request-schema";
+import {
+    checkArcjetProtection,
+    lockAtomicCredit,
+    refundReservedCredit,
+    reserveUserCredit,
+} from "@/lib/ai-route-guard";
+import {
+    commitWorkspaceTurn,
+    validateAndSyncPackageJsonDeps,
+    verifyAndSelfHealWorkspaceFiles,
+} from "@/lib/generation-pipeline";
+import { healBrokenUnsplashUrls } from "@/lib/media-resolver";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
-
-// ─── SSE helper ───────────────────────────────────────────────────────────────
 
 function sseEvent(type: string, payload: object): string {
     return `data: ${JSON.stringify({ type, ...payload })}\n\n`;
 }
 
-// ─── Route ────────────────────────────────────────────────────────────────────
+/**
+ * Selects compact full context for typical 7-10 file apps (single-turn speed) or
+ * selective directory + entry-file overview for large 13+ file workspaces so tool
+ * calls (`read_file` / `search_files`) inspect remaining files without token bloat.
+ */
+function buildImproveInitialPrompt(
+    userRequest: string,
+    files: Record<string, { code: string }>,
+    groundingNotes?: string
+): { prompt: string; selectiveContextMode: boolean } {
+    const entries = Object.entries(files);
+    const totalChars = entries.reduce((sum, [, obj]) => sum + (obj?.code?.length || 0), 0);
+    const selectiveContextMode = entries.length > 12 || totalChars > 35_000;
+
+    let contextSection = "";
+    if (!selectiveContextMode) {
+        contextSection = entries
+            .map(([path, obj]) => `// ${path}\n${obj?.code ?? ""}`)
+            .join("\n\n---\n\n");
+    } else {
+        const outline = entries
+            .map(([p, o]) => `- ${p} (${(o?.code ?? "").split("\n").length} lines)`)
+            .join("\n");
+        const priorityPaths = ["/package.json", "/src/App.jsx", "/src/index.css", "/main.py"];
+        const priorityBlocks = priorityPaths
+            .filter((p) => Boolean(files[p]?.code))
+            .map((p) => `// ${p}\n${files[p].code}`)
+            .join("\n\n---\n\n");
+
+        contextSection = `Project File Directory (${entries.length} files):\n${outline}\n\nKey Entry Files:\n${priorityBlocks}`;
+    }
+
+    const groundingSection = groundingNotes
+        ? `\n\nLive Web / URL Grounding Notes:\n${groundingNotes}`
+        : "";
+
+    return {
+        selectiveContextMode,
+        prompt: `Current Workspace Codebase:\n${contextSection}${groundingSection}\n\nUser Improvement Request:\n${userRequest}`,
+    };
+}
 
 export async function POST(request: NextRequest) {
     const { userId: clerkId, has } = await auth();
-    if (!clerkId)
+    if (!clerkId) {
         return Response.json({ message: "Unauthorized" }, { status: 401 });
-
-    const body = await request.json();
-    const { userId, workspaceId, userRequest, requestId, fileData: bodyFileData } = body as {
-        userId: string;
-        workspaceId: string;
-        userRequest: string; // what the user wants improved
-        requestId?: string;
-        fileData?: FileData;
-    };
-
-    if (!userId || !workspaceId || !userRequest?.trim()) {
-        return Response.json({ message: "Missing required request fields" }, { status: 400 });
     }
 
-    warnIfArcjetUnconfigured("api/improve");
-    if (process.env.ARCJET_KEY) {
-        try {
-            const arcjetReq = new Request(request.url, {
-                method: request.method,
-                headers: request.headers,
-                body: JSON.stringify({ userId, workspaceId, userRequest }),
-            });
-            const decision = await aj.protect(arcjetReq, {
-                requested: 1,
-                userId: clerkId,
-                detectPromptInjectionMessage: userRequest,
-                sensitiveInfoValue: userRequest,
-            });
-            if (decision.isErrored?.()) {
-                console.warn("[api/improve] Arcjet errored, failing open:", decision.reason);
-            } else if (decision.isDenied()) {
-                const denial = classifyArcjetDenial(decision);
-                return Response.json(
-                    { message: denial.message, reason: denial.reasonType },
-                    { status: denial.status }
-                );
-            }
-        } catch (err) {
-            console.warn("[api/improve] Arcjet protect threw, failing open:", err);
-        }
+    const parsedBody = await parseJsonBodyWithSchema(request, ImproveRequestSchema);
+    if (!parsedBody.ok) {
+        return parsedBody.response;
     }
 
-    // ── Auth + credit + workspace ownership check ──────────────────────────────
+    const {
+        userId,
+        workspaceId,
+        userRequest,
+        requestId,
+        fileData: bodyFileData,
+        useWebSearch = false,
+    } = parsedBody.data;
 
-    const user = await resolveAuthorizedUser(clerkId, userId, has);
+    const arcjetDenial = await checkArcjetProtection({
+        req: request,
+        clerkId,
+        userId,
+        workspaceId,
+        promptText: userRequest,
+        contextLabel: "api/improve",
+        extraPayload: { userRequest },
+    });
+    if (arcjetDenial) {
+        return arcjetDenial;
+    }
 
-    if (!user)
-        return Response.json({ message: "User not found" }, { status: 404 });
-
-    // Pro-only gate
-    if (user.plan !== "pro")
-        return Response.json({ message: "Upgrade required" }, { status: 403 });
+    // Enforce Pro gate & authorization cleanly before checking workspace ownership
+    const preAuth = await reserveUserCredit({
+        clerkId,
+        userId,
+        has,
+        requirePro: true,
+        cost: 0,
+    });
+    if (!preAuth.ok) {
+        return preAuth.response;
+    }
+    const user = preAuth.user;
 
     const existingWorkspace = await db.workspace.findUnique({
         where: { id_userId: { id: workspaceId, userId } },
@@ -130,30 +152,23 @@ export async function POST(request: NextRequest) {
     }
 
     const fileData =
-        ((existingWorkspace.fileData ?? null) as FileData | null) ?? bodyFileData;
+        ((existingWorkspace.fileData ?? null) as FileData | null) ??
+        (bodyFileData as FileData | undefined) ??
+        null;
     if (!fileData?.files) {
         return Response.json({ message: "Missing workspace files" }, { status: 400 });
     }
 
-    if (user.credits < CREDIT_COST_PER_GENERATION)
-        return Response.json({ message: "Insufficient credits" }, { status: 402 });
-
-    // Atomically lock 1 credit up front before starting the Cline agent
-    const lockResult = await db.user.updateMany({
-        where: {
-            id: userId,
-            clerkId,
-            credits: { gte: CREDIT_COST_PER_GENERATION },
-        },
-        data: {
-            credits: { decrement: CREDIT_COST_PER_GENERATION },
-        },
-    });
-    if (lockResult.count === 0) {
-        return Response.json({ message: "Insufficient credits" }, { status: 402 });
+    // Atomically lock credit without re-querying user record
+    const creditErr = await lockAtomicCredit(
+        userId,
+        clerkId,
+        user.credits,
+        CREDIT_COST_PER_GENERATION
+    );
+    if (creditErr) {
+        return creditErr;
     }
-
-    // ── Build the agent ────────────────────────────────────────────────────────
 
     const encoder = new TextEncoder();
 
@@ -173,379 +188,140 @@ export async function POST(request: NextRequest) {
                 isClosed = true;
                 try {
                     controller.close();
-                } catch { }
+                } catch {}
             };
 
             const pingInterval = setInterval(() => {
                 if (isClosed) return;
                 enqueue(": keepalive\n\n");
             }, 2500);
-            const agentUpdatedFiles: Record<string, { code: string }> = {};
-            let finalSummary = "";
-
-            // ── Tool 1: update_file ──────────────────────────────────────────────
-            // The agent calls this once per file it wants to change.
-            // We immediately emit a file_patch SSE event so the client
-            // updates live as each file is patched.
-
-            let hasAppliedPatches = false;
-
-            const updateFileTool = createTool({
-                name: "update_file",
-                description:
-                    "Update or rewrite a file in the React sandbox. Call once per file you need to change.",
-                inputSchema: z.object({
-                    path: z
-                        .string()
-                        .describe("File path exactly as it appears, e.g. /src/App.jsx"),
-                    code: z.string().describe("Complete new contents of the file"),
-                    reason: z
-                        .string()
-                        .describe("One sentence explaining what you changed and why"),
-                }),
-                async execute({ path, code, reason }) {
-                    hasAppliedPatches = true;
-                    const normalizedMap = normalizeFilePaths({ [path]: { code } });
-                    const entries = Object.entries(normalizedMap);
-                    const [normalizedPath, normalizedFile] = entries[0] ?? [path, { code }];
-                    agentUpdatedFiles[normalizedPath] = normalizedFile;
-                    // Emit live patch — client applies it to state immediately
-                    enqueue(
-                        sseEvent("file_patch", {
-                            path: normalizedPath,
-                            code: normalizedFile.code,
-                            reason,
-                        })
-                    );
-                    return `Updated ${normalizedPath}: ${reason}`;
-                },
-            });
-
-            // ── Tool 2: done_improving ───────────────────────────────────────────
-            // Agent calls this when all files are updated.
-            // lifecycle.completesRun: true tells the Cline SDK loop to stop
-            // immediately after this tool runs instead of continuing iterations.
-
-            const doneImprovingTool = createTool({
-                name: "done_improving",
-                description:
-                    "Call this when you have finished making all improvements.",
-                inputSchema: z.object({
-                    summary: z
-                        .string()
-                        .describe(
-                            "A short friendly summary of all the improvements you made (1-3 sentences)"
-                        ),
-                }),
-                lifecycle: { completesRun: true },
-                async execute({ summary }) {
-                    finalSummary = summary;
-                    return "Done.";
-                },
-            });
-
-            // ── Serialize current files for context ──────────────────────────────
-            // We give the agent all current files as context in the system prompt
-            // so it knows exactly what it's working with.
-
-            const fileContext = Object.entries(fileData.files)
-                .map(([path, { code }]) => `// ${path}\n${code}`)
-                .join("\n\n---\n\n");
-
-            const workspaceStack = detectWorkspaceStack(fileData.files);
-            const createImproveAgent = (modelId: string) => {
-                const stackInstructions =
-                    workspaceStack === "python"
-                        ? `You are an elite principal full-stack developer improving and modifying a live Python web application running in an isolated cloud microVM on port 3000.
-
-The app runs with Python 3 (FastAPI / Flask / uvicorn or standard HTTP server) using /main.py or /app.py and /requirements.txt.
-If you import any new third-party Python package, you MUST update /requirements.txt via \`update_file\` to include it.
-Keep the entry point (/main.py or /app.py) listening on host 0.0.0.0 and port 3000.
-
-Here are the current files:
-
-${fileContext}
-
-WORKFLOW:
-1. Understand the user's requested improvements, modifications, or bug fixes.
-2. Maintain existing architectural integrity and Python conventions.
-3. Call update_file for each file that needs changes (always provide the COMPLETE, error-free file content).
-4. Once all files are updated, call done_improving with a short summary.`
-                        : `You are an elite principal full-stack developer improving and modifying a live, production-grade web application running in an isolated cloud microVM.
-
-The app is built with React 19 (functional components with hooks), Tailwind CSS CDN for styling, and an Express file-backed persistence server on port 3001.
-Pre-installed packages in /package.json: react, react-dom, lucide-react, clsx, tailwind-merge, express, cors (plus any packages already declared in /package.json above).
-If you import any new third-party package (e.g. recharts, framer-motion, react-router-dom, date-fns, zod, react-hook-form), you MUST also update /package.json via \`update_file\` to include it in "dependencies". Otherwise prefer zero-dependency React + Tailwind + lucide-react implementations.
-
-Here are the current files:
-
-${fileContext}
-
-WORKFLOW:
-1. Understand the user's requested improvements, modifications, or bug fixes.
-2. Maintain existing architectural integrity:
-   - If this is a focused utility/game, preserve single-screen polish, Web Audio, score history, and state.
-   - If this is a platform/store/SaaS, preserve the multi-view routing, navigation header, catalog, cart drawer, modals, and footer.
-3. Identify which files need to change or be created.
-4. Call update_file for each file that needs changes (always provide the COMPLETE, error-free file content).
-5. Once all files are updated, call done_improving with a short summary.
-
-RULES:
-- Always write complete file contents — never partial snippets or placeholders.
-- Keep all existing features, data structures, and views unless specifically asked to change or remove them.
-- Preserve optimistic UI state updates for immediate 0ms user feedback.
-- Entry point is /src/App.jsx with a default export.
-- Use .jsx file extensions for all React component files.
-- All imports must reference valid existing files or installed packages.
-- CRITICAL IMPORT RULE: Do not hallucinate imports. If you import icons from \`lucide-react\`, only use standard existing lucide icons.
-- CRITICAL EXPORT RULE: If you create a new component in a file, ensure it is properly exported.
-- CRITICAL DEFENSIVE CODING: Use optional chaining (item?.title) and image onError fallbacks to prevent runtime crashes.
-- CRITICAL TAILWIND SYNTAX: If dynamic class names are needed, use: className={\`my-class \${variable}\`}.
-- PRO TIP: You can call \`update_file\` multiple times in a single turn to update all necessary files efficiently!`;
-
-                const agent = new Agent({
-                    providerId: "gemini",
-                    modelId,
-                    apiKey: process.env.GEMINI_API_KEY!,
-                    maxIterations: 20,
-                    systemPrompt: stackInstructions,
-                    tools: [updateFileTool, doneImprovingTool],
-                    // Auto-approve both tools — no human-in-the-loop needed in this context
-                    toolPolicies: {
-                        update_file: { autoApprove: true },
-                        done_improving: { autoApprove: true },
-                    },
-                });
-
-                agent.subscribe((event) => {
-                    if (event.type === "assistant-text-delta" && event.text) {
-                        enqueue(sseEvent("thinking", { text: event.text }));
-                    }
-
-                    // This fires reliably every time a tool is called
-                    if (event.type === "tool-started") {
-                        const name = event.toolCall?.toolName;
-                        if (name === "update_file") {
-                            const path =
-                                (event.toolCall?.input as { path?: string })?.path ?? "a file";
-                            enqueue(
-                                sseEvent("thinking", { text: `\n\nUpdating \`${path}\`…` })
-                            );
-                        } else if (name === "done_improving") {
-                            enqueue(
-                                sseEvent("thinking", { text: "\n\nFinalizing improvements…" })
-                            );
-                        }
-                    }
-                });
-
-                return agent;
-            };
 
             let creditCommitted = false;
-            let activeAgent: Agent | null = null;
-            const handleAbort = () => {
-                activeAgent?.abort?.("Client aborted improve request");
-            };
-            request.signal.addEventListener("abort", handleAbort, { once: true });
 
             try {
-                const candidateModels = getImproveCandidateModels(
-                    process.env.GEMINI_IMPROVE_MODEL,
-                    process.env.GEMINI_MODEL
-                );
-                let result: Awaited<ReturnType<Agent["run"]>> | null = null;
+                const promptUrls = extractSafePromptUrls(userRequest);
+                let groundingNotes: string | undefined;
 
-                for (let idx = 0; idx < candidateModels.length; idx++) {
-                    if (request.signal.aborted) {
-                        return;
-                    }
-                    const candidateModel = candidateModels[idx];
-                    const agent = createImproveAgent(candidateModel);
-                    activeAgent = agent;
-
+                // Optional fast grounding step when user enables Web Search or pastes URLs
+                if (useWebSearch || promptUrls.length > 0) {
                     enqueue(
                         sseEvent("status", {
                             message:
-                                idx === 0
-                                    ? "Cline agent starting…"
-                                    : `Switching agent to ${candidateModel}…`,
+                                promptUrls.length > 0
+                                    ? "Reading referenced URLs & web sources…"
+                                    : "Searching live web context…",
                         })
                     );
-
+                    const tools: Tool[] = [
+                        ...(useWebSearch ? [{ googleSearch: {} }] : []),
+                        ...(promptUrls.length > 0 ? [{ urlContext: {} }] : []),
+                    ];
                     try {
-                        const runResult = await agent.run(userRequest);
-                        if (request.signal.aborted) {
-                            return;
-                        }
-                        if (runResult.status === "failed") {
-                            throw new Error(runResult.error?.message ?? "Agent run failed");
-                        }
-                        result = runResult;
-                        break;
-                    } catch (agentErr: unknown) {
-                        if (request.signal.aborted) {
-                            return;
-                        }
-                        const classified = classifyGeminiError(agentErr);
-                        if (
-                            hasAppliedPatches ||
-                            !classified.isRetryable ||
-                            idx === candidateModels.length - 1
-                        ) {
-                            throw agentErr;
-                        }
-                        console.warn(
-                            `[improve] Model ${candidateModel} failed (${classified.kind}), switching to ${candidateModels[idx + 1]}...`
-                        );
-                        await new Promise((resolve) =>
-                            setTimeout(resolve, classified.kind === "model_unavailable" ? 0 : 450)
-                        );
-                    }
-                }
-
-                if (request.signal.aborted || !result) {
-                    if (request.signal.aborted) return;
-                    throw new Error("Agent failed across all Gemini candidate models.");
-                }
-
-                // ── Normalize, ensure standard files, and AST-validate patches ─────
-
-                const mergedFiles = applyFileChanges(fileData.files, agentUpdatedFiles);
-                const previousDeps = fileData.dependencies || {};
-                const mergedDeps: Record<string, string> = { ...previousDeps };
-
-                if (mergedFiles["/package.json"]?.code) {
-                    try {
-                        const pkgParsed = JSON.parse(mergedFiles["/package.json"].code) as {
-                            dependencies?: Record<string, string>;
-                        };
-                        if (pkgParsed.dependencies && typeof pkgParsed.dependencies === "object") {
-                            const newlyAddedDeps: Record<string, string> = {};
-                            for (const [pkg, ver] of Object.entries(pkgParsed.dependencies)) {
-                                if (!(pkg in previousDeps) && typeof ver === "string") {
-                                    newlyAddedDeps[pkg] = ver;
-                                }
-                            }
-
-                            let validatedNewDeps: Record<string, string> = {};
-                            if (Object.keys(newlyAddedDeps).length > 0) {
-                                enqueue(sseEvent("status", { message: "Validating packages…" }));
-                                validatedNewDeps = await validateDependencies(newlyAddedDeps);
-                            }
-
-                            const sanitizedPkgDeps: Record<string, string> = {};
-                            let strippedInvalid = false;
-                            for (const [pkg, ver] of Object.entries(pkgParsed.dependencies)) {
-                                if (pkg in previousDeps) {
-                                    sanitizedPkgDeps[pkg] = ver;
-                                    mergedDeps[pkg] = ver;
-                                } else if (pkg in validatedNewDeps) {
-                                    sanitizedPkgDeps[pkg] = validatedNewDeps[pkg];
-                                    mergedDeps[pkg] = validatedNewDeps[pkg];
-                                } else {
-                                    strippedInvalid = true;
-                                }
-                            }
-
-                            if (strippedInvalid) {
-                                pkgParsed.dependencies = sanitizedPkgDeps;
-                                mergedFiles["/package.json"] = {
-                                    code: JSON.stringify(pkgParsed, null, 2),
-                                };
-                            }
-                        }
-                    } catch {
-                        // Syntax check below will catch malformed package.json
-                    }
-                }
-
-                const ensured = ensureStandardFiles(
-                    mergedFiles,
-                    mergedDeps,
-                    fileData.title || "Zephyre App"
-                );
-                let fullFiles = ensured.files;
-                let fullDeps = ensured.dependencies;
-
-                let syntaxErrors = validateProjectSyntax(fullFiles);
-                if (syntaxErrors.length > 0) {
-                    enqueue(
-                        sseEvent("status", {
-                            message: `Auto-repairing syntax (${syntaxErrors.length} file${syntaxErrors.length > 1 ? "s" : ""})…`,
-                        })
-                    );
-                    try {
-                        const repairPrompt = buildSyntaxRepairPrompt(syntaxErrors, fullFiles);
-                        const repairResult = await generateGeminiContentWithFallback({
+                        const groundingRes = await generateGeminiContentWithFallback({
                             client: ai.models,
-                            preferredModel: candidateModels[0],
-                            contents: [{ role: "user", parts: [{ text: repairPrompt }] }],
+                            preferredModel:
+                                process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+                            contents: [
+                                {
+                                    role: "user",
+                                    parts: [
+                                        {
+                                            text: `Gather concise, factual implementation details or design specs needed for this request:\n${userRequest}`,
+                                        },
+                                    ],
+                                },
+                            ],
                             config: {
-                                systemInstruction: DIAGNOSTIC_FIX_SYSTEM_PROMPT,
-                                temperature: 0.15,
-                                maxOutputTokens: 65536,
-                                responseMimeType: "application/json",
+                                tools,
+                                temperature: 0.2,
+                                maxOutputTokens: 2048,
                             },
                             externalSignal: request.signal,
+                            timeoutMs: 12_000,
                         });
-                        if (repairResult.text?.trim()) {
-                            const repairedParsed = parseLlmJson(repairResult.text);
-                            if (repairedParsed.files && Object.keys(repairedParsed.files).length > 0) {
-                                const reapplied = applyFileChanges(fullFiles, repairedParsed.files);
-                                const reEnsured = ensureStandardFiles(
-                                    reapplied,
-                                    fullDeps,
-                                    fileData.title || "Zephyre App"
-                                );
-                                fullFiles = reEnsured.files;
-                                fullDeps = reEnsured.dependencies;
-                                for (const [repairedPath, repairedObj] of Object.entries(repairedParsed.files)) {
-                                    const code = fullFiles[repairedPath]?.code ?? repairedObj?.code;
-                                    if (typeof code === "string") {
-                                        enqueue(
-                                            sseEvent("file_patch", {
-                                                path: repairedPath,
-                                                code,
-                                                reason: "Auto-repaired syntax before saving",
-                                            })
-                                        );
-                                    }
-                                }
-                                syntaxErrors = validateProjectSyntax(fullFiles);
-                            }
+                        if (groundingRes.text?.trim()) {
+                            groundingNotes = groundingRes.text.trim().slice(0, 4000);
                         }
-                    } catch (healErr) {
-                        console.warn("[improve] Syntax self-healing pass failed:", healErr);
+                    } catch (groundErr) {
+                        console.warn("[improve] Optional web/URL grounding failed:", groundErr);
                     }
                 }
 
-                if (syntaxErrors.length > 0) {
-                    console.warn(
-                        "[improve] Residual syntax issues after repair:",
-                        syntaxErrors.map((e) => e.path)
-                    );
-                }
+                const workspaceStack = detectWorkspaceStack(fileData.files);
+                const { prompt: initialPrompt, selectiveContextMode } =
+                    buildImproveInitialPrompt(userRequest, fileData.files, groundingNotes);
+
+                const agentResult = await runGeminiImproveAgent({
+                    chats: ai.chats,
+                    preferredImproveModel: process.env.GEMINI_IMPROVE_MODEL,
+                    fallbackPrimaryModel: process.env.GEMINI_MODEL,
+                    systemInstruction: getImproveSystemPrompt(
+                        workspaceStack,
+                        selectiveContextMode
+                    ),
+                    initialPrompt,
+                    files: fileData.files,
+                    onThinkingText: (text) => enqueue(sseEvent("thinking", { text })),
+                    onStatus: (message) => enqueue(sseEvent("status", { message })),
+                    onFilePatch: (path, code, reason) => {
+                        enqueue(sseEvent("file_patch", { path, code, reason }));
+                    },
+                    externalSignal: request.signal,
+                });
 
                 if (request.signal.aborted) {
                     return;
                 }
 
-                // ── Save updated workspace (credit already locked up front) ──────
+                const mergedFiles = applyFileChanges(
+                    fileData.files,
+                    agentResult.updatedFiles
+                );
+                const syncedDeps = await validateAndSyncPackageJsonDeps(
+                    mergedFiles,
+                    fileData.dependencies || {},
+                    (msg) => enqueue(sseEvent("status", { message: msg }))
+                );
 
-                const summaryText = finalSummary || result.outputText || "Updated workspace files.";
+                const appTitle = fileData.title || "Zephyre App";
+                const healed = await verifyAndSelfHealWorkspaceFiles({
+                    aiModels: ai.models,
+                    preferredModel: agentResult.modelUsed || DEFAULT_GEMINI_MODEL,
+                    files: mergedFiles,
+                    dependencies: syncedDeps,
+                    title: appTitle,
+                    externalSignal: request.signal,
+                    contextLabel: "improve",
+                    onStatus: (msg) => enqueue(sseEvent("status", { message: msg })),
+                    onRepairedFile: (path, code) => {
+                        enqueue(
+                            sseEvent("file_patch", {
+                                path,
+                                code,
+                                reason: "Auto-repaired syntax before saving",
+                            })
+                        );
+                    },
+                });
+
+                const fullFiles = await healBrokenUnsplashUrls(
+                    healed.files,
+                    `${appTitle} ${userRequest}`
+                );
+                const fullDeps = healed.dependencies;
+
+                if (request.signal.aborted) {
+                    return;
+                }
+
+                const summaryText =
+                    agentResult.summary || "Updated workspace files.";
                 const existingMessages = hydrateWorkspaceMessages(
                     existingWorkspace.messages,
                     existingWorkspace.messageRecords
                 );
                 const priorMessageCount =
                     existingWorkspace.messageRecords?.length ?? existingMessages.length;
-                const updatedMessages: Message[] = sanitizeMessagesForPersistence([
-                    ...existingMessages,
-                    { role: "user", content: userRequest.trim() },
-                    { role: "assistant", content: summaryText },
-                ]);
-                const messageMeta = extractWorkspaceMessageMeta(updatedMessages);
 
                 const newFileData: FileData = {
                     files: fullFiles,
@@ -553,58 +329,38 @@ RULES:
                     title: fileData.title,
                 };
 
-                const savedWorkspace = await db.workspace.update({
-                    where: { id_userId: { id: workspaceId, userId } },
-                    data: {
-                        messages: updatedMessages as never,
-                        firstPrompt: messageMeta.firstPrompt,
-                        messageCount: messageMeta.messageCount,
-                        version: { increment: 1 },
-                        activeRequestId: requestId ?? null,
-                        fileData: newFileData as never,
-                    },
-                    select: { version: true, title: true },
+                const committed = await commitWorkspaceTurn({
+                    workspaceId,
+                    userId,
+                    existingVersion: existingWorkspace.version,
+                    priorMessageCount,
+                    authoritativeMessages: [
+                        ...existingMessages,
+                        { role: "user", content: userRequest.trim() },
+                    ],
+                    assistantMessage: summaryText,
+                    newFileData,
+                    title: existingWorkspace.title ?? appTitle,
+                    source: "improve",
+                    requestId,
+                    fallbackCredits: user.credits,
                 });
-
-                const savedVersion = savedWorkspace.version ?? (existingWorkspace.version ? existingWorkspace.version + 1 : 2);
-                const [, snapshots] = await Promise.all([
-                    syncWorkspaceMessages(workspaceId, updatedMessages, priorMessageCount),
-                    createPrunedWorkspaceSnapshot({
-                        workspaceId,
-                        version: savedVersion,
-                        source: "improve",
-                        summary: summaryText,
-                        title: savedWorkspace.title ?? fileData.title,
-                        fileData: newFileData,
-                    }),
-                ]);
                 creditCommitted = true;
-
-                const updatedUser = await db.user.findUnique({
-                    where: { id: userId },
-                    select: { credits: true },
-                });
-
-                try {
-                    revalidatePath("/projects");
-                } catch {
-                    // Safe swallow in streaming context
-                }
-
-                // ── Final done event ──────────────────────────────────────────────
 
                 enqueue(
                     sseEvent("done", {
                         fileData: newFileData,
-                        version: savedVersion,
-                        snapshots,
+                        version: committed.version,
+                        snapshots: committed.snapshots,
                         summary: summaryText,
-                        creditsRemaining: updatedUser?.credits ?? Math.max(0, user.credits - CREDIT_COST_PER_GENERATION),
+                        creditsRemaining: committed.creditsRemaining,
                     })
                 );
             } catch (err: unknown) {
                 if (request.signal.aborted) {
-                    console.info("[improve] Request aborted by client; skipping save and refunding credit.");
+                    console.info(
+                        "[improve] Request aborted by client; skipping save and refunding credit."
+                    );
                     return;
                 }
                 console.error("[improve] error:", err);
@@ -617,20 +373,10 @@ RULES:
                         ? err.message
                         : "Something went wrong. Please try again.";
 
-                enqueue(
-                    sseEvent("error", {
-                        message: errorMessage,
-                    })
-                );
+                enqueue(sseEvent("error", { message: errorMessage }));
             } finally {
-                request.signal.removeEventListener("abort", handleAbort);
                 if (!creditCommitted) {
-                    await db.user.updateMany({
-                        where: { id: userId, clerkId },
-                        data: { credits: { increment: CREDIT_COST_PER_GENERATION } },
-                    }).catch((refundErr) => {
-                        console.error("[improve] Credit refund failed:", refundErr);
-                    });
+                    await refundReservedCredit(userId, clerkId, "improve");
                 }
                 clearInterval(pingInterval);
                 closeStream();
@@ -642,7 +388,7 @@ RULES:
         headers: {
             "Content-Type": "text/event-stream; charset=utf-8",
             "Cache-Control": "no-cache, no-transform",
-            "Connection": "keep-alive",
+            Connection: "keep-alive",
             "X-Accel-Buffering": "no",
             "X-Content-Type-Options": "nosniff",
         },
@@ -650,4 +396,4 @@ RULES:
 }
 
 export const runtime = "nodejs";
-export const maxDuration = 300; // for vercel - 300s on Fluid
+export const maxDuration = 300;

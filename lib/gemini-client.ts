@@ -1,9 +1,13 @@
 import {
     ThinkingLevel,
+    Type,
+    type FunctionDeclaration,
     type GenerateContentConfig,
     type GenerateContentParameters,
     type GenerateContentResponse,
+    type Part,
 } from "@google/genai";
+import { applyPatch, normalizeFilePaths } from "@/lib/ai-json-parser";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.6-flash";
 export const DEFAULT_IMPROVE_GEMINI_MODEL = "gemini-3.5-flash";
@@ -47,6 +51,7 @@ export type GeminiErrorKind =
     | "quota_exceeded"
     | "overloaded"
     | "thinking_unsupported"
+    | "tools_unsupported"
     | "stream_or_network"
     | "fatal";
 
@@ -149,6 +154,15 @@ export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
     }
 
     if (
+        status === 400 &&
+        /google_?search|url_?context|grounding|controlled generation is not supported with|tool.*response_mime_type|response_mime_type.*tool/i.test(
+            message
+        )
+    ) {
+        return { kind: "tools_unsupported", status, isRetryable: true, message };
+    }
+
+    if (
         status === 404 ||
         /NOT_FOUND|no longer available|is not found|not supported for generateContent/i.test(message)
     ) {
@@ -210,21 +224,57 @@ export function formatUserFacingGeminiError(err: unknown): string {
     }
 }
 
-function buildThoughtConfig(useThinking: boolean, config: Omit<GenerateContentConfig, "abortSignal">) {
+function buildAttemptConfig(
+    useThinking: boolean,
+    useTools: boolean,
+    config: Omit<GenerateContentConfig, "abortSignal">
+) {
+    const base: Omit<GenerateContentConfig, "abortSignal"> = { ...config };
+    if (!useTools) {
+        delete base.tools;
+    }
     if (!useThinking) {
-        const rest = { ...config };
-        delete rest.thinkingConfig;
-        return rest;
+        delete base.thinkingConfig;
+        return base;
     }
 
     return {
-        ...config,
+        ...base,
         thinkingConfig: {
             includeThoughts: true,
             thinkingLevel: ThinkingLevel.LOW,
-            ...(config.thinkingConfig || {}),
+            ...(base.thinkingConfig || {}),
         },
     };
+}
+
+export interface GroundingSource {
+    title?: string;
+    uri: string;
+}
+
+function collectGroundingSources(
+    candidate: NonNullable<GenerateContentResponse["candidates"]>[number] | undefined,
+    target: Map<string, GroundingSource>
+): void {
+    const chunks = candidate?.groundingMetadata?.groundingChunks;
+    if (Array.isArray(chunks)) {
+        for (const chunk of chunks) {
+            const uri = chunk?.web?.uri;
+            if (typeof uri === "string" && uri.startsWith("http")) {
+                target.set(uri, { title: chunk?.web?.title || undefined, uri });
+            }
+        }
+    }
+    const urlMeta = candidate?.urlContextMetadata?.urlMetadata;
+    if (Array.isArray(urlMeta)) {
+        for (const entry of urlMeta) {
+            const uri = entry?.retrievedUrl;
+            if (typeof uri === "string" && uri.startsWith("http") && !target.has(uri)) {
+                target.set(uri, { uri });
+            }
+        }
+    }
 }
 
 function extractThoughtLabel(text: string): string | null {
@@ -267,6 +317,7 @@ export interface StreamWithFallbackResult {
     modelUsed: string;
     finishReason?: string;
     recoveredPartial: boolean;
+    groundingSources?: GroundingSource[];
 }
 
 /**
@@ -306,8 +357,9 @@ export async function streamGeminiWithFallback(
     for (let idx = 0; idx < streamCandidates.length; idx++) {
         const model = streamCandidates[idx];
         let useThinking = config.thinkingConfig !== undefined;
+        let useTools = Array.isArray(config.tools) && config.tools.length > 0;
 
-        for (let thinkingPass = 0; thinkingPass < 2; thinkingPass++) {
+        for (let compatPass = 0; compatPass < 3; compatPass++) {
             const attemptController = new AbortController();
             let gotAnyChunk = false;
             let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -332,9 +384,10 @@ export async function streamGeminiWithFallback(
 
             let accumulated = "";
             let lastFinishReason: string | undefined;
+            const collectedSources = new Map<string, GroundingSource>();
 
             try {
-                const attemptConfig = buildThoughtConfig(useThinking, config);
+                const attemptConfig = buildAttemptConfig(useThinking, useTools, config);
                 const stream = await client.generateContentStream({
                     model,
                     contents,
@@ -359,6 +412,7 @@ export async function streamGeminiWithFallback(
                     if (candidate0?.finishReason) {
                         lastFinishReason = candidate0.finishReason;
                     }
+                    collectGroundingSources(candidate0, collectedSources);
                     const parts = candidate0?.content?.parts ?? [];
 
                     for (const part of parts) {
@@ -383,11 +437,13 @@ export async function streamGeminiWithFallback(
                     throw new Error(`Empty response stream from model ${model}`);
                 }
 
+                const groundingSources = Array.from(collectedSources.values());
                 return {
                     text: accumulated,
                     modelUsed: model,
                     finishReason: lastFinishReason,
                     recoveredPartial: false,
+                    ...(groundingSources.length > 0 ? { groundingSources } : {}),
                 };
             } catch (err: unknown) {
                 lastError = err;
@@ -402,11 +458,13 @@ export async function streamGeminiWithFallback(
                     console.info(
                         `[gen-ai-code] Resilient stream recovery on ${model}: using valid accumulated files (${accumulated.length} bytes).`
                     );
+                    const groundingSources = Array.from(collectedSources.values());
                     return {
                         text: accumulated,
                         modelUsed: model,
                         finishReason: lastFinishReason,
                         recoveredPartial: true,
+                        ...(groundingSources.length > 0 ? { groundingSources } : {}),
                     };
                 }
 
@@ -415,6 +473,12 @@ export async function streamGeminiWithFallback(
                 if (classified.kind === "thinking_unsupported" && useThinking) {
                     console.warn(`[gen-ai-code] Model ${model} rejected thinkingConfig, retrying without thoughts...`);
                     useThinking = false;
+                    continue;
+                }
+
+                if (classified.kind === "tools_unsupported" && useTools) {
+                    console.warn(`[gen-ai-code] Model ${model} rejected tools with JSON output, retrying without tools...`);
+                    useTools = false;
                     continue;
                 }
 
@@ -463,7 +527,7 @@ export async function streamGeminiWithFallback(
             if (onStatus) {
                 onStatus(`Retrying with ${model}…`);
             }
-            const unaryConfig = buildThoughtConfig(false, config);
+            const unaryConfig = buildAttemptConfig(false, false, config);
             const response = await client.generateContent({
                 model,
                 contents,
@@ -565,4 +629,422 @@ export async function generateGeminiContentWithFallback(
     }
 
     throw lastError ?? new Error("All Gemini models failed during generation.");
+}
+
+export interface GeminiChatSessionLike {
+    sendMessageStream: (params: {
+        message: string | Part[];
+        config?: GenerateContentConfig;
+    }) => Promise<AsyncGenerator<GenerateContentResponse>>;
+}
+
+export interface GeminiChatsClientLike {
+    create: (params: {
+        model: string;
+        config?: GenerateContentConfig;
+    }) => GeminiChatSessionLike;
+}
+
+const IMPROVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
+    {
+        name: "read_file",
+        description: "Read the complete contents of an existing workspace file.",
+        parameters: {
+            type: Type.OBJECT,
+            properties: {
+                path: {
+                    type: Type.STRING,
+                    description: "Canonical file path, e.g. /src/components/Header.jsx",
+                },
+            },
+            required: ["path"],
+        },
+    },
+    {
+        name: "search_files",
+        description: "Search across all workspace files for a text snippet or identifier.",
+        parameters: {
+            type: Type.OBJECT,
+            properties: {
+                query: {
+                    type: Type.STRING,
+                    description: "Case-insensitive substring or symbol to search for",
+                },
+            },
+            required: ["query"],
+        },
+    },
+    {
+        name: "patch_file",
+        description:
+            "Apply a targeted search-and-replace patch to an existing file (preferred for small edits).",
+        parameters: {
+            type: Type.OBJECT,
+            properties: {
+                path: {
+                    type: Type.STRING,
+                    description: "File path, e.g. /src/App.jsx",
+                },
+                search: {
+                    type: Type.STRING,
+                    description: "Exact existing code block to replace",
+                },
+                replace: {
+                    type: Type.STRING,
+                    description: "Complete replacement block",
+                },
+                reason: {
+                    type: Type.STRING,
+                    description: "One short sentence explaining why this change was made",
+                },
+            },
+            required: ["path", "search", "replace", "reason"],
+        },
+    },
+    {
+        name: "update_file",
+        description: "Create a new file or completely rewrite an existing workspace file.",
+        parameters: {
+            type: Type.OBJECT,
+            properties: {
+                path: {
+                    type: Type.STRING,
+                    description: "File path, e.g. /src/components/DarkToggle.jsx",
+                },
+                code: {
+                    type: Type.STRING,
+                    description: "Complete syntactically valid contents of the file",
+                },
+                reason: {
+                    type: Type.STRING,
+                    description: "One short sentence explaining what changed",
+                },
+            },
+            required: ["path", "code", "reason"],
+        },
+    },
+    {
+        name: "done_improving",
+        description: "Call once all file improvements are complete to summarize changes cleanly.",
+        parameters: {
+            type: Type.OBJECT,
+            properties: {
+                summary: {
+                    type: Type.STRING,
+                    description: "Short friendly 1-3 sentence summary of all improvements made",
+                },
+            },
+            required: ["summary"],
+        },
+    },
+];
+
+export interface RunGeminiImproveAgentOptions {
+    chats: GeminiChatsClientLike;
+    preferredImproveModel?: string | null;
+    fallbackPrimaryModel?: string | null;
+    systemInstruction: string;
+    initialPrompt: string;
+    files: Record<string, { code: string }>;
+    onThinkingText?: (text: string) => void;
+    onStatus?: (message: string) => void;
+    onFilePatch: (path: string, code: string, reason: string) => void;
+    externalSignal?: AbortSignal;
+    maxTurns?: number;
+    turnTimeoutMs?: number;
+    retryDelayMs?: number;
+}
+
+export interface RunGeminiImproveAgentResult {
+    summary: string;
+    updatedFiles: Record<string, { code: string }>;
+    modelUsed: string;
+}
+
+/**
+ * Executes a multi-turn function-calling Improve Agent directly via `@google/genai`
+ * `ai.chats.create` + `chat.sendMessageStream`, preserving Gemini 3 `thoughtSignature`
+ * state automatically without third-party wrapper overhead.
+ */
+export async function runGeminiImproveAgent(
+    options: RunGeminiImproveAgentOptions
+): Promise<RunGeminiImproveAgentResult> {
+    const {
+        chats,
+        preferredImproveModel,
+        fallbackPrimaryModel,
+        systemInstruction,
+        initialPrompt,
+        files,
+        onThinkingText,
+        onStatus,
+        onFilePatch,
+        externalSignal,
+        maxTurns = 12,
+        turnTimeoutMs = 90_000,
+        retryDelayMs = 450,
+    } = options;
+
+    const candidateModels = getImproveCandidateModels(
+        preferredImproveModel,
+        fallbackPrimaryModel
+    );
+
+    const workingFiles: Record<string, { code: string }> = { ...files };
+    const agentUpdatedFiles: Record<string, { code: string }> = {};
+    let hasAppliedPatches = false;
+    let lastError: unknown;
+
+    for (let idx = 0; idx < candidateModels.length; idx++) {
+        if (externalSignal?.aborted) {
+            throw new Error("Request aborted");
+        }
+
+        const model = candidateModels[idx];
+        onStatus?.(
+            idx === 0
+                ? "Zephyre agent starting…"
+                : `Switching agent to ${model}…`
+        );
+
+        let useThinking = true;
+
+        for (let compatPass = 0; compatPass < 2; compatPass++) {
+            const baseConfig: GenerateContentConfig = {
+                systemInstruction,
+                temperature: 0.35,
+                maxOutputTokens: 65536,
+                tools: [{ functionDeclarations: IMPROVE_TOOL_DECLARATIONS }],
+                ...(useThinking
+                    ? {
+                          thinkingConfig: {
+                              includeThoughts: true,
+                              thinkingLevel: ThinkingLevel.LOW,
+                          },
+                      }
+                    : {}),
+            };
+
+            try {
+                const chat = chats.create({ model, config: baseConfig });
+                let nextMessage: string | Part[] = initialPrompt;
+                let finalSummary = "";
+                let doneCalled = false;
+                let lastAssistantText = "";
+
+                for (let turn = 0; turn < maxTurns; turn++) {
+                    if (externalSignal?.aborted) {
+                        throw new Error("Request aborted");
+                    }
+
+                    const turnController = new AbortController();
+                    const onExternalAbort = () => turnController.abort();
+                    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+                    const turnTimer = setTimeout(() => turnController.abort(), turnTimeoutMs);
+
+                    const turnFunctionCalls: Array<{
+                        id?: string;
+                        name: string;
+                        args: Record<string, unknown>;
+                    }> = [];
+
+                    try {
+                        const stream = await chat.sendMessageStream({
+                            message: nextMessage,
+                            config: {
+                                ...baseConfig,
+                                abortSignal: turnController.signal,
+                                httpOptions: { timeout: turnTimeoutMs },
+                            },
+                        });
+
+                        for await (const chunk of stream) {
+                            const parts = chunk.candidates?.[0]?.content?.parts ?? [];
+                            for (const part of parts) {
+                                if (part.text) {
+                                    lastAssistantText += part.text;
+                                    onThinkingText?.(part.text);
+                                }
+                                if (part.functionCall?.name) {
+                                    turnFunctionCalls.push({
+                                        id: part.functionCall.id,
+                                        name: part.functionCall.name,
+                                        args:
+                                            (part.functionCall.args as Record<string, unknown>) ??
+                                            {},
+                                    });
+                                }
+                            }
+                        }
+                    } finally {
+                        clearTimeout(turnTimer);
+                        externalSignal?.removeEventListener("abort", onExternalAbort);
+                    }
+
+                    if (externalSignal?.aborted) {
+                        throw new Error("Request aborted");
+                    }
+
+                    if (turnFunctionCalls.length === 0) {
+                        if (hasAppliedPatches) {
+                            return {
+                                summary:
+                                    lastAssistantText.trim().slice(0, 600) ||
+                                    "Updated workspace files.",
+                                updatedFiles: agentUpdatedFiles,
+                                modelUsed: model,
+                            };
+                        }
+                        if (turn === 0) {
+                            nextMessage =
+                                "Please apply the requested improvements using `patch_file` or `update_file`, and finish by calling `done_improving`.";
+                            continue;
+                        }
+                        break;
+                    }
+
+                    const responseParts: Part[] = [];
+
+                    for (const fc of turnFunctionCalls) {
+                        let toolOutput: Record<string, unknown>;
+
+                        if (fc.name === "read_file") {
+                            const rawPath = String(fc.args.path ?? "");
+                            const normalizedMap = normalizeFilePaths({ [rawPath]: { code: "" } });
+                            const resolvedPath = Object.keys(normalizedMap)[0] ?? rawPath;
+                            const found = workingFiles[resolvedPath] ?? workingFiles[rawPath];
+                            toolOutput = found
+                                ? { exists: true, path: resolvedPath, code: found.code }
+                                : {
+                                      exists: false,
+                                      error: `File ${rawPath} not found. Available files: ${Object.keys(workingFiles).join(", ")}`,
+                                  };
+                        } else if (fc.name === "search_files") {
+                            const query = String(fc.args.query ?? "").trim().toLowerCase();
+                            const matches: Array<{ path: string; line: number; text: string }> = [];
+                            if (query) {
+                                for (const [fPath, fObj] of Object.entries(workingFiles)) {
+                                    const lines = (fObj?.code ?? "").split("\n");
+                                    for (let lIdx = 0; lIdx < lines.length; lIdx++) {
+                                        if (lines[lIdx].toLowerCase().includes(query)) {
+                                            matches.push({
+                                                path: fPath,
+                                                line: lIdx + 1,
+                                                text: lines[lIdx].trim().slice(0, 140),
+                                            });
+                                            if (matches.length >= 25) break;
+                                        }
+                                    }
+                                    if (matches.length >= 25) break;
+                                }
+                            }
+                            toolOutput = { matches };
+                        } else if (fc.name === "patch_file") {
+                            const rawPath = String(fc.args.path ?? "");
+                            const search = String(fc.args.search ?? "");
+                            const replace = String(fc.args.replace ?? "");
+                            const reason = String(fc.args.reason ?? "Updated file");
+                            const normalizedMap = normalizeFilePaths({ [rawPath]: { code: "" } });
+                            const normalizedPath = Object.keys(normalizedMap)[0] ?? rawPath;
+                            const existing = workingFiles[normalizedPath] ?? workingFiles[rawPath];
+
+                            if (!existing?.code) {
+                                toolOutput = {
+                                    applied: false,
+                                    error: `Cannot patch missing file ${normalizedPath}. Call update_file to create it or read_file first.`,
+                                };
+                            } else {
+                                const patchRes = applyPatch(existing.code, { search, replace });
+                                if (!patchRes.success) {
+                                    toolOutput = {
+                                        applied: false,
+                                        error: `Exact search block not found in ${normalizedPath}. Call read_file to inspect exact lines or use update_file.`,
+                                    };
+                                } else {
+                                    hasAppliedPatches = true;
+                                    const patchedNormalized = normalizeFilePaths({
+                                        [normalizedPath]: { code: patchRes.code },
+                                    });
+                                    const [finalPath, finalFile] =
+                                        Object.entries(patchedNormalized)[0] ?? [
+                                            normalizedPath,
+                                            { code: patchRes.code },
+                                        ];
+                                    workingFiles[finalPath] = finalFile;
+                                    agentUpdatedFiles[finalPath] = finalFile;
+                                    onThinkingText?.(`\n\nUpdating \`${finalPath}\`…`);
+                                    onFilePatch(finalPath, finalFile.code, reason);
+                                    toolOutput = { applied: true, path: finalPath, reason };
+                                }
+                            }
+                        } else if (fc.name === "update_file") {
+                            const rawPath = String(fc.args.path ?? "");
+                            const code = String(fc.args.code ?? "");
+                            const reason = String(fc.args.reason ?? "Updated file");
+                            const normalizedMap = normalizeFilePaths({ [rawPath]: { code } });
+                            const [normalizedPath, normalizedFile] =
+                                Object.entries(normalizedMap)[0] ?? [rawPath, { code }];
+                            hasAppliedPatches = true;
+                            workingFiles[normalizedPath] = normalizedFile;
+                            agentUpdatedFiles[normalizedPath] = normalizedFile;
+                            onThinkingText?.(`\n\nUpdating \`${normalizedPath}\`…`);
+                            onFilePatch(normalizedPath, normalizedFile.code, reason);
+                            toolOutput = { updated: true, path: normalizedPath, reason };
+                        } else if (fc.name === "done_improving") {
+                            finalSummary = String(fc.args.summary ?? "Updated workspace files.");
+                            doneCalled = true;
+                            onThinkingText?.("\n\nFinalizing improvements…");
+                            toolOutput = { done: true };
+                        } else {
+                            toolOutput = { error: `Unknown tool: ${fc.name}` };
+                        }
+
+                        responseParts.push({
+                            functionResponse: {
+                                ...(fc.id ? { id: fc.id } : {}),
+                                name: fc.name,
+                                response: toolOutput,
+                            },
+                        });
+                    }
+
+                    if (doneCalled) {
+                        return {
+                            summary: finalSummary || "Updated workspace files.",
+                            updatedFiles: agentUpdatedFiles,
+                            modelUsed: model,
+                        };
+                    }
+
+                    nextMessage = responseParts;
+                }
+
+                return {
+                    summary: finalSummary || lastAssistantText.trim() || "Updated workspace files.",
+                    updatedFiles: agentUpdatedFiles,
+                    modelUsed: model,
+                };
+            } catch (err: unknown) {
+                lastError = err;
+                if (externalSignal?.aborted) {
+                    throw err;
+                }
+                const classified = classifyGeminiError(err);
+                if (classified.kind === "thinking_unsupported" && useThinking) {
+                    useThinking = false;
+                    continue;
+                }
+                if (hasAppliedPatches || !classified.isRetryable || idx === candidateModels.length - 1) {
+                    throw err;
+                }
+                console.warn(
+                    `[improve] Model ${model} failed (${classified.kind}), switching to ${candidateModels[idx + 1]}...`
+                );
+                await sleep(classified.kind === "model_unavailable" ? 0 : retryDelayMs);
+                break;
+            }
+        }
+    }
+
+    throw lastError ?? new Error("Agent failed across all Gemini candidate models.");
 }
