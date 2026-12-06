@@ -15,6 +15,8 @@ import {
     Crosshair,
     Wrench,
     AlertCircle,
+    Globe,
+    Compass,
 } from "lucide-react";
 import { isDiagnosticPrompt } from "@/lib/error-fixer";
 import { cn } from "@/lib/utils";
@@ -201,7 +203,12 @@ interface ChatPanelProps {
     statusLog: StatusStep[];
     credits: number;
     initialPrompt: string | null;
-    onGenerate: (prompt: string, attachmentOrUrl?: AttachedFile[] | string) => Promise<void>;
+    onGenerate: (
+        prompt: string,
+        attachmentOrUrl?: AttachedFile[] | string,
+        displayContent?: string,
+        options?: { useWebSearch?: boolean }
+    ) => Promise<void>;
     onStop: () => void;
     userId: string;
     workspaceId: string | null;
@@ -210,6 +217,7 @@ interface ChatPanelProps {
     onToggleCollapse?: () => void;
     selectedTarget?: string | null;
     onClearTarget?: () => void;
+    isProUser?: boolean;
 }
 
 export function ChatPanel({
@@ -228,6 +236,7 @@ export function ChatPanel({
     onToggleCollapse,
     selectedTarget,
     onClearTarget,
+    isProUser = false,
 }: ChatPanelProps) {
     const { user } = useUser();
     const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -236,6 +245,10 @@ export function ChatPanel({
     const [input, setInput] = useState("");
     const [pendingFiles, setPendingFiles] = useState<AttachedFile[]>([]);
     const [isUploading, setIsUploading] = useState(false);
+    const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+    const [isResearching, setIsResearching] = useState(false);
+    const researchInteractionIdRef = useRef<string | null>(null);
+    const researchCancelledRef = useRef(false);
 
     const hasAutoSubmittedRef = useRef(false);
     const hasShownNoCreditsToastRef = useRef(false);
@@ -266,7 +279,11 @@ export function ChatPanel({
         }
 
         let hasPendingStoragePrompt = false;
-        let pendingParsed: { prompt?: string; attachedFiles?: AttachedFile[] } | null = null;
+        let pendingParsed: {
+            prompt?: string;
+            useWebSearch?: boolean;
+            attachedFiles?: AttachedFile[];
+        } | null = null;
         try {
             const pendingRaw =
                 typeof window !== "undefined"
@@ -275,11 +292,16 @@ export function ChatPanel({
             if (pendingRaw) {
                 pendingParsed = JSON.parse(pendingRaw) as {
                     prompt?: string;
+                    useWebSearch?: boolean;
                     attachedFiles?: AttachedFile[];
                 };
                 hasPendingStoragePrompt = Boolean(pendingParsed?.prompt);
             }
         } catch {}
+
+        const urlSearchFlag =
+            typeof window !== "undefined" &&
+            new URLSearchParams(window.location.search).get("webSearch") === "1";
 
         if (noCredits) {
             if ((hasPendingStoragePrompt || initialPrompt) && !hasShownNoCreditsToastRef.current) {
@@ -295,32 +317,120 @@ export function ChatPanel({
                 sessionStorage.removeItem("zephyre_pending_project");
             } catch {}
             hasAutoSubmittedRef.current = true;
-            onGenerate(pendingParsed.prompt, pendingParsed.attachedFiles);
+            onGenerate(pendingParsed.prompt, pendingParsed.attachedFiles, undefined, {
+                useWebSearch: Boolean(pendingParsed.useWebSearch || urlSearchFlag),
+            });
             return;
         }
 
         if (initialPrompt) {
             hasAutoSubmittedRef.current = true;
-            onGenerate(initialPrompt);
+            onGenerate(initialPrompt, undefined, undefined, {
+                useWebSearch: urlSearchFlag,
+            });
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [noCredits]);
 
+    useEffect(() => {
+        return () => {
+            researchCancelledRef.current = true;
+        };
+    }, []);
+
+    const handleDeepResearch = async () => {
+        if (isResearching) {
+            researchCancelledRef.current = true;
+            const activeId = researchInteractionIdRef.current;
+            researchInteractionIdRef.current = null;
+            setIsResearching(false);
+            if (activeId) {
+                fetch(
+                    `/api/research?id=${encodeURIComponent(activeId)}&userId=${encodeURIComponent(userId)}`,
+                    { method: "DELETE" }
+                ).catch(() => {});
+            }
+            return;
+        }
+
+        const topic = input.trim();
+        if (!topic || isGenerating || isImproving || !isProUser) return;
+
+        researchCancelledRef.current = false;
+        setIsResearching(true);
+        try {
+            const startRes = await fetch("/api/research", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    userId,
+                    workspaceId: workspaceId ?? undefined,
+                    topic,
+                }),
+            });
+            if (!startRes.ok) {
+                const err = await startRes.json().catch(() => null);
+                toast.error(err?.message || "Research request failed");
+                return;
+            }
+            let current = (await startRes.json()) as {
+                interactionId?: string | null;
+                status?: string;
+                brief?: string | null;
+            };
+            researchInteractionIdRef.current = current.interactionId ?? null;
+
+            while (
+                !researchCancelledRef.current &&
+                current.interactionId &&
+                (current.status === "in_progress" || current.status === "requires_action")
+            ) {
+                await new Promise((r) => setTimeout(r, 3500));
+                if (researchCancelledRef.current) return;
+                const pollRes = await fetch(
+                    `/api/research?id=${encodeURIComponent(current.interactionId)}&userId=${encodeURIComponent(userId)}`,
+                    { cache: "no-store" }
+                );
+                if (!pollRes.ok) break;
+                current = await pollRes.json();
+            }
+
+            if (researchCancelledRef.current) return;
+
+            if (current.status === "completed" && current.brief?.trim()) {
+                setInput(`${topic}\n\n=== Research Brief ===\n${current.brief.trim()}`);
+                toast.success("Research brief added — review or press Enter to build.");
+            } else {
+                toast.error("Research did not complete cleanly. Try refining your topic.");
+            }
+        } catch {
+            if (!researchCancelledRef.current) {
+                toast.error("Unable to run deep research right now.");
+            }
+        } finally {
+            researchInteractionIdRef.current = null;
+            setIsResearching(false);
+        }
+    };
+
     const handleSubmit = async () => {
         const trimmed = input.trim();
-        if (!trimmed || isGenerating || isImproving) return;
+        if (!trimmed || isGenerating || isImproving || isResearching) return;
         if (noCredits) {
             toast.error("You're out of credits. Upgrade your plan to keep building.");
             return;
         }
         const toSend = [...pendingFiles];
+        const useSearch = webSearchEnabled;
         const finalPrompt = selectedTarget
             ? `[Target Component/Element: ${selectedTarget}]\n${trimmed}`
             : trimmed;
         setInput("");
         setPendingFiles([]);
         onClearTarget?.();
-        await onGenerate(finalPrompt, toSend);
+        await onGenerate(finalPrompt, toSend, undefined, {
+            useWebSearch: useSearch,
+        });
     };
 
     const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -711,13 +821,60 @@ export function ChatPanel({
                         style={{ maxHeight: 180, scrollbarWidth: "none", msOverflowStyle: "none" }}
                     />
 
-                    <div className="flex items-center justify-between px-2.5 pb-2.5">
-                        <AttachmentPlusMenu
-                            onSelectFiles={handleFilesSelected}
-                            disabled={isGenerating || isImproving || isUploading || noCredits}
-                            isUploading={isUploading}
-                            direction="up"
-                        />
+                    <div className="flex items-center justify-between px-2.5 pb-2.5 gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                            <AttachmentPlusMenu
+                                onSelectFiles={handleFilesSelected}
+                                disabled={isGenerating || isImproving || isUploading || isResearching || noCredits}
+                                isUploading={isUploading}
+                                direction="up"
+                            />
+
+                            <button
+                                type="button"
+                                onClick={() => setWebSearchEnabled((prev) => !prev)}
+                                disabled={isGenerating || isImproving || noCredits}
+                                aria-pressed={webSearchEnabled}
+                                title="Ground next generation with live Google Search"
+                                className={cn(
+                                    "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0 border disabled:opacity-50",
+                                    webSearchEnabled
+                                        ? "border-orange-500/40 bg-orange-500/15 text-orange-300"
+                                        : "border-white/8 bg-white/4 text-white/55 hover:text-white hover:bg-white/8"
+                                )}
+                            >
+                                <Globe className="h-3.5 w-3.5" />
+                                <span className="hidden sm:inline">Search</span>
+                            </button>
+
+                            {isProUser && (
+                                <button
+                                    type="button"
+                                    onClick={handleDeepResearch}
+                                    disabled={(!input.trim() && !isResearching) || isGenerating || isImproving || noCredits}
+                                    title={
+                                        isResearching
+                                            ? "Cancel background research"
+                                            : "Pro: Research live industry specs & competitors before building"
+                                    }
+                                    className={cn(
+                                        "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0 border disabled:opacity-40 disabled:pointer-events-none",
+                                        isResearching
+                                            ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                            : "border-white/8 bg-white/4 text-white/55 hover:text-white hover:bg-white/8"
+                                    )}
+                                >
+                                    {isResearching ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+                                    ) : (
+                                        <Compass className="h-3.5 w-3.5" />
+                                    )}
+                                    <span className="hidden sm:inline">
+                                        {isResearching ? "Researching…" : "Research"}
+                                    </span>
+                                </button>
+                            )}
+                        </div>
 
                         {/* Stop button — shown while generating or improving */}
                         {isGenerating || isImproving ? (

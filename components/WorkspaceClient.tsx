@@ -216,7 +216,8 @@ export function WorkspaceClient({
         async (
             prompt: string,
             attachmentOrUrl?: AttachedFile[] | string,
-            displayContent?: string
+            displayContent?: string,
+            options?: { useWebSearch?: boolean }
         ) => {
             if (isGenerating || isImproving) return;
             if (credits < MIN_CREDITS_TO_GENERATE) {
@@ -268,12 +269,14 @@ export function WorkspaceClient({
             generateAbortRef.current = abortController;
 
             try {
+                const useWebSearch = Boolean(options?.useWebSearch);
                 const payload = currentWorkspaceId
                     ? {
                           workspaceId: currentWorkspaceId,
                           userId,
                           requestId,
                           message: userMessage,
+                          ...(useWebSearch ? { useWebSearch: true } : {}),
                       }
                     : {
                           workspaceId: null,
@@ -281,6 +284,7 @@ export function WorkspaceClient({
                           requestId,
                           messages: [...currentMessages, userMessage],
                           fileData: fileDataRef.current,
+                          ...(useWebSearch ? { useWebSearch: true } : {}),
                       };
 
                 const res = await fetch("/api/gen-ai-code", {
@@ -764,6 +768,7 @@ export function WorkspaceClient({
                         onToggleCollapse={() => setIsChatOpen(false)}
                         selectedTarget={selectedTarget}
                         onClearTarget={() => setSelectedTarget(null)}
+                        isProUser={plan === "pro"}
                     />
                 </div>
                 

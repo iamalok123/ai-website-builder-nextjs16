@@ -3,7 +3,7 @@
 import { useRef, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { SignInButton, useAuth, useClerk } from "@clerk/nextjs";
-import { ArrowRight, FileCode, Sparkles, X } from "lucide-react";
+import { ArrowRight, FileCode, Globe, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { HexagonBackground } from "@/components/animate-ui/components/backgrounds/hexagon";
@@ -26,6 +26,7 @@ export function HeroPromptSection() {
 
     const [prompt, setPrompt] = useState("");
     const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+    const [webSearchEnabled, setWebSearchEnabled] = useState(false);
     const [isAttaching, setIsAttaching] = useState(false);
     const [placeholderIndex, setPlaceholderIndex] = useState(0);
     const [isFocused, setIsFocused] = useState(false);
@@ -87,6 +88,7 @@ export function HeroPromptSection() {
                 "zephyre_pending_project",
                 JSON.stringify({
                     prompt: trimmedPrompt,
+                    ...(webSearchEnabled ? { useWebSearch: true } : {}),
                     ...(attachedFiles.length > 0 ? { attachedFiles } : {}),
                 })
             );
@@ -98,7 +100,9 @@ export function HeroPromptSection() {
     const handleSubmit = () => {
         const trimmed = prompt.trim();
         if (!trimmed) return;
-        const workspaceTarget = `/workspace?prompt=${encodeURIComponent(trimmed)}`;
+        const workspaceTarget = `/workspace?prompt=${encodeURIComponent(trimmed)}${
+            webSearchEnabled ? "&webSearch=1" : ""
+        }`;
         persistPendingProject(trimmed);
 
         if (!isSignedIn) {
@@ -242,6 +246,21 @@ export function HeroPromptSection() {
                                         direction="down"
                                     />
 
+                                    <button
+                                        type="button"
+                                        onClick={() => setWebSearchEnabled((prev) => !prev)}
+                                        aria-pressed={webSearchEnabled}
+                                        title="Ground generated content with live Google Search"
+                                        className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0 border ${
+                                            webSearchEnabled
+                                                ? "border-orange-500/40 bg-orange-500/15 text-orange-300"
+                                                : "border-white/10 bg-white/4 text-zinc-400 hover:text-zinc-200 hover:bg-white/8"
+                                        }`}
+                                    >
+                                        <Globe className="h-3.5 w-3.5" />
+                                        <span className="hidden xs:inline sm:inline">Search</span>
+                                    </button>
+
                                     <span className="text-[11px] sm:text-xs text-zinc-500 text-left hidden sm:inline truncate">
                                         Press ⏎ to generate · Shift+⏎ for new line
                                     </span>
@@ -270,12 +289,16 @@ export function HeroPromptSection() {
                                             mode="modal"
                                             forceRedirectUrl={
                                                 prompt.trim()
-                                                    ? `/workspace?prompt=${encodeURIComponent(prompt.trim())}`
+                                                    ? `/workspace?prompt=${encodeURIComponent(prompt.trim())}${
+                                                          webSearchEnabled ? "&webSearch=1" : ""
+                                                      }`
                                                     : "/projects"
                                             }
                                             signUpForceRedirectUrl={
                                                 prompt.trim()
-                                                    ? `/workspace?prompt=${encodeURIComponent(prompt.trim())}`
+                                                    ? `/workspace?prompt=${encodeURIComponent(prompt.trim())}${
+                                                          webSearchEnabled ? "&webSearch=1" : ""
+                                                      }`
                                                     : "/projects"
                                             }
                                         >
