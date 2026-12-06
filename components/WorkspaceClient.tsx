@@ -486,7 +486,15 @@ export function WorkspaceClient({
             ]);
 
             if (isManualEditRef.current) {
-                await updateWorkspaceFileData(workspaceIdRef.current, userId, currentFileData).catch(() => {});
+                const flushed = await updateWorkspaceFileData(
+                    workspaceIdRef.current,
+                    userId,
+                    currentFileData,
+                    workspaceVersionRef.current
+                ).catch(() => null);
+                if (flushed?.saved && typeof flushed.version === "number") {
+                    workspaceVersionRef.current = flushed.version;
+                }
                 isManualEditRef.current = false;
             }
 

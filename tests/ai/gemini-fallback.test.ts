@@ -391,4 +391,101 @@ describe("Gemini Client Resilience & Failover", () => {
         expect(patched[0].path).toBe("/src/App.jsx");
         expect(patched[0].code).toContain("Dark Theme");
     });
+
+    it("handles search_files and update_file in improve agent and finalizes cleanly when text ends after patches", async () => {
+        const patched: Array<{ path: string; code: string; reason: string }> = [];
+        let turnCount = 0;
+
+        const mockChats = {
+            create: () => ({
+                sendMessageStream: vi.fn(async ({ message }) => {
+                    turnCount++;
+                    if (turnCount === 1) {
+                        return yieldChunks([
+                            {
+                                candidates: [
+                                    {
+                                        content: {
+                                            role: "model",
+                                            parts: [
+                                                {
+                                                    functionCall: {
+                                                        id: "fc_search",
+                                                        name: "search_files",
+                                                        args: { query: "PricingTier" },
+                                                    },
+                                                },
+                                            ],
+                                        },
+                                    },
+                                ],
+                            } as unknown as GenerateContentResponse,
+                        ]);
+                    }
+                    if (turnCount === 2) {
+                        const fnParts = message as Array<{
+                            functionResponse?: { response?: { matches?: Array<{ path: string; line: number }> } };
+                        }>;
+                        expect(fnParts[0]?.functionResponse?.response?.matches).toEqual([
+                            expect.objectContaining({ path: "/src/data/plans.js", line: 1 }),
+                        ]);
+                        return yieldChunks([
+                            {
+                                candidates: [
+                                    {
+                                        content: {
+                                            role: "model",
+                                            parts: [
+                                                {
+                                                    functionCall: {
+                                                        id: "fc_update",
+                                                        name: "update_file",
+                                                        args: {
+                                                            path: "/src/components/PricingBadge.jsx",
+                                                            code: "export function PricingBadge() { return <span>Pro</span>; }",
+                                                            reason: "Created Pro pricing badge",
+                                                        },
+                                                    },
+                                                },
+                                            ],
+                                        },
+                                    },
+                                ],
+                            } as unknown as GenerateContentResponse,
+                        ]);
+                    }
+                    return yieldChunks([
+                        {
+                            candidates: [
+                                {
+                                    content: {
+                                        role: "model",
+                                        parts: [{ text: "Added PricingBadge component." }],
+                                    },
+                                },
+                            ],
+                        } as unknown as GenerateContentResponse,
+                    ]);
+                }),
+            }),
+        };
+
+        const result = await runGeminiImproveAgent({
+            chats: mockChats,
+            systemInstruction: "System prompt",
+            initialPrompt: "Add PricingBadge component",
+            files: {
+                "/src/data/plans.js": {
+                    code: "export const PricingTier = ['Free', 'Pro'];",
+                },
+            },
+            onFilePatch: (path, code, reason) => patched.push({ path, code, reason }),
+            retryDelayMs: 0,
+        });
+
+        expect(patched).toHaveLength(1);
+        expect(patched[0].path).toBe("/src/components/PricingBadge.jsx");
+        expect(result.updatedFiles["/src/components/PricingBadge.jsx"]?.code).toContain("PricingBadge");
+        expect(result.summary).toContain("Added PricingBadge component.");
+    });
 });

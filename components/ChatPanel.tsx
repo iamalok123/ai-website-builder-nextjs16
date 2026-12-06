@@ -806,15 +806,17 @@ export function ChatPanel({
                         value={input}
                         onChange={(e) => setInput(e.target.value)}
                         onKeyDown={handleKeyDown}
-                        disabled={isGenerating || isImproving || noCredits}
+                        disabled={isGenerating || isImproving || isResearching || noCredits}
                         placeholder={
                             noCredits
                                 ? "Upgrade to keep building…"
-                                : isImproving
-                                    ? "Zephyre is improving your app…"
-                                    : isGenerating
-                                        ? "Generating…"
-                                        : "Ask AI to modify…"
+                                : isResearching
+                                    ? "Researching live specs…"
+                                    : isImproving
+                                        ? "Zephyre is improving your app…"
+                                        : isGenerating
+                                            ? "Generating…"
+                                            : "Ask AI to modify…"
                         }
                         rows={1}
                         className="w-full resize-none bg-transparent px-4 pb-2.5 pt-3.5 text-base sm:text-[15px] text-white placeholder:text-white/40 focus:outline-none leading-relaxed overflow-y-auto no-scrollbar scrollbar-none [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
@@ -833,7 +835,7 @@ export function ChatPanel({
                             <button
                                 type="button"
                                 onClick={() => setWebSearchEnabled((prev) => !prev)}
-                                disabled={isGenerating || isImproving || noCredits}
+                                disabled={isGenerating || isImproving || isResearching || noCredits}
                                 aria-pressed={webSearchEnabled}
                                 title="Ground next generation with live Google Search"
                                 className={cn(
@@ -906,7 +908,9 @@ export function ChatPanel({
                 <p className="mt-2 text-center text-[11px] sm:text-xs text-white/25">
                     {isGenerating || isImproving
                         ? "Click ■ to stop generation"
-                        : "⏎ to send · Shift+⏎ for new line"}
+                        : isResearching
+                            ? "Research running — click Research to cancel"
+                            : "⏎ to send · Shift+⏎ for new line"}
                 </p>
             </div>
         </div>

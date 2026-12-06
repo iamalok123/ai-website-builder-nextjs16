@@ -1,5 +1,16 @@
+import fs from "fs";
+import path from "path";
 import "dotenv/config";
 import { defineConfig, devices } from "@playwright/test";
+
+const playwrightTsConfigPath = path.resolve(__dirname, "tsconfig.playwright.json");
+if (!fs.existsSync(playwrightTsConfigPath)) {
+    fs.writeFileSync(
+        playwrightTsConfigPath,
+        JSON.stringify({ extends: "./tsconfig.json" }, null, 2) + "\n",
+        "utf8"
+    );
+}
 
 // Ensure local Playwright webServer checks & Chromium bypass any shell HTTP(S)_PROXY
 const existingNoProxy = process.env.NO_PROXY || process.env.no_proxy || "";
@@ -36,7 +47,12 @@ export default defineConfig({
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
         env: Object.fromEntries(
-            Object.entries({ ...process.env, ARCJET_KEY: "" }).filter(
+            Object.entries({
+                ...process.env,
+                ARCJET_KEY: "",
+                NEXT_DIST_DIR: ".next-playwright",
+                NEXT_TSCONFIG_PATH: "tsconfig.playwright.json",
+            }).filter(
                 (entry): entry is [string, string] => typeof entry[1] === "string"
             )
         ),

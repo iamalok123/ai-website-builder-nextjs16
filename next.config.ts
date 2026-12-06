@@ -10,7 +10,14 @@ if (env.NODE_ENV && !["production", "development", "test"].includes(env.NODE_ENV
   env.NODE_ENV = env.NODE_ENV.trim().toLowerCase();
 }
 
+const customDistDir = env.NEXT_DIST_DIR?.trim();
+const customTsConfig = env.NEXT_TSCONFIG_PATH?.trim();
+
 const nextConfig: NextConfig = {
+  ...(customDistDir && !customDistDir.includes("..") ? { distDir: customDistDir } : {}),
+  ...(customTsConfig && !customTsConfig.includes("..")
+    ? { typescript: { tsconfigPath: customTsConfig } }
+    : {}),
   turbopack: {
     root: path.resolve(__dirname),
   },

@@ -18,6 +18,8 @@
 
 # next.js
 /.next/
+/.next-playwright/
+/tsconfig.playwright.json
 /out/
 
 # production

@@ -948,5 +948,34 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     const proJson = await proRes.json();
     expect(proJson.status).toBe("completed");
     expect(proJson.brief).toContain("Real-time MRR cards");
+
+    const { GET: researchGet, DELETE: researchDelete } = await import("@/app/api/research/route");
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
+    mockInteractionsGet.mockResolvedValueOnce({
+      id: "int_abc",
+      status: "completed",
+      output_text: "Verified competitor benchmarks",
+    });
+
+    const getRes = await researchGet(
+      new NextRequest("http://localhost/api/research?id=int_abc&userId=db_user_a")
+    );
+    expect(getRes.status).toBe(200);
+    expect(await getRes.json()).toEqual({
+      interactionId: "int_abc",
+      status: "completed",
+      brief: "Verified competitor benchmarks",
+    });
+
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
+    mockInteractionsCancel.mockResolvedValueOnce(undefined);
+    const deleteRes = await researchDelete(
+      new NextRequest("http://localhost/api/research?id=int_abc&userId=db_user_a", {
+        method: "DELETE",
+      })
+    );
+    expect(deleteRes.status).toBe(200);
+    expect(await deleteRes.json()).toEqual({ cancelled: true });
+    expect(mockInteractionsCancel).toHaveBeenCalledWith("int_abc");
   });
 });

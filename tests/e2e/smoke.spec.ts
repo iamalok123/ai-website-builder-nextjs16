@@ -30,6 +30,7 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         page,
         request,
     }) => {
+        test.setTimeout(60_000);
         const consoleErrors: string[] = [];
         page.on("pageerror", (err) => consoleErrors.push(err.message));
 
@@ -121,6 +122,11 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
             },
         ];
 
+        let markWarmSeen: (() => void) | null = null;
+        const warmSeenPromise = new Promise<void>((resolve) => {
+            markWarmSeen = resolve;
+        });
+
         // Intercept AI code generation SSE without calling Gemini or touching credits
         await page.route("**/api/gen-ai-code", async (route) => {
             const sseFrames = [
@@ -148,6 +154,11 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
                 .map((evt) => `data: ${JSON.stringify(evt)}\n\n`)
                 .join("");
 
+            // Let React commit isGenerating=true so speculative warm fires naturally before SSE finishes
+            await Promise.race([
+                warmSeenPromise,
+                new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+            ]);
             await route.fulfill({
                 status: 200,
                 contentType: "text/event-stream; charset=utf-8",
@@ -174,6 +185,7 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
                         warmed: true,
                     }),
                 });
+                markWarmSeen?.();
                 return;
             }
 
