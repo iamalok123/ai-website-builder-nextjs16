@@ -2,10 +2,12 @@ services:
   - type: web
     name: ai-website-builder
     env: node
-    plan: starter
+    plan: free
     healthCheckPath: /api/health
-    buildCommand: npm install && npx prisma migrate deploy && NODE_ENV=production npm run build
-    startCommand: npm start
+    # --include=dev ensures Tailwind v4 / TypeScript build dependencies install even when NODE_ENV=production
+    buildCommand: npm install --include=dev && npx prisma migrate deploy && npm run build
+    # Cap V8 heap to stay comfortably inside Render Free's 512 MB RAM budget
+    startCommand: NODE_OPTIONS=--max-old-space-size=384 npm start
     envVars:
       - key: NODE_VERSION
         value: 22.14.0
@@ -13,6 +15,8 @@ services:
         value: production
       - key: ARCJET_ENV
         value: production
+      - key: DB_POOL_MAX
+        value: "3"
       - key: NEXT_PUBLIC_CLERK_SIGN_IN_URL
         value: /sign-in
       - key: NEXT_PUBLIC_CLERK_SIGN_UP_URL
@@ -25,6 +29,8 @@ services:
         sync: false
       - key: CLERK_SECRET_KEY
         sync: false
+      - key: CLERK_WEBHOOK_SIGNING_SECRET
+        sync: false
       - key: NEXT_PUBLIC_CLERK_STANDARD_PLAN_ID
         sync: false
       - key: NEXT_PUBLIC_CLERK_PRO_PLAN_ID
@@ -32,6 +38,8 @@ services:
       - key: NEXT_PUBLIC_SUPABASE_URL
         sync: false
       - key: NEXT_PUBLIC_SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
       - key: ARCJET_KEY
         sync: false
@@ -41,6 +49,10 @@ services:
         value: gemini-3.6-flash
       - key: GEMINI_IMPROVE_MODEL
         value: gemini-3.5-flash
+      - key: GEMINI_MAX_HEAL_ATTEMPTS
+        value: "1"
       - key: E2B_SANDBOX_API_KEY
         sync: false
+      - key: E2B_TEMPLATE_ID
+        value: zephyre-web-v1
 
