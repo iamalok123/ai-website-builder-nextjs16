@@ -502,6 +502,21 @@ export async function ensureSandboxSwap(sandbox: Sandbox): Promise<void> {
 }
 
 /**
+ * Prepares base project directories and hardlinks pre-warmed `node_modules`
+ * during speculative sandbox warmup so `start` only writes files and boots Vite.
+ */
+export async function prewarmSandboxBase(
+    sandbox: Sandbox,
+    baseDir = "/home/user/app"
+): Promise<void> {
+    await ensureSandboxSwap(sandbox);
+    await sandbox.commands.run(
+        `mkdir -p ${baseDir}/src ${baseDir}/components ${baseDir}/public && if [ -d /opt/zephyre-base/node_modules ] && [ ! -d ${baseDir}/node_modules ]; then (cp -al /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || cp -a /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || true); fi`,
+        { timeoutMs: 20_000 }
+    );
+}
+
+/**
  * Boots the dev server or application in the background, hardlinking pre-warmed
  * base packages when available so standard projects boot without cold `npm install`.
  */

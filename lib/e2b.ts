@@ -33,5 +33,6 @@ export {
     readSandboxBackendError,
     writeFilesToSandbox,
     ensureSandboxSwap,
+    prewarmSandboxBase,
     startSandboxApp,
 } from "@/lib/e2b-client";

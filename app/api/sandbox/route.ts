@@ -10,6 +10,7 @@ import {
     startSandboxApp,
     deleteSandboxFiles,
     readSandboxBackendError,
+    prewarmSandboxBase,
     E2B_SANDBOX_TIMEOUT_MS,
     STANDARD_VITE_CONFIG,
     normalizeClientApiUrls,
@@ -90,19 +91,77 @@ export async function POST(req: NextRequest) {
             action,
             sandboxId,
             previousSandboxId,
+            warmSandboxId,
             workspaceId,
             fileData,
             changedFiles,
             deletedPaths,
         } = body as {
-            action: "start" | "sync" | "stop" | "pause" | "health" | "ping";
+            action: "start" | "warm" | "sync" | "stop" | "pause" | "health" | "ping";
             sandboxId?: string;
             previousSandboxId?: string;
+            warmSandboxId?: string;
             workspaceId?: string;
             fileData?: FileData;
             changedFiles?: Record<string, { code: string }>;
             deletedPaths?: string[];
         };
+
+        if (action === "warm") {
+            let ownedWorkspace: { id: string; sandboxId: string | null } | null = null;
+            if (workspaceId) {
+                ownedWorkspace = await db.workspace.findFirst({
+                    where: {
+                        id: workspaceId,
+                        user: { clerkId: userId },
+                    },
+                    select: { id: true, sandboxId: true },
+                });
+                if (!ownedWorkspace) {
+                    return NextResponse.json(
+                        { error: "Forbidden: workspace not found or access denied" },
+                        { status: 403 }
+                    );
+                }
+            }
+
+            const oldId = previousSandboxId || sandboxId;
+            if (oldId) {
+                const access = await ensureOwnedSandbox(oldId, userId);
+                if (!access.expired && access.errorResponse) {
+                    return access.errorResponse;
+                }
+                if (!access.expired) {
+                    await killE2bSandbox(oldId).catch(() => {});
+                }
+            }
+
+            if (ownedWorkspace?.sandboxId && ownedWorkspace.sandboxId !== oldId) {
+                await killE2bSandbox(ownedWorkspace.sandboxId).catch(() => {});
+            }
+
+            const sandbox = await createE2bSandbox(E2B_SANDBOX_TIMEOUT_MS, userId);
+            await prewarmSandboxBase?.(sandbox).catch((err) => {
+                console.warn("[E2B Sandbox Warm] Pre-warm notice:", err);
+            });
+
+            if (ownedWorkspace) {
+                await Promise.resolve(
+                    db.workspace.update({
+                        where: { id: ownedWorkspace.id },
+                        data: { sandboxId: sandbox.sandboxId },
+                    })
+                ).catch((err) =>
+                    console.warn("[E2B Sandbox Warm] DB sandboxId save warning:", err)
+                );
+            }
+
+            return NextResponse.json({
+                success: true,
+                sandboxId: sandbox.sandboxId,
+                warmed: true,
+            });
+        }
 
         if (action === "start") {
             if (!fileData || !fileData.files || Object.keys(fileData.files).length === 0) {
@@ -129,9 +188,9 @@ export async function POST(req: NextRequest) {
                 }
             }
 
-            // Clean up previous sandbox only if owned by the requesting user
+            // Clean up previous sandbox only if owned by the requesting user and not being reused as warmSandboxId
             const oldId = previousSandboxId || sandboxId;
-            if (oldId) {
+            if (oldId && oldId !== warmSandboxId) {
                 const access = await ensureOwnedSandbox(oldId, userId);
                 if (!access.expired && access.errorResponse) {
                     return access.errorResponse;
@@ -145,8 +204,12 @@ export async function POST(req: NextRequest) {
                 }
             }
 
-            // Also retire any stale workspace-persisted sandbox from another browser/session
-            if (ownedWorkspace?.sandboxId && ownedWorkspace.sandboxId !== oldId) {
+            // Also retire any stale workspace-persisted sandbox unless it is our pre-warmed sandbox
+            if (
+                ownedWorkspace?.sandboxId &&
+                ownedWorkspace.sandboxId !== oldId &&
+                ownedWorkspace.sandboxId !== warmSandboxId
+            ) {
                 try {
                     await killE2bSandbox(ownedWorkspace.sandboxId);
                 } catch {
@@ -154,8 +217,26 @@ export async function POST(req: NextRequest) {
                 }
             }
 
-            // Create new microVM sandbox bound to the requesting user
-            const sandbox = await createE2bSandbox(E2B_SANDBOX_TIMEOUT_MS, userId);
+            // Reuse speculatively pre-warmed sandbox if healthy; fall back to fresh creation otherwise
+            let sandbox;
+            if (warmSandboxId) {
+                const warmAccess = await ensureOwnedSandbox(warmSandboxId, userId);
+                if (!warmAccess.expired && warmAccess.errorResponse) {
+                    return warmAccess.errorResponse;
+                }
+                if (!warmAccess.expired) {
+                    try {
+                        sandbox = await connectE2bSandbox(warmSandboxId);
+                        await sandbox.setTimeout(E2B_SANDBOX_TIMEOUT_MS).catch(() => {});
+                    } catch {
+                        sandbox = undefined;
+                    }
+                }
+            }
+
+            if (!sandbox) {
+                sandbox = await createE2bSandbox(E2B_SANDBOX_TIMEOUT_MS, userId);
+            }
 
             // Write project files to the container filesystem
             const { stack, needsNpmInstall } = await writeFilesToSandbox(sandbox, fileData);
@@ -169,12 +250,14 @@ export async function POST(req: NextRequest) {
             );
 
             if (ownedWorkspace) {
-                await db.workspace
-                    .update({
+                await Promise.resolve(
+                    db.workspace.update({
                         where: { id: ownedWorkspace.id },
                         data: { sandboxId: sandbox.sandboxId },
                     })
-                    .catch((err) => console.warn("[E2B Sandbox Start] DB sandboxId save warning:", err));
+                ).catch((err) =>
+                    console.warn("[E2B Sandbox Start] DB sandboxId save warning:", err)
+                );
             }
 
             const proxyUrl = !isPublic ? `/api/sandbox/proxy/${sandbox.sandboxId}/` : undefined;

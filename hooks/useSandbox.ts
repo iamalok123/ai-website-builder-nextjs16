@@ -101,6 +101,9 @@ export function useSandbox({
     const workspaceIdRef = useRef<string | null | undefined>(workspaceId);
     const workspaceSandboxIdRef = useRef<string | null | undefined>(workspaceSandboxId);
     const isStartingRef = useRef(false);
+    const warmedSandboxIdRef = useRef<string | null>(null);
+    const warmPromiseRef = useRef<Promise<string | null> | null>(null);
+    const prevWasGeneratingRef = useRef(false);
     const prevFilesRef = useRef<Record<string, { code: string }>>({});
     const restoringSandboxRef = useRef(false);
     const attemptedRestoreKeyRef = useRef<string | null>(null);
@@ -169,6 +172,18 @@ export function useSandbox({
         setBackendError(null);
 
         try {
+            let warmIdToReuse = warmedSandboxIdRef.current;
+            if (!warmIdToReuse && warmPromiseRef.current) {
+                warmIdToReuse = await warmPromiseRef.current.catch(() => null);
+            }
+            warmedSandboxIdRef.current = null;
+
+            const prevOldId =
+                previousId ||
+                sandboxIdRef.current ||
+                workspaceSandboxIdRef.current ||
+                undefined;
+
             const res = await fetch("/api/sandbox", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -176,11 +191,10 @@ export function useSandbox({
                     action: "start",
                     workspaceId: workspaceIdRef.current || undefined,
                     fileData: data,
-                    previousSandboxId:
-                        previousId ||
-                        sandboxIdRef.current ||
-                        workspaceSandboxIdRef.current ||
-                        undefined,
+                    ...(warmIdToReuse ? { warmSandboxId: warmIdToReuse } : {}),
+                    ...(prevOldId && prevOldId !== warmIdToReuse
+                        ? { previousSandboxId: prevOldId }
+                        : {}),
                 }),
             });
 
@@ -273,6 +287,83 @@ export function useSandbox({
         },
         [clearPostFixReloadTimer]
     );
+
+    // Speculatively pre-warm an E2B sandbox in parallel while initial AI generation streams
+    useEffect(() => {
+        const wasGenerating = prevWasGeneratingRef.current;
+        prevWasGeneratingRef.current = isGenerating;
+
+        const hasExistingSandbox = Boolean(
+            sandboxIdRef.current ||
+                workspaceSandboxIdRef.current ||
+                readSandboxSession(workspaceIdRef.current)?.sandboxId
+        );
+
+        if (isGenerating && !wasGenerating && !hasExistingSandbox && !isStartingRef.current && !warmPromiseRef.current) {
+            const promise = (async (): Promise<string | null> => {
+                try {
+                    const res = await fetch("/api/sandbox", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            action: "warm",
+                            workspaceId: workspaceIdRef.current || undefined,
+                        }),
+                    });
+                    if (!res.ok) return null;
+                    const data = await res.json();
+                    if (data?.success && typeof data.sandboxId === "string") {
+                        warmedSandboxIdRef.current = data.sandboxId;
+                        return data.sandboxId;
+                    }
+                } catch {
+                    // Best-effort speculative warmup; start will still boot normally on completion
+                }
+                return null;
+            })();
+            warmPromiseRef.current = promise;
+            promise.finally(() => {
+                if (warmPromiseRef.current === promise) {
+                    warmPromiseRef.current = null;
+                }
+            });
+            return;
+        }
+
+        // If generation aborted or errored before producing files, dispose unused warmed sandbox immediately
+        if (!isGenerating && wasGenerating && (!fileDataRef.current?.files || Object.keys(fileDataRef.current.files).length === 0)) {
+            const pendingWarm = warmPromiseRef.current;
+            const immediateId = warmedSandboxIdRef.current;
+            warmedSandboxIdRef.current = null;
+            if (immediateId) {
+                fetch("/api/sandbox", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    keepalive: true,
+                    body: JSON.stringify({
+                        action: "stop",
+                        sandboxId: immediateId,
+                        workspaceId: workspaceIdRef.current || undefined,
+                    }),
+                }).catch(() => {});
+            } else if (pendingWarm) {
+                pendingWarm.then((resolvedId) => {
+                    if (resolvedId && !fileDataRef.current?.files) {
+                        fetch("/api/sandbox", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            keepalive: true,
+                            body: JSON.stringify({
+                                action: "stop",
+                                sandboxId: resolvedId,
+                                workspaceId: workspaceIdRef.current || undefined,
+                            }),
+                        }).catch(() => {});
+                    }
+                }).catch(() => {});
+            }
+        }
+    }, [isGenerating]);
 
     // Clear stale manual edit debounce queue whenever AI generation or improve begins
     useEffect(() => {
