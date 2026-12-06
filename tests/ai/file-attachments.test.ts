@@ -86,10 +86,14 @@ describe("File Attachments & Gemini Guardrails", () => {
 
     it("should strip base64 once Supabase Storage URL exists in processFileAttachment", async () => {
         const imgFile = new File(["png-binary"], "mockup.png", { type: "image/png" });
+        let uploadOpts: unknown;
         const mockSupabase = {
             storage: {
                 from: () => ({
-                    upload: async () => ({ error: null }),
+                    upload: async (_path: string, _file: unknown, opts: unknown) => {
+                        uploadOpts = opts;
+                        return { error: null };
+                    },
                     getPublicUrl: () => ({ data: { publicUrl: "https://proj.supabase.co/storage/v1/object/public/workspace-images/u/mockup.png" } }),
                 }),
             },
@@ -101,6 +105,7 @@ describe("File Attachments & Gemini Guardrails", () => {
             workspaceId: "ws_1",
         });
 
+        expect(uploadOpts).toEqual(expect.objectContaining({ upsert: false }));
         expect(processed.url).toContain("https://proj.supabase.co/");
         expect(processed.base64).toBeUndefined();
 

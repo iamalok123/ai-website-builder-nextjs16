@@ -201,7 +201,7 @@ export async function processFileAttachment(
 
             const { error: uploadError } = await options.supabaseClient.storage
                 .from("workspace-images")
-                .upload(path, optimizedFile, { contentType: type, upsert: true });
+                .upload(path, optimizedFile, { contentType: type, upsert: false });
 
             if (!uploadError) {
                 const { data } = options.supabaseClient.storage
