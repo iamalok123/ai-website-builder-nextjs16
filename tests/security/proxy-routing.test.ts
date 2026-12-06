@@ -1,0 +1,78 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockAjProtect = vi.fn();
+const mockClerkAuth = vi.fn();
+const mockRedirectToSignIn = vi.fn(() => new Response(null, { status: 307 }));
+
+vi.mock("@arcjet/next", () => ({
+  default: () => ({
+    protect: (...args: unknown[]) => mockAjProtect(...args),
+  }),
+  detectBot: vi.fn(() => ({})),
+  shield: vi.fn(() => ({})),
+}));
+
+vi.mock("@clerk/nextjs/server", () => ({
+  clerkMiddleware: (handler: (auth: () => Promise<unknown>, req: NextRequest) => unknown) => {
+    return (req: NextRequest) => handler(() => mockClerkAuth(), req);
+  },
+}));
+
+describe("Proxy Quota Protection & Auth Routing (proxy.ts)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.ARCJET_KEY = "ajkey_test_123";
+    mockAjProtect.mockResolvedValue({
+      isErrored: () => false,
+      isDenied: () => false,
+    });
+    mockClerkAuth.mockResolvedValue({
+      userId: "clerk_user_1",
+      redirectToSignIn: mockRedirectToSignIn,
+    });
+  });
+
+  it("skips Arcjet calls for /api/sandbox/proxy subresources, AI routes, and router prefetches while protecting page loads", async () => {
+    const { default: middleware } = await import("@/proxy");
+
+    // 1. Private sandbox proxy subresource must NOT trigger global Arcjet
+    await middleware(
+      new NextRequest("http://localhost/api/sandbox/proxy/sb_1/src/App.jsx"),
+      {} as never
+    );
+    expect(mockAjProtect).not.toHaveBeenCalled();
+
+    // 2. /api/gen-ai-code uses dedicated route-level Arcjet, so global middleware must NOT double-count
+    await middleware(
+      new NextRequest("http://localhost/api/gen-ai-code", { method: "POST" }),
+      {} as never
+    );
+    expect(mockAjProtect).not.toHaveBeenCalled();
+
+    // 3. Prefetch hover request must NOT consume Arcjet quota
+    await middleware(
+      new NextRequest("http://localhost/projects", {
+        headers: { "next-router-prefetch": "1" },
+      }),
+      {} as never
+    );
+    expect(mockAjProtect).not.toHaveBeenCalled();
+
+    // 4. Genuine page navigation DOES invoke Arcjet global shield + bot check
+    await middleware(new NextRequest("http://localhost/"), {} as never);
+    expect(mockAjProtect).toHaveBeenCalledTimes(1);
+  });
+
+  it("still enforces Clerk redirectToSignIn for unauthenticated /workspace and /projects requests", async () => {
+    const { default: middleware } = await import("@/proxy");
+    mockClerkAuth.mockResolvedValueOnce({
+      userId: null,
+      redirectToSignIn: mockRedirectToSignIn,
+    });
+
+    const res = await middleware(new NextRequest("http://localhost/workspace"), {} as never);
+    expect(mockRedirectToSignIn).toHaveBeenCalledTimes(1);
+    expect((res as Response).status).toBe(307);
+  });
+});

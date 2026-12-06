@@ -1,145 +1,184 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 
-interface SandboxRequestPayload {
-  action: "start" | "sync" | "stop" | string;
-  sandboxId?: string;
-  previousSandboxId?: string;
-  fileData?: { files?: Record<string, { code: string }> };
-  changedFiles?: Record<string, { code: string }>;
-}
+const mockAuth = vi.fn();
+const mockVerifySandboxOwnership = vi.fn();
+const mockCreateE2bSandbox = vi.fn();
+const mockConnectE2bSandbox = vi.fn();
+const mockPauseE2bSandbox = vi.fn();
+const mockKillE2bSandbox = vi.fn();
+const mockWriteFilesToSandbox = vi.fn();
+const mockStartSandboxApp = vi.fn();
+const mockDeleteSandboxFiles = vi.fn();
+const mockReadSandboxBackendError = vi.fn();
 
-function validateSandboxRequest(body: SandboxRequestPayload): { valid: boolean; error?: string } {
-  if (body.action === "start") {
-    if (!body.fileData || !body.fileData.files || Object.keys(body.fileData.files).length === 0) {
-      return { valid: false, error: "fileData with files is required to start sandbox" };
-    }
-    return { valid: true };
-  }
+const mockWorkspaceFindFirst = vi.fn();
+const mockWorkspaceUpdate = vi.fn();
+const mockWorkspaceUpdateMany = vi.fn();
 
-  if (body.action === "sync") {
-    if (!body.sandboxId) {
-      return { valid: false, error: "sandboxId is required to sync" };
-    }
-    return { valid: true };
-  }
+vi.mock("@clerk/nextjs/server", () => ({
+  auth: () => mockAuth(),
+}));
 
-  if (body.action === "stop") {
-    if (!body.sandboxId) {
-      return { valid: false, error: "sandboxId is required to stop" };
-    }
-    return { valid: true };
-  }
+vi.mock("@/lib/e2b", () => ({
+  verifySandboxOwnership: (...args: unknown[]) => mockVerifySandboxOwnership(...args),
+  createE2bSandbox: (...args: unknown[]) => mockCreateE2bSandbox(...args),
+  connectE2bSandbox: (...args: unknown[]) => mockConnectE2bSandbox(...args),
+  pauseE2bSandbox: (...args: unknown[]) => mockPauseE2bSandbox(...args),
+  killE2bSandbox: (...args: unknown[]) => mockKillE2bSandbox(...args),
+  writeFilesToSandbox: (...args: unknown[]) => mockWriteFilesToSandbox(...args),
+  startSandboxApp: (...args: unknown[]) => mockStartSandboxApp(...args),
+  deleteSandboxFiles: (...args: unknown[]) => mockDeleteSandboxFiles(...args),
+  readSandboxBackendError: (...args: unknown[]) => mockReadSandboxBackendError(...args),
+  E2B_SANDBOX_TIMEOUT_MS: 300_000,
+  STANDARD_VITE_CONFIG: "export default {}",
+  normalizeClientApiUrls: (code: string) => code,
+  prepareBackendServerFiles: (code: string) => ({ isCjs: false, files: { "server.js": code } }),
+  buildBackendSupervisorCommand: () => "",
+  buildViteSupervisorCommand: () => "",
+  buildPythonSupervisorCommand: () => "",
+}));
 
-  return { valid: false, error: "Invalid action. Expected start, sync, or stop" };
-}
+vi.mock("@/lib/prisma", () => ({
+  db: {
+    workspace: {
+      findFirst: (...args: unknown[]) => mockWorkspaceFindFirst(...args),
+      update: (...args: unknown[]) => mockWorkspaceUpdate(...args),
+      updateMany: (...args: unknown[]) => mockWorkspaceUpdateMany(...args),
+    },
+  },
+}));
 
-describe("Sandbox Endpoint Validation Contract", () => {
-  it("should reject start action without files", () => {
-    const check1 = validateSandboxRequest({ action: "start" });
-    expect(check1.valid).toBe(false);
-    expect(check1.error).toContain("fileData with files is required");
-
-    const check2 = validateSandboxRequest({ action: "start", fileData: { files: {} } });
-    expect(check2.valid).toBe(false);
+describe("Real /api/sandbox & /api/sandbox/proxy Handlers", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuth.mockResolvedValue({ userId: "clerk_user_1" });
+    mockVerifySandboxOwnership.mockResolvedValue("authorized");
+    mockWorkspaceUpdateMany.mockResolvedValue({ count: 1 });
   });
 
-  it("should validate start action when files are present", () => {
-    const check = validateSandboxRequest({
-      action: "start",
-      fileData: { files: { "/App.jsx": { code: "export default function App() {}" } } },
+  it("rejects unauthenticated requests with 401", async () => {
+    const { POST } = await import("@/app/api/sandbox/route");
+    mockAuth.mockResolvedValueOnce({ userId: null });
+
+    const res = await POST(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({ action: "start" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it("rejects start action without files (400) and starts container when files are valid", async () => {
+    const { POST } = await import("@/app/api/sandbox/route");
+
+    const missingFilesRes = await POST(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({ action: "start", fileData: { files: {} } }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(missingFilesRes.status).toBe(400);
+
+    mockCreateE2bSandbox.mockResolvedValueOnce({ sandboxId: "sb_live_1" });
+    mockWriteFilesToSandbox.mockResolvedValueOnce({ stack: "react-node" });
+    mockStartSandboxApp.mockResolvedValueOnce({
+      previewUrl: "https://3000-sb_live_1.e2b.app",
+      isPublic: true,
     });
-    expect(check.valid).toBe(true);
+
+    const startRes = await POST(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "start",
+          fileData: { files: { "/src/App.jsx": { code: "export default function App() {}" } } },
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(startRes.status).toBe(200);
+    const json = await startRes.json();
+    expect(json.sandboxId).toBe("sb_live_1");
+    expect(json.previewUrl).toBe("https://3000-sb_live_1.e2b.app");
   });
 
-  it("should require sandboxId for sync and stop actions", () => {
-    const syncNoId = validateSandboxRequest({ action: "sync" });
-    expect(syncNoId.valid).toBe(false);
-    expect(syncNoId.error).toContain("sandboxId is required to sync");
+  it("requires sandboxId for sync, pause, stop, and rejects unsupported actions", async () => {
+    const { POST } = await import("@/app/api/sandbox/route");
 
-    const stopNoId = validateSandboxRequest({ action: "stop" });
-    expect(stopNoId.valid).toBe(false);
-    expect(stopNoId.error).toContain("sandboxId is required to stop");
+    for (const action of ["sync", "pause", "stop"] as const) {
+      const res = await POST(
+        new NextRequest("http://localhost/api/sandbox", {
+          method: "POST",
+          body: JSON.stringify({ action }),
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+      expect(res.status).toBe(400);
+    }
 
-    const syncOk = validateSandboxRequest({ action: "sync", sandboxId: "sb-12345" });
-    expect(syncOk.valid).toBe(true);
-
-    const stopOk = validateSandboxRequest({ action: "stop", sandboxId: "sb-12345" });
-    expect(stopOk.valid).toBe(true);
+    const badActionRes = await POST(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({ action: "restart" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(badActionRes.status).toBe(400);
   });
 
-  it("should accept previousSandboxId on start action for safe container teardown", () => {
-    const check = validateSandboxRequest({
-      action: "start",
-      previousSandboxId: "sb-old-9999",
-      fileData: { files: { "/App.jsx": { code: "export default function App() {}" } } },
+  it("pauses and stops owned sandboxes cleanly and clears workspace.sandboxId on stop", async () => {
+    const { POST } = await import("@/app/api/sandbox/route");
+
+    mockPauseE2bSandbox.mockResolvedValueOnce(true);
+    const pauseRes = await POST(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({ action: "pause", sandboxId: "sb_pause_1" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(pauseRes.status).toBe(200);
+    expect(await pauseRes.json()).toEqual({ success: true, paused: true });
+    expect(mockPauseE2bSandbox).toHaveBeenCalledWith("sb_pause_1");
+
+    mockKillE2bSandbox.mockResolvedValueOnce(true);
+    const stopRes = await POST(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "stop",
+          sandboxId: "sb_pause_1",
+          workspaceId: "ws_owned_1",
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(stopRes.status).toBe(200);
+    expect(mockKillE2bSandbox).toHaveBeenCalledWith("sb_pause_1");
+    expect(mockWorkspaceUpdateMany).toHaveBeenCalledWith({
+      where: { id: "ws_owned_1", sandboxId: "sb_pause_1", user: { clerkId: "clerk_user_1" } },
+      data: { sandboxId: null },
     });
-    expect(check.valid).toBe(true);
   });
 
-  it("should format expired sandbox response contract properly", () => {
-    const expiredResponse = {
-      error: "Sandbox is not running or has expired. Please re-boot.",
-      code: "SANDBOX_EXPIRED",
-    };
-    expect(expiredResponse.code).toBe("SANDBOX_EXPIRED");
-    expect(expiredResponse.error).toContain("expired");
-  });
+  it("validates query proxy missing/malformed/non-E2B URLs against real /api/sandbox/proxy GET handler", async () => {
+    const { GET } = await import("@/app/api/sandbox/proxy/route");
 
-  it("should reject unsupported actions", () => {
-    const invalid = validateSandboxRequest({ action: "restart" });
-    expect(invalid.valid).toBe(false);
-    expect(invalid.error).toContain("Invalid action");
-  });
-});
+    const missingRes = await GET(new NextRequest("http://localhost/api/sandbox/proxy"));
+    expect(missingRes.status).toBe(400);
 
-describe("Sandbox Proxy Endpoint Host & Security Validation", () => {
-  function validateProxyTarget(targetUrl: string | null): { allowed: boolean; error?: string } {
-    if (!targetUrl) {
-      return { allowed: false, error: "Missing required 'url' query parameter" };
-    }
+    const malformedRes = await GET(
+      new NextRequest("http://localhost/api/sandbox/proxy?url=not-a-url")
+    );
+    expect(malformedRes.status).toBe(400);
 
-    let parsed: URL;
-    try {
-      parsed = new URL(targetUrl);
-    } catch {
-      return { allowed: false, error: "Invalid target URL format" };
-    }
-
-    const hostname = parsed.hostname.toLowerCase();
-    const isE2bHost =
-      hostname.endsWith(".e2b.app") ||
-      hostname.endsWith(".e2b.dev") ||
-      hostname === "localhost" ||
-      hostname === "127.0.0.1";
-
-    if (!isE2bHost) {
-      return { allowed: false, error: "Forbidden: target host is not a valid E2B sandbox domain" };
-    }
-
-    return { allowed: true };
-  }
-
-  it("should allow valid E2B sandbox domains", () => {
-    const res1 = validateProxyTarget("https://3000-i4n459zqj1f7dbf9vudul.e2b.app");
-    expect(res1.allowed).toBe(true);
-
-    const res2 = validateProxyTarget("https://test.e2b.dev/preview");
-    expect(res2.allowed).toBe(true);
-  });
-
-  it("should reject non-E2B external hosts to prevent SSRF vulnerabilities", () => {
-    const res = validateProxyTarget("https://malicious-site.com/steal-data");
-    expect(res.allowed).toBe(false);
-    expect(res.error).toContain("Forbidden");
-  });
-
-  it("should reject missing or malformed URLs", () => {
-    const missing = validateProxyTarget(null);
-    expect(missing.allowed).toBe(false);
-    expect(missing.error).toContain("Missing required");
-
-    const malformed = validateProxyTarget("not-a-url");
-    expect(malformed.allowed).toBe(false);
-    expect(malformed.error).toContain("Invalid target URL format");
+    const ssrfRes = await GET(
+      new NextRequest("http://localhost/api/sandbox/proxy?url=https%3A%2F%2Fmalicious-site.com%2Fsteal")
+    );
+    expect(ssrfRes.status).toBe(403);
   });
 });

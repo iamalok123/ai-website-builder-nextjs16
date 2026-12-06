@@ -1,57 +1,149 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
-describe("Project Deletion Logic & Filtering Contracts", () => {
-  it("should filter projects created before a specified boundary date regardless of update time", () => {
-    const boundary = new Date("2026-11-01T00:00:00.000Z");
+const mockAuth = vi.fn();
+const mockRedirect = vi.fn((url: string) => {
+  throw new Error(`NEXT_REDIRECT:${url}`);
+});
+const mockRevalidatePath = vi.fn();
+const mockCheckUser = vi.fn();
+const mockUserFindUnique = vi.fn();
+const mockWorkspaceFindFirst = vi.fn();
+const mockWorkspaceDeleteMany = vi.fn();
+const mockStorageRemove = vi.fn();
 
-    const sampleWorkspaces = [
-      {
-        id: "w1",
-        title: "Minimalist Todo App",
-        createdAt: new Date("2026-11-01T01:11:18.033Z"),
-        updatedAt: new Date("2026-11-01T03:00:26.458Z"),
-      },
-      {
-        id: "w2",
-        title: "Neon Tic Tac Toe",
-        createdAt: new Date("2026-07-18T06:12:33.837Z"),
-        updatedAt: new Date("2026-11-01T03:00:25.427Z"), // updated today but created earlier
-      },
-      {
-        id: "w3",
-        title: "Spotify Stats Dashboard",
-        createdAt: new Date("2026-07-16T04:02:03.106Z"),
-        updatedAt: new Date("2026-11-01T03:00:24.663Z"),
-      },
-    ];
+vi.mock("@clerk/nextjs/server", () => ({
+  auth: () => mockAuth(),
+}));
 
-    const kept = sampleWorkspaces.filter((w) => w.createdAt >= boundary);
-    const deleted = sampleWorkspaces.filter((w) => w.createdAt < boundary);
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => mockRedirect(url),
+}));
 
-    expect(kept).toHaveLength(1);
-    expect(kept[0].id).toBe("w1");
-    expect(kept[0].title).toBe("Minimalist Todo App");
+vi.mock("next/cache", () => ({
+  revalidatePath: (...args: unknown[]) => mockRevalidatePath(...args),
+}));
 
-    expect(deleted).toHaveLength(2);
-    expect(deleted.map((d) => d.id)).toEqual(["w2", "w3"]);
+vi.mock("@/lib/checkUser", () => ({
+  checkUser: () => mockCheckUser(),
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  db: {
+    user: {
+      findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
+    },
+    workspace: {
+      findFirst: (...args: unknown[]) => mockWorkspaceFindFirst(...args),
+      deleteMany: (...args: unknown[]) => mockWorkspaceDeleteMany(...args),
+    },
+  },
+}));
+
+vi.mock("@supabase/supabase-js", () => ({
+  createClient: () => ({
+    storage: {
+      from: () => ({
+        remove: (...args: unknown[]) => mockStorageRemove(...args),
+      }),
+    },
+  }),
+}));
+
+describe("Real Project Server Actions (actions/projects.ts)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://demo.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
   });
 
-  it("should return clean success payload when deleting an existing workspace", () => {
-    function simulateDelete(workspaceId: string, availableIds: string[]) {
-      if (!workspaceId) {
-        return { success: false, error: "Workspace ID required" };
-      }
-      if (!availableIds.includes(workspaceId)) {
-        return { success: false, error: "Project not found or already deleted" };
-      }
-      return { success: true };
-    }
+  it("redirects unauthenticated callers and queries summary fields without full messages JSONB", async () => {
+    const { getUserProjects } = await import("@/actions/projects");
 
-    const resValid = simulateDelete("proj-1", ["proj-1", "proj-2"]);
-    expect(resValid.success).toBe(true);
+    mockAuth.mockResolvedValueOnce({ userId: null });
+    await expect(getUserProjects()).rejects.toThrow("NEXT_REDIRECT:/");
 
-    const resNotFound = simulateDelete("proj-999", ["proj-1", "proj-2"]);
-    expect(resNotFound.success).toBe(false);
-    expect(resNotFound.error).toContain("not found");
+    mockAuth.mockResolvedValueOnce({ userId: "clerk_1" });
+    const now = new Date("2026-12-01T10:00:00Z");
+    mockUserFindUnique.mockResolvedValueOnce({
+      workspaces: [
+        {
+          id: "ws_1",
+          title: "CRM App",
+          firstPrompt: "Build a CRM with pipeline",
+          messageCount: 4,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    });
+
+    const projects = await getUserProjects();
+    expect(projects).toEqual([
+      {
+        id: "ws_1",
+        title: "CRM App",
+        firstPrompt: "Build a CRM with pipeline",
+        createdAt: now,
+        updatedAt: now,
+        messageCount: 4,
+      },
+    ]);
+
+    const selectArg = mockUserFindUnique.mock.calls[0]?.[0]?.select?.workspaces?.select;
+    expect(selectArg).toBeDefined();
+    expect(selectArg.messages).toBeUndefined();
+    expect(selectArg.fileData).toBeUndefined();
+    expect(selectArg.firstPrompt).toBe(true);
+    expect(selectArg.messageCount).toBe(true);
+  });
+
+  it("enforces ownership in deleteProject, returns not-found when count=0, and cleans up orphaned Supabase assets", async () => {
+    const { deleteProject } = await import("@/actions/projects");
+
+    mockAuth.mockResolvedValueOnce({ userId: null });
+    expect(await deleteProject("ws_1")).toEqual({ success: false, error: "Unauthorized" });
+
+    mockAuth.mockResolvedValue({ userId: "clerk_owner" });
+    mockUserFindUnique.mockResolvedValue({ id: "db_owner" });
+
+    mockWorkspaceFindFirst.mockResolvedValueOnce(null);
+    mockWorkspaceDeleteMany.mockResolvedValueOnce({ count: 0 });
+    const notFound = await deleteProject("ws_other");
+    expect(notFound.success).toBe(false);
+    expect(notFound.error).toContain("not found");
+
+    mockWorkspaceFindFirst.mockResolvedValueOnce({
+      id: "ws_owned",
+      messages: [
+        {
+          role: "user",
+          content: "Use this mockup",
+          attachedFiles: [
+            {
+              name: "hero.webp",
+              type: "image/webp",
+              size: 1200,
+              url: "https://demo.supabase.co/storage/v1/object/public/workspace-images/db_owner/ws_owned/hero.webp",
+            },
+            {
+              name: "other_user.webp",
+              type: "image/webp",
+              size: 1200,
+              url: "https://demo.supabase.co/storage/v1/object/public/workspace-images/other_user/ws_x/evil.webp",
+            },
+          ],
+        },
+      ],
+    });
+    mockWorkspaceDeleteMany.mockResolvedValueOnce({ count: 1 });
+    mockStorageRemove.mockResolvedValueOnce({ data: [], error: null });
+
+    const ok = await deleteProject("ws_owned");
+    expect(ok).toEqual({ success: true });
+    expect(mockWorkspaceDeleteMany).toHaveBeenCalledWith({
+      where: { id: "ws_owned", userId: "db_owner" },
+    });
+    expect(mockStorageRemove).toHaveBeenCalledWith(["db_owner/ws_owned/hero.webp"]);
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/projects");
   });
 });
