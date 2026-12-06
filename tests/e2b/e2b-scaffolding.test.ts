@@ -5,34 +5,24 @@ import path from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import {
+  STANDARD_TAILWIND_CSS,
   STANDARD_VITE_CONFIG,
   SQLITE_SHIM_CODE,
   SQLITE_SHIM_CJS_CODE,
   ZEPHYRE_HMR_REPORTER_CODE,
+  mergeStandardPackageJson,
+  normalizeCssForTailwindV4,
   normalizeClientApiUrls,
   prepareBackendServerFiles,
   buildBackendSupervisorCommand,
   buildPythonSupervisorCommand,
+  requiresExtraNpmInstall,
+  stripTailwindCdnScript,
   detectStack,
 } from "@/lib/e2b";
-
-function generateIndexHtml(title: string): string {
-  return `
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${title || "Zephyre App"}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-  </head>
-  <body class="bg-black text-white">
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
-</html>
-`.trim();
-}
+import { ensureStandardFiles } from "@/lib/ai-json-parser";
+import { buildZephyreE2bTemplate } from "@/lib/e2b-template";
+import { Template } from "e2b";
 
 function generatePackageJson(userDeps: Record<string, string> = {}): string {
   return JSON.stringify(
@@ -64,8 +54,10 @@ function generatePackageJson(userDeps: Record<string, string> = {}): string {
 }
 
 describe("E2B Scaffolding & Configuration Generator", () => {
-  it("should generate vite.config.js with allowedHosts: true, polling watch, proxy for /api to port 3001, and HMR clientPort", () => {
+  it("should generate vite.config.js with allowedHosts: true, polling watch, proxy for /api to port 3001, HMR clientPort, and @tailwindcss/vite", () => {
     expect(STANDARD_VITE_CONFIG).toContain("allowedHosts: true");
+    expect(STANDARD_VITE_CONFIG).toContain("@tailwindcss/vite");
+    expect(STANDARD_VITE_CONFIG).toContain("tailwindcss()");
     expect(STANDARD_VITE_CONFIG).toContain("host: '0.0.0.0'");
     expect(STANDARD_VITE_CONFIG).toContain("port: 3000");
     expect(STANDARD_VITE_CONFIG).toContain("strictPort: true");
@@ -95,12 +87,48 @@ describe("E2B Scaffolding & Configuration Generator", () => {
     expect(pkg.scripts.dev).toContain("node server.js & vite");
   });
 
-  it("should generate index.html with Tailwind CDN and correct entry point", () => {
-    const html = generateIndexHtml("Finance Dashboard");
-    expect(html).toContain("<title>Finance Dashboard</title>");
-    expect(html).toContain('src="https://cdn.tailwindcss.com"');
-    expect(html).toContain('src="/src/main.jsx"');
-    expect(html).toContain('<div id="root"></div>');
+  it("should use bundled Tailwind v4 CSS instead of Tailwind Play CDN on new React projects", () => {
+    const { files } = ensureStandardFiles(
+      {
+        "/src/App.jsx": { code: "export default function App() { return <div />; }" },
+      },
+      {},
+      "Finance Dashboard"
+    );
+
+    expect(files["/index.html"].code).toContain("<title>Finance Dashboard</title>");
+    expect(files["/index.html"].code).not.toContain("cdn.tailwindcss.com");
+    expect(files["/index.html"].code).toContain('src="/src/main.jsx"');
+    expect(files["/src/index.css"].code).toBe(STANDARD_TAILWIND_CSS);
+    expect(files["/src/main.jsx"].code).toContain("import './index.css';");
+    const pkg = JSON.parse(files["/package.json"].code);
+    expect(pkg.devDependencies["@tailwindcss/vite"]).toBeDefined();
+    expect(pkg.devDependencies.tailwindcss).toBeDefined();
+  });
+
+  it("should migrate legacy Tailwind v3 directives and strip Play CDN unless custom tailwind.config exists", () => {
+    expect(
+      normalizeCssForTailwindV4("@tailwind base;\n@tailwind components;\n@tailwind utilities;\nbody { color: red; }")
+    ).toBe('@import "tailwindcss";\n\nbody { color: red; }\n');
+
+    expect(
+      stripTailwindCdnScript('<html><head><script src="https://cdn.tailwindcss.com"></script></head></html>')
+    ).toBe("<html><head></head></html>");
+
+    const withInlineConfig = '<head><script src="https://cdn.tailwindcss.com"></script><script>tailwind.config = {}</script></head>';
+    expect(stripTailwindCdnScript(withInlineConfig)).toBe(withInlineConfig);
+  });
+
+  it("should detect whether extra npm install can be skipped in pre-warmed base templates", () => {
+    const baseOnly = mergeStandardPackageJson(undefined, { userDeps: {}, hasServerJs: true });
+    expect(baseOnly.needsExtraInstall).toBe(false);
+
+    const withRecharts = mergeStandardPackageJson(undefined, {
+      userDeps: { recharts: "^2.15.0" },
+      hasServerJs: false,
+    });
+    expect(withRecharts.needsExtraInstall).toBe(true);
+    expect(requiresExtraNpmInstall({ dependencies: { react: "^19.0.0", express: "^4.21.2" } })).toBe(false);
   });
 
   it("should generate package.json with React 19 and user dependencies merged", () => {
@@ -272,5 +300,13 @@ describe("E2B Scaffolding & Configuration Generator", () => {
     expect(cmd).toContain("fails=$((fails + 1))");
     expect(cmd).toContain("BACKEND_CRASH_LIMIT");
     expect(cmd).toContain("delay=$((delay < 16 ? delay * 2 : 16))");
+  });
+
+  it("generates a pre-warmed Node 22 E2B template Dockerfile with /opt/zephyre-base marker", () => {
+    const dockerfile = Template.toDockerfile(buildZephyreE2bTemplate());
+    expect(dockerfile).toContain("FROM e2bdev/base");
+    expect(dockerfile).toContain("latest-v22.x");
+    expect(dockerfile).toContain("/opt/zephyre-base");
+    expect(dockerfile).toContain(".zephyre-template-v1");
   });
 });

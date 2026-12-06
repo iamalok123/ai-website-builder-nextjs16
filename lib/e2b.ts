@@ -2,10 +2,17 @@ export { sanitizeSandboxPath } from "@/lib/security";
 export { SQLITE_SHIM_CODE, SQLITE_SHIM_CJS_CODE } from "@/lib/sqlite-shim";
 export {
     detectStack,
+    PREWARMED_BASE_DEPENDENCIES,
+    PREWARMED_BASE_DEV_DEPENDENCIES,
+    STANDARD_TAILWIND_CSS,
     STANDARD_VITE_CONFIG,
     ZEPHYRE_ERROR_BRIDGE_SCRIPT,
     ZEPHYRE_INITIAL_LOADER,
     ZEPHYRE_HMR_REPORTER_CODE,
+    mergeStandardPackageJson,
+    normalizeCssForTailwindV4,
+    requiresExtraNpmInstall,
+    stripTailwindCdnScript,
     normalizeClientApiUrls,
     isCommonJsServerCode,
     prepareBackendServerFiles,

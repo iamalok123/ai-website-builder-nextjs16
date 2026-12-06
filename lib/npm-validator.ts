@@ -6,6 +6,8 @@ const BUILTIN_SAFE_PACKAGES = new Set([
     "tailwind-merge",
     "@vitejs/plugin-react",
     "vite",
+    "tailwindcss",
+    "@tailwindcss/vite",
     "express",
     "cors",
 ]);

@@ -10,7 +10,9 @@
     "build": "node ./scripts/build.mjs",
     "start": "next start -H 0.0.0.0",
     "postinstall": "prisma generate",
+    "e2b:build-template": "node ./scripts/build-e2b-template.mjs",
     "lint": "eslint",
+    "e2b:build-template": "node ./scripts/build-e2b-template.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },

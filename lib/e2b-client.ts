@@ -7,6 +7,7 @@ import {
     toSandboxRelativePath,
 } from "@/lib/workspace-paths";
 import {
+    STANDARD_TAILWIND_CSS,
     STANDARD_VITE_CONFIG,
     ZEPHYRE_ERROR_BRIDGE_SCRIPT,
     ZEPHYRE_HMR_REPORTER_CODE,
@@ -14,8 +15,11 @@ import {
     buildBackendSupervisorCommand,
     buildPythonSupervisorCommand,
     buildViteSupervisorCommand,
+    mergeStandardPackageJson,
     normalizeClientApiUrls,
+    normalizeCssForTailwindV4,
     prepareBackendServerFiles,
+    stripTailwindCdnScript,
 } from "@/lib/e2b-scripts";
 
 export const E2B_SANDBOX_TIMEOUT_MS = 5 * 60 * 1000; // 5-minute active idle window before auto-pausing to $0
@@ -119,11 +123,35 @@ export async function createE2bSandbox(
         },
     };
 
-    try {
+    const templateId = (process.env.E2B_TEMPLATE_ID ?? "zephyre-web-v1").trim();
+    const createSandboxWithFallback = async () => {
+        if (templateId) {
+            try {
+                return await Sandbox.create(templateId, createConfig);
+            } catch (tplErr: unknown) {
+                const tplMsg = tplErr instanceof Error ? tplErr.message : String(tplErr);
+                if (
+                    tplErr instanceof SandboxNotFoundError ||
+                    tplErr instanceof NotFoundError ||
+                    tplMsg.toLowerCase().includes("not found") ||
+                    tplMsg.includes("404")
+                ) {
+                    console.warn(
+                        `[E2B] Pre-warmed template "${templateId}" not found, falling back to default base image.`
+                    );
+                    return await Sandbox.create(createConfig);
+                }
+                throw tplErr;
+            }
+        }
         return await Sandbox.create(createConfig);
+    };
+
+    try {
+        return await createSandboxWithFallback();
     } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
-        // If 20 concurrent limit or rate limit exceeded, proactively prune stale sandboxes and retry
+        // If concurrent limit or rate limit exceeded, proactively prune stale sandboxes and retry
         if (
             msg.includes("Rate limit exceeded") ||
             msg.includes("maximum number of concurrent") ||
@@ -134,7 +162,7 @@ export async function createE2bSandbox(
             );
             await pruneStaleSandboxes(6, ownerId);
             await new Promise((res) => setTimeout(res, 500));
-            return await Sandbox.create(createConfig);
+            return await createSandboxWithFallback();
         }
         throw err;
     }
@@ -265,7 +293,7 @@ export async function writeFilesToSandbox(
     sandbox: Sandbox,
     fileData: FileData,
     baseDir = "/home/user/app"
-): Promise<{ stack: "python" | "react-node" }> {
+): Promise<{ stack: "python" | "react-node"; needsNpmInstall: boolean }> {
     const rawFiles = fileData.files ?? {};
     const stack = detectWorkspaceStack(rawFiles);
 
@@ -292,6 +320,8 @@ export async function writeFilesToSandbox(
         normalizedFiles[cleanPath] = code;
     }
 
+    let needsNpmInstall = true;
+
     if (stack === "react-node") {
         let hasViteConfig = false;
         for (const [key, code] of Object.entries(normalizedFiles)) {
@@ -301,7 +331,8 @@ export async function writeFilesToSandbox(
                     !code.includes("allowedHosts: true") ||
                     !code.includes("usePolling") ||
                     !code.includes("clientPort: 443") ||
-                    !code.includes("database.json")
+                    !code.includes("database.json") ||
+                    !code.includes("@tailwindcss/vite")
                 ) {
                     normalizedFiles[key] = STANDARD_VITE_CONFIG;
                 }
@@ -320,7 +351,6 @@ export async function writeFilesToSandbox(
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${fileData.title || "Zephyre App"}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
     ${ZEPHYRE_ERROR_BRIDGE_SCRIPT}
   </head>
   <body class="bg-black text-white">
@@ -333,6 +363,7 @@ export async function writeFilesToSandbox(
 `.trim();
             normalizedFiles["index.html"] = indexHtml;
         } else {
+            indexHtml = stripTailwindCdnScript(indexHtml);
             if (indexHtml.includes('id="zephyre-error-bridge"')) {
                 indexHtml = indexHtml.replace(/<script id="zephyre-error-bridge">[\s\S]*?<\/script>/, ZEPHYRE_ERROR_BRIDGE_SCRIPT);
             } else if (indexHtml.includes("</head>")) {
@@ -350,14 +381,24 @@ export async function writeFilesToSandbox(
         }
         delete normalizedFiles["public/index.html"];
 
-        const hasCss = Boolean(
-            normalizedFiles["src/index.css"] ||
-            normalizedFiles["index.css"] ||
-            normalizedFiles["src/App.css"] ||
-            normalizedFiles["App.css"]
-        );
-        const cssImport = hasCss
-            ? (normalizedFiles["src/index.css"] ? "import './index.css';\n" : (normalizedFiles["index.css"] ? "import '../index.css';\n" : ""))
+        if (normalizedFiles["src/index.css"]) {
+            normalizedFiles["src/index.css"] = normalizeCssForTailwindV4(normalizedFiles["src/index.css"]);
+        } else if (normalizedFiles["index.css"]) {
+            normalizedFiles["index.css"] = normalizeCssForTailwindV4(normalizedFiles["index.css"]);
+        } else if (!normalizedFiles["src/App.css"] && !normalizedFiles["App.css"]) {
+            normalizedFiles["src/index.css"] = STANDARD_TAILWIND_CSS;
+        } else if (normalizedFiles["src/App.css"] && !/@tailwind|tailwindcss/.test(normalizedFiles["src/App.css"])) {
+            normalizedFiles["src/App.css"] = normalizeCssForTailwindV4(normalizedFiles["src/App.css"]);
+        }
+
+        const cssImport = normalizedFiles["src/index.css"]
+            ? "import './index.css';\n"
+            : normalizedFiles["index.css"]
+            ? "import '../index.css';\n"
+            : normalizedFiles["src/App.css"]
+            ? "import './App.css';\n"
+            : normalizedFiles["App.css"]
+            ? "import '../App.css';\n"
             : "";
 
         normalizedFiles["src/main.jsx"] = `
@@ -388,83 +429,14 @@ if (rootElement) {
             Object.assign(normalizedFiles, prepared.files);
         }
 
-        const rawPkgCode = normalizedFiles["package.json"];
-        const hasServerJs = Boolean(normalizedFiles["server.js"]);
-        const serverEntry = isCjsBackend ? "server.cjs" : "server.js";
-        const backendDeps: Record<string, string> = hasServerJs
-            ? { express: "^4.21.2", cors: "^2.8.5" }
-            : {};
-        const devScript = hasServerJs
-            ? `PORT=3001 node ${serverEntry} & vite --host 0.0.0.0 --port 3000`
-            : "vite --host 0.0.0.0 --port 3000";
-
-        let packageJson: {
-            name?: string;
-            version?: string;
-            type?: string;
-            scripts?: Record<string, string>;
-            dependencies?: Record<string, string>;
-            devDependencies?: Record<string, string>;
-        } | null = null;
-
-        if (rawPkgCode) {
-            try {
-                packageJson = JSON.parse(rawPkgCode);
-            } catch {
-                packageJson = null;
-            }
-        }
-
-        const userDeps = fileData.dependencies ?? {};
-        if (!packageJson) {
-            packageJson = {
-                name: "zephyre-app",
-                version: "1.0.0",
-                type: "module",
-                scripts: {
-                    dev: devScript,
-                    build: "vite build",
-                    start: `node ${serverEntry}`,
-                },
-                dependencies: {
-                    react: "^19.0.0",
-                    "react-dom": "^19.0.0",
-                    "lucide-react": "^1.16.0",
-                    clsx: "^2.1.1",
-                    "tailwind-merge": "^3.0.0",
-                    ...backendDeps,
-                    ...userDeps,
-                },
-                devDependencies: {
-                    "@vitejs/plugin-react": "^4.3.4",
-                    vite: "^6.0.0",
-                },
-            };
-        } else {
-            packageJson.type = "module";
-            packageJson.scripts = packageJson.scripts || {};
-            packageJson.scripts.dev = devScript;
-            if (hasServerJs) {
-                packageJson.scripts.start = `node ${serverEntry}`;
-            }
-            packageJson.dependencies = {
-                react: "^19.0.0",
-                "react-dom": "^19.0.0",
-                "lucide-react": "^1.16.0",
-                clsx: "^2.1.1",
-                "tailwind-merge": "^3.0.0",
-                ...backendDeps,
-                ...(packageJson.dependencies || {}),
-                ...userDeps,
-            };
-            packageJson.devDependencies = {
-                "@vitejs/plugin-react": "^4.3.4",
-                vite: "^6.0.0",
-                ...(packageJson.devDependencies || {}),
-            };
-        }
-
-        normalizedFiles["package.json"] = JSON.stringify(packageJson, null, 2);
+        const pkgResult = mergeStandardPackageJson(normalizedFiles["package.json"], {
+            userDeps: fileData.dependencies ?? {},
+            hasServerJs: Boolean(normalizedFiles["server.js"]),
+            isCjsBackend,
+            ensureTailwindDevDeps: true,
+        });
+        normalizedFiles["package.json"] = pkgResult.jsonText || "{}";
+        needsNpmInstall = pkgResult.needsExtraInstall;
     }
 
     await sandbox.commands.run(`mkdir -p ${baseDir}/src ${baseDir}/components ${baseDir}/public`);
@@ -493,15 +465,20 @@ if (rootElement) {
     );
     await Promise.all(writePromises);
 
-    return { stack };
+    return { stack, needsNpmInstall };
 }
 
 /**
- * Ensures sufficient Linux swap space (1024MB) is active inside the sandbox container.
+ * Ensures sufficient Linux swap space (1024MB) is active inside vanilla fallback containers,
+ * skipping automatically on pre-warmed 1GB+ containers.
  */
 export async function ensureSandboxSwap(sandbox: Sandbox): Promise<void> {
     try {
         await sandbox.commands.run(`
+            mem_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
+            if [ -f /opt/zephyre-base/.zephyre-template-v1 ] || [ "$mem_kb" -ge 900000 ]; then
+                exit 0
+            fi
             if [ ! -f /swapfile ]; then
                 sudo fallocate -l 1024M /swapfile 2>/dev/null || sudo dd if=/dev/zero of=/swapfile bs=1M count=1024
                 sudo chmod 600 /swapfile
@@ -515,26 +492,29 @@ export async function ensureSandboxSwap(sandbox: Sandbox): Promise<void> {
 }
 
 /**
- * Boots the dev server or application in the background, waits for port readiness,
- * and returns the live preview URL along with traffic token details.
+ * Boots the dev server or application in the background, hardlinking pre-warmed
+ * base packages when available so standard projects boot without cold `npm install`.
  */
 export async function startSandboxApp(
     sandbox: Sandbox,
     stack: "python" | "react-node",
-    baseDir = "/home/user/app"
+    baseDir = "/home/user/app",
+    options?: { needsNpmInstall?: boolean }
 ): Promise<{ previewUrl: string; trafficAccessToken?: string; isPublic: boolean }> {
     await ensureSandboxSwap(sandbox);
 
     if (stack === "python") {
         await sandbox.commands.run(
-            `cd ${baseDir} && if [ -f requirements.txt ]; then pip install -q -r requirements.txt > /tmp/pip-install.log 2>&1 || true; fi`
+            `cd ${baseDir} && if [ -f /opt/zephyre-base/.zephyre-template-v1 ] && [ ! -s requirements.txt ]; then exit 0; fi; if [ -f requirements.txt ]; then pip install -q -r requirements.txt > /tmp/pip-install.log 2>&1 || true; fi`
         );
         await sandbox.commands.run(buildPythonSupervisorCommand(baseDir));
     } else {
-        const installResult = await sandbox.commands.run(
-            `cd ${baseDir} && (npm install --no-audit --no-fund --legacy-peer-deps > /tmp/npm-install.log 2>&1 || npm install --no-audit --no-fund --force >> /tmp/npm-install.log 2>&1 || echo "NPM_INSTALL_FAILED")`,
-            { timeoutMs: 120_000 }
-        );
+        const needsExtraInstall = options?.needsNpmInstall !== false;
+        const installCmd = needsExtraInstall
+            ? `cd ${baseDir} && if [ -d /opt/zephyre-base/node_modules ] && [ ! -d ${baseDir}/node_modules ]; then (cp -al /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || cp -a /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || true); fi && (npm install --prefer-offline --no-audit --no-fund --legacy-peer-deps > /tmp/npm-install.log 2>&1 || npm install --no-audit --no-fund --force >> /tmp/npm-install.log 2>&1 || echo "NPM_INSTALL_FAILED")`
+            : `cd ${baseDir} && if [ -d /opt/zephyre-base/node_modules ]; then rm -rf ${baseDir}/node_modules && (cp -al /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || cp -a /opt/zephyre-base/node_modules ${baseDir}/node_modules); else (npm install --no-audit --no-fund --legacy-peer-deps > /tmp/npm-install.log 2>&1 || npm install --no-audit --no-fund --force >> /tmp/npm-install.log 2>&1 || echo "NPM_INSTALL_FAILED"); fi`;
+
+        const installResult = await sandbox.commands.run(installCmd, { timeoutMs: 120_000 });
         if (installResult.stdout.includes("NPM_INSTALL_FAILED")) {
             const installLog = await sandbox.commands
                 .run("tail -n 30 /tmp/npm-install.log 2>&1 || true")

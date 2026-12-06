@@ -1,6 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { Sandbox } from "e2b";
-import { detectStack, getE2bApiKey, E2B_SANDBOX_TIMEOUT_MS, pruneStaleSandboxes } from "@/lib/e2b";
+import { Sandbox, SandboxNotFoundError } from "e2b";
+import {
+  detectStack,
+  getE2bApiKey,
+  E2B_SANDBOX_TIMEOUT_MS,
+  pruneStaleSandboxes,
+  createE2bSandbox,
+  startSandboxApp,
+} from "@/lib/e2b";
 
 describe("E2B Sandbox Configuration & Stack Detection", () => {
   const originalEnv = process.env;
@@ -99,6 +106,57 @@ describe("E2B Sandbox Configuration & Stack Detection", () => {
       expect(killedIds).toContain("sb_other_stale");
       expect(killedIds).not.toContain("sb_other_fresh_1");
       expect(killedIds).not.toContain("sb_other_fresh_2");
+    });
+  });
+
+  describe("createE2bSandbox & startSandboxApp template optimization", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("passes configured E2B_TEMPLATE_ID to Sandbox.create and falls back gracefully if template is missing", async () => {
+      process.env.E2B_SANDBOX_API_KEY = "e2b_test_valid_key_12345";
+      process.env.E2B_TEMPLATE_ID = "zephyre-web-v1";
+
+      const createSpy = vi
+        .spyOn(Sandbox, "create")
+        .mockRejectedValueOnce(new SandboxNotFoundError("Template not found"))
+        .mockResolvedValueOnce({ sandboxId: "sb_fallback" } as unknown as Sandbox);
+
+      const sandbox = await createE2bSandbox(300_000, "owner_1");
+      expect(sandbox.sandboxId).toBe("sb_fallback");
+      expect(createSpy).toHaveBeenNthCalledWith(
+        1,
+        "zephyre-web-v1",
+        expect.objectContaining({ timeoutMs: 300_000 })
+      );
+      expect(createSpy).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ timeoutMs: 300_000 })
+      );
+    });
+
+    it("hardlinks pre-warmed /opt/zephyre-base/node_modules instead of cold npm install when needsNpmInstall is false", async () => {
+      const commandsRun: string[] = [];
+      const fakeSandbox = {
+        sandboxId: "sb_prewarmed",
+        trafficAccessToken: undefined,
+        getHost: () => "3000-sb_prewarmed.e2b.app",
+        commands: {
+          run: vi.fn(async (cmd: string) => {
+            commandsRun.push(cmd);
+            return { stdout: "OK", stderr: "", exitCode: 0 };
+          }),
+        },
+      } as unknown as Sandbox;
+
+      const res = await startSandboxApp(fakeSandbox, "react-node", "/home/user/app", {
+        needsNpmInstall: false,
+      });
+
+      expect(res.previewUrl).toBe("https://3000-sb_prewarmed.e2b.app");
+      const installCmd = commandsRun.find((c) => c.includes("/opt/zephyre-base/node_modules"));
+      expect(installCmd).toContain("cp -al /opt/zephyre-base/node_modules /home/user/app/node_modules");
     });
   });
 });

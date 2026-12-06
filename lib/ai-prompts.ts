@@ -89,7 +89,8 @@ CRITICAL ARCHITECTURAL CONVENTIONS & CONTEXT-AWARE INTELLIGENCE:
   }
 }
    - Never import non-existent files. All relative imports must correspond to files in "files" or existing project files.
-   - Pre-installed packages: react, react-dom, tailwindcss, express, cors, clsx, tailwind-merge, lucide-react. Do not list them in dependencies.
+   - Pre-installed packages: react, react-dom, tailwindcss, @tailwindcss/vite, express, cors, clsx, tailwind-merge, lucide-react. Do not list them in dependencies.
+   - Tailwind CSS v4: Put Tailwind styling in /src/index.css using @import "tailwindcss"; (and import './index.css' in main entry if customized). Never add <script src="https://cdn.tailwindcss.com"></script> to React index.html.
    - React 19 compatibility: Do not use outdated React 18 packages that conflict with React 19 peer dependencies.
    - Defensive programming: Use optional chaining (data?.items?.map(...)) to prevent runtime null crashes. Always test that all opened JSX tags are properly closed.`;
 

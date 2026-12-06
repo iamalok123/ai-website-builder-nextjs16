@@ -1,6 +1,252 @@
 import { SQLITE_SHIM_CODE, SQLITE_SHIM_CJS_CODE } from "@/lib/sqlite-shim";
 import { detectWorkspaceStack } from "@/lib/workspace-paths";
 
+export const PREWARMED_BASE_DEPENDENCIES: Record<string, string> = {
+    react: "^19.0.0",
+    "react-dom": "^19.0.0",
+    "lucide-react": "^1.16.0",
+    clsx: "^2.1.1",
+    "tailwind-merge": "^3.0.0",
+    express: "^4.21.2",
+    cors: "^2.8.5",
+};
+
+export const PREWARMED_BASE_DEV_DEPENDENCIES: Record<string, string> = {
+    "@tailwindcss/vite": "^4.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    tailwindcss: "^4.0.0",
+    vite: "^6.0.0",
+};
+
+const ALL_PREWARMED_PACKAGES = new Set([
+    ...Object.keys(PREWARMED_BASE_DEPENDENCIES),
+    ...Object.keys(PREWARMED_BASE_DEV_DEPENDENCIES),
+]);
+
+export const STANDARD_TAILWIND_CSS = '@import "tailwindcss";\n';
+
+/**
+ * Normalizes Tailwind CSS v3 directives (`@tailwind base/components/utilities`)
+ * into Tailwind CSS v4 (`@import "tailwindcss";`) and ensures `@import "tailwindcss"` is present.
+ */
+export function normalizeCssForTailwindV4(rawCss: string): string {
+    const trimmed = rawCss.trim();
+    if (!trimmed) return STANDARD_TAILWIND_CSS;
+
+    let normalized = rawCss
+        .replace(/@tailwind\s+(?:base|components|utilities)\s*;?\s*\n?/g, "")
+        .trim();
+
+    if (!/@import\s+["']tailwindcss["']/.test(normalized)) {
+        normalized = normalized
+            ? `${STANDARD_TAILWIND_CSS}\n${normalized}\n`
+            : STANDARD_TAILWIND_CSS;
+    } else if (!normalized.endsWith("\n")) {
+        normalized += "\n";
+    }
+
+    return normalized;
+}
+
+/**
+ * Checks whether a package.json uses only dependencies already pre-installed in
+ * the custom E2B base template, allowing instant `npm install` bypass.
+ */
+export function requiresExtraNpmInstall(pkg: {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+}): boolean {
+    const allDeps = {
+        ...(pkg.dependencies ?? {}),
+        ...(pkg.devDependencies ?? {}),
+    };
+    return Object.keys(allDeps).some((pkgName) => !ALL_PREWARMED_PACKAGES.has(pkgName.trim()));
+}
+
+/**
+ * Merges core React/Vite/Tailwind v4 defaults, optional Express backend packages,
+ * and AI-requested dependencies into a valid `package.json` structure.
+ */
+export function mergeStandardPackageJson(
+    rawPkgCode: string | undefined,
+    opts: {
+        userDeps: Record<string, string>;
+        hasServerJs: boolean;
+        isCjsBackend?: boolean;
+        ensureTailwindDevDeps?: boolean;
+        preserveMalformed?: boolean;
+    }
+): {
+    jsonText: string | undefined;
+    dependencies: Record<string, string>;
+    needsExtraInstall: boolean;
+    changed: boolean;
+} {
+    const serverEntry = opts.isCjsBackend ? "server.cjs" : "server.js";
+    const backendDeps: Record<string, string> = opts.hasServerJs
+        ? { express: "^4.21.2", cors: "^2.8.5" }
+        : {};
+    const devScript = opts.hasServerJs
+        ? `PORT=3001 node ${serverEntry} & vite --host 0.0.0.0 --port 3000`
+        : "vite --host 0.0.0.0 --port 3000";
+
+    const coreDeps: Record<string, string> = {
+        react: "^19.0.0",
+        "react-dom": "^19.0.0",
+        "lucide-react": "^1.16.0",
+        clsx: "^2.1.1",
+        "tailwind-merge": "^3.0.0",
+    };
+
+    const defaultDevDeps: Record<string, string> = {
+        "@tailwindcss/vite": "^4.0.0",
+        "@vitejs/plugin-react": "^4.3.4",
+        tailwindcss: "^4.0.0",
+        vite: "^6.0.0",
+    };
+
+    if (!rawPkgCode) {
+        const mergedDeps = {
+            ...coreDeps,
+            ...backendDeps,
+            ...opts.userDeps,
+        };
+        const freshPkg = {
+            name: "zephyre-app",
+            version: "1.0.0",
+            type: "module",
+            scripts: {
+                dev: devScript,
+                build: "vite build",
+                ...(opts.hasServerJs ? { start: `node ${serverEntry}` } : {}),
+            },
+            dependencies: mergedDeps,
+            devDependencies: defaultDevDeps,
+        };
+        return {
+            jsonText: JSON.stringify(freshPkg, null, 2),
+            dependencies: mergedDeps,
+            needsExtraInstall: requiresExtraNpmInstall(freshPkg),
+            changed: true,
+        };
+    }
+
+    let parsed: {
+        name?: string;
+        version?: string;
+        type?: string;
+        scripts?: Record<string, string>;
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+    } | null = null;
+
+    try {
+        const p = JSON.parse(rawPkgCode);
+        if (p && typeof p === "object" && !Array.isArray(p)) {
+            parsed = p;
+        }
+    } catch {
+        parsed = null;
+    }
+
+    if (!parsed) {
+        if (opts.preserveMalformed) {
+            return {
+                jsonText: rawPkgCode,
+                dependencies: { ...opts.userDeps },
+                needsExtraInstall: true,
+                changed: false,
+            };
+        }
+        return mergeStandardPackageJson(undefined, opts);
+    }
+
+    const currentDeps =
+        parsed.dependencies && typeof parsed.dependencies === "object" ? parsed.dependencies : {};
+    const currentDevDeps =
+        parsed.devDependencies && typeof parsed.devDependencies === "object"
+            ? parsed.devDependencies
+            : {};
+    const nextDeps: Record<string, string> = {
+        ...coreDeps,
+        ...currentDeps,
+        ...backendDeps,
+        ...opts.userDeps,
+    };
+    const nextDevDeps: Record<string, string> = opts.ensureTailwindDevDeps
+        ? { ...defaultDevDeps, ...currentDevDeps }
+        : {
+              "@vitejs/plugin-react": "^4.3.4",
+              vite: "^6.0.0",
+              ...currentDevDeps,
+          };
+
+    const depsChanged = Object.keys(nextDeps).some((k) => currentDeps[k] !== nextDeps[k]);
+    const devDepsChanged = Boolean(
+        opts.ensureTailwindDevDeps &&
+            (!currentDevDeps["tailwindcss"] || !currentDevDeps["@tailwindcss/vite"])
+    );
+    const scriptsObj =
+        parsed.scripts && typeof parsed.scripts === "object" ? parsed.scripts : {};
+    const needsBackendDev =
+        opts.hasServerJs && (!scriptsObj.dev || !scriptsObj.dev.includes("server."));
+    const needsTypeModule = parsed.type !== "module";
+
+    if (!depsChanged && !devDepsChanged && !needsBackendDev && !needsTypeModule) {
+        return {
+            jsonText: rawPkgCode,
+            dependencies: nextDeps,
+            needsExtraInstall: requiresExtraNpmInstall({
+                dependencies: currentDeps,
+                devDependencies: currentDevDeps,
+            }),
+            changed: false,
+        };
+    }
+
+    const updatedPkg = {
+        ...parsed,
+        name: parsed.name || "zephyre-app",
+        version: parsed.version || "1.0.0",
+        type: "module",
+        scripts: {
+            ...scriptsObj,
+            dev: needsBackendDev ? devScript : scriptsObj.dev || devScript,
+            build: scriptsObj.build || "vite build",
+            ...(opts.hasServerJs
+                ? { start: scriptsObj.start || `node ${serverEntry}` }
+                : scriptsObj.start
+                ? { start: scriptsObj.start }
+                : {}),
+        },
+        dependencies: nextDeps,
+        devDependencies: opts.ensureTailwindDevDeps
+            ? nextDevDeps
+            : { ...defaultDevDeps, ...currentDevDeps },
+    };
+
+    return {
+        jsonText: JSON.stringify(updatedPkg, null, 2),
+        dependencies: nextDeps,
+        needsExtraInstall: requiresExtraNpmInstall(updatedPkg),
+        changed: true,
+    };
+}
+
+/**
+ * Strips legacy Tailwind Play CDN script tags from React Vite `index.html` when
+ * no inline `tailwind.config` customization requires runtime Play CDN compatibility.
+ */
+export function stripTailwindCdnScript(html: string): string {
+    if (!html || /tailwind\.config\s*=/.test(html)) {
+        return html;
+    }
+    return html.replace(
+        /[ \t]*<script[^>]*\bsrc=["']https?:\/\/cdn\.tailwindcss\.com[^"']*["'][^>]*>\s*<\/script>\s*\n?/gi,
+        ""
+    );
+}
+
 /**
  * Detects whether the project stack is Python or standard Node/React.
  */
@@ -11,9 +257,10 @@ export function detectStack(files: Record<string, { code: string }>): "python" |
 export const STANDARD_VITE_CONFIG = `
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   server: {
     host: '0.0.0.0',
     port: 3000,

@@ -1,6 +1,13 @@
 import * as babelParser from "@babel/parser";
 import { jsonrepair } from "jsonrepair";
-import { STANDARD_VITE_CONFIG, ZEPHYRE_ERROR_BRIDGE_SCRIPT } from "./e2b";
+import {
+    STANDARD_TAILWIND_CSS,
+    STANDARD_VITE_CONFIG,
+    ZEPHYRE_ERROR_BRIDGE_SCRIPT,
+    mergeStandardPackageJson,
+    normalizeCssForTailwindV4,
+    stripTailwindCdnScript,
+} from "./e2b-scripts";
 import { canonicalizeWorkspacePath } from "./workspace-paths";
 
 export interface FilePatch {
@@ -1149,7 +1156,7 @@ export function ensureStandardFiles(
         return { files: updatedFiles, dependencies };
     }
 
-    // Ensure root index.html with Error Bridge attached
+    // Ensure root index.html with Error Bridge attached (bundled Tailwind v4 replaces Play CDN)
     if (!updatedFiles["/index.html"]) {
         updatedFiles["/index.html"] = {
             code: `<!DOCTYPE html>
@@ -1158,7 +1165,6 @@ export function ensureStandardFiles(
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${title || "Zephyre App"}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
     ${ZEPHYRE_ERROR_BRIDGE_SCRIPT}
   </head>
   <body class="bg-black text-white">
@@ -1167,24 +1173,40 @@ export function ensureStandardFiles(
   </body>
 </html>`,
         };
-    } else if (!updatedFiles["/index.html"].code.includes('id="zephyre-error-bridge"')) {
-        let code = updatedFiles["/index.html"].code;
-        if (code.includes("</head>")) {
-            code = code.replace("</head>", `${ZEPHYRE_ERROR_BRIDGE_SCRIPT}\n</head>`);
-        } else {
-            code = `${ZEPHYRE_ERROR_BRIDGE_SCRIPT}\n${code}`;
+    } else {
+        let code = stripTailwindCdnScript(updatedFiles["/index.html"].code);
+        if (!code.includes('id="zephyre-error-bridge"')) {
+            if (code.includes("</head>")) {
+                code = code.replace("</head>", `${ZEPHYRE_ERROR_BRIDGE_SCRIPT}\n</head>`);
+            } else {
+                code = `${ZEPHYRE_ERROR_BRIDGE_SCRIPT}\n${code}`;
+            }
         }
         updatedFiles["/index.html"] = { code };
     }
 
-    // Ensure root vite.config.js with allowedHosts: true, polling, and HMR
+    // Ensure /src/index.css exists and uses Tailwind CSS v4 `@import "tailwindcss";`
+    if (updatedFiles["/src/index.css"]) {
+        updatedFiles["/src/index.css"] = {
+            code: normalizeCssForTailwindV4(updatedFiles["/src/index.css"].code),
+        };
+    } else if (updatedFiles["/index.css"]) {
+        updatedFiles["/index.css"] = {
+            code: normalizeCssForTailwindV4(updatedFiles["/index.css"].code),
+        };
+    } else if (!updatedFiles["/src/App.css"] && !updatedFiles["/App.css"]) {
+        updatedFiles["/src/index.css"] = { code: STANDARD_TAILWIND_CSS };
+    }
+
+    // Ensure root vite.config.js with allowedHosts: true, polling, @tailwindcss/vite, and HMR
     const viteKey = Object.keys(updatedFiles).find(
         (k) => k === "/vite.config.js" || k === "/vite.config.ts"
     );
     if (
         !viteKey ||
         !updatedFiles[viteKey].code.includes("allowedHosts: true") ||
-        !updatedFiles[viteKey].code.includes("usePolling")
+        !updatedFiles[viteKey].code.includes("usePolling") ||
+        !updatedFiles[viteKey].code.includes("@tailwindcss/vite")
     ) {
         updatedFiles["/vite.config.js"] = {
             code: STANDARD_VITE_CONFIG,
@@ -1206,13 +1228,22 @@ export function ensureStandardFiles(
         };
     }
 
-    // Ensure /src/main.jsx entry point exists
+    // Ensure /src/main.jsx entry point exists and imports CSS cleanly
+    const cssImportLine = updatedFiles["/src/index.css"]
+        ? "import './index.css';\n"
+        : updatedFiles["/index.css"]
+        ? "import '../index.css';\n"
+        : updatedFiles["/src/App.css"]
+        ? "import './App.css';\n"
+        : updatedFiles["/App.css"]
+        ? "import '../App.css';\n"
+        : "";
     if (!updatedFiles["/src/main.jsx"]) {
         updatedFiles["/src/main.jsx"] = {
             code: `import React, { StrictMode } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
-
+${cssImportLine}
 // Live mount handshake for Zephyre IDE
 if (typeof window !== 'undefined') {
   window.__zephyre_mounted = true;
@@ -1231,6 +1262,10 @@ if (rootElement) {
     </StrictMode>
   );
 }`,
+        };
+    } else if (cssImportLine && !/['"][^'"]*\.css['"]/.test(updatedFiles["/src/main.jsx"].code)) {
+        updatedFiles["/src/main.jsx"] = {
+            code: `${cssImportLine}${updatedFiles["/src/main.jsx"].code}`,
         };
     }
 
@@ -1258,102 +1293,15 @@ export default function App() {
     }
 
     // Ensure package.json exists and stays synchronized with newly added dependencies
-    const backendDeps: Record<string, string> = hasServerJs ? { express: "^4.21.2", cors: "^2.8.5" } : {};
-    const devScript = hasServerJs
-        ? "PORT=3001 node server.js & vite --host 0.0.0.0 --port 3000"
-        : "vite --host 0.0.0.0 --port 3000";
-
-    const coreDeps: Record<string, string> = {
-        react: "^19.0.0",
-        "react-dom": "^19.0.0",
-        "lucide-react": "^1.16.0",
-        clsx: "^2.1.1",
-        "tailwind-merge": "^3.0.0",
-    };
-
-    let syncedDeps: Record<string, string> = { ...dependencies };
-
-    if (!updatedFiles["/package.json"]) {
-        const mergedPackageDeps = {
-            ...coreDeps,
-            ...backendDeps,
-            ...dependencies,
-        };
-        syncedDeps = { ...mergedPackageDeps };
-        updatedFiles["/package.json"] = {
-            code: JSON.stringify(
-                {
-                    name: "zephyre-app",
-                    version: "1.0.0",
-                    type: "module",
-                    scripts: {
-                        dev: devScript,
-                        build: "vite build",
-                        start: "node server.js",
-                    },
-                    dependencies: mergedPackageDeps,
-                    devDependencies: {
-                        "@vitejs/plugin-react": "^4.3.4",
-                        vite: "^6.0.0",
-                    },
-                },
-                null,
-                2
-            ),
-        };
-    } else {
-        try {
-            const existingPkg = JSON.parse(updatedFiles["/package.json"].code) as {
-                type?: string;
-                scripts?: Record<string, string>;
-                dependencies?: Record<string, string>;
-                devDependencies?: Record<string, string>;
-            };
-            if (existingPkg && typeof existingPkg === "object" && !Array.isArray(existingPkg)) {
-                const currentPkgDeps =
-                    existingPkg.dependencies && typeof existingPkg.dependencies === "object"
-                        ? existingPkg.dependencies
-                        : {};
-                const requiredAdditions: Record<string, string> = {
-                    ...backendDeps,
-                    ...dependencies,
-                };
-                const nextPkgDeps: Record<string, string> = {
-                    ...coreDeps,
-                    ...currentPkgDeps,
-                    ...requiredAdditions,
-                };
-
-                const depsChanged = Object.keys(nextPkgDeps).some(
-                    (key) => currentPkgDeps[key] !== nextPkgDeps[key]
-                );
-                const scriptsObj =
-                    existingPkg.scripts && typeof existingPkg.scripts === "object"
-                        ? existingPkg.scripts
-                        : {};
-                const needsBackendDevScript =
-                    hasServerJs && (!scriptsObj.dev || !scriptsObj.dev.includes("server."));
-                const needsTypeModule = existingPkg.type !== "module";
-
-                if (depsChanged || needsBackendDevScript || needsTypeModule) {
-                    existingPkg.type = "module";
-                    existingPkg.scripts = {
-                        ...scriptsObj,
-                        dev: needsBackendDevScript ? devScript : (scriptsObj.dev || devScript),
-                        build: scriptsObj.build || "vite build",
-                        ...(hasServerJs ? { start: scriptsObj.start || "node server.js" } : {}),
-                    };
-                    existingPkg.dependencies = nextPkgDeps;
-                    updatedFiles["/package.json"] = {
-                        code: JSON.stringify(existingPkg, null, 2),
-                    };
-                }
-                syncedDeps = { ...nextPkgDeps };
-            }
-        } catch {
-            // Leave malformed package.json untouched so validateProjectSyntax flags and repairs it
-        }
+    const pkgMerge = mergeStandardPackageJson(updatedFiles["/package.json"]?.code, {
+        userDeps: dependencies,
+        hasServerJs,
+        preserveMalformed: true,
+    });
+    if (pkgMerge.changed && pkgMerge.jsonText !== undefined) {
+        updatedFiles["/package.json"] = { code: pkgMerge.jsonText };
     }
+    const syncedDeps: Record<string, string> = pkgMerge.dependencies;
 
     // 1. Repair truncated code in all JS/JSX files
     for (const [path, fileObj] of Object.entries(updatedFiles)) {

@@ -158,10 +158,15 @@ export async function POST(req: NextRequest) {
             const sandbox = await createE2bSandbox(E2B_SANDBOX_TIMEOUT_MS, userId);
 
             // Write project files to the container filesystem
-            const { stack } = await writeFilesToSandbox(sandbox, fileData);
+            const { stack, needsNpmInstall } = await writeFilesToSandbox(sandbox, fileData);
 
             // Start dev server and get exposed public URL
-            const { previewUrl, trafficAccessToken, isPublic } = await startSandboxApp(sandbox, stack);
+            const { previewUrl, trafficAccessToken, isPublic } = await startSandboxApp(
+                sandbox,
+                stack,
+                "/home/user/app",
+                { needsNpmInstall }
+            );
 
             if (ownedWorkspace) {
                 await db.workspace
@@ -265,7 +270,8 @@ export async function POST(req: NextRequest) {
                     if (
                         !codeToWrite.includes("allowedHosts: true") ||
                         !codeToWrite.includes("usePolling") ||
-                        !codeToWrite.includes("database.json")
+                        !codeToWrite.includes("database.json") ||
+                        !codeToWrite.includes("@tailwindcss/vite")
                     ) {
                         codeToWrite = STANDARD_VITE_CONFIG;
                     }
