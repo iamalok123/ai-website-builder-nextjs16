@@ -182,11 +182,12 @@ export function formatDesignSpecForPrompt(spec: DesignSpec): string {
     const cssSnippet = `@import "tailwindcss";
 
 :root {
-  --bg: ${palette.bg};
-  --surface: ${palette.surface};
-  --surface-elevated: ${palette.surfaceElevated || palette.surface};
-  --ink: ${palette.ink};
-  --muted: ${palette.muted};
+  --background: ${palette.bg};
+  --foreground: ${palette.ink};
+  --card: ${palette.surface};
+  --card-foreground: ${palette.ink};
+  --muted: ${palette.surfaceElevated || palette.surface};
+  --muted-foreground: ${palette.muted};
   --accent: ${palette.accent};
   --accent-foreground: ${palette.accentForeground || "#ffffff"};
   --border: ${palette.border};
@@ -197,13 +198,20 @@ export function formatDesignSpecForPrompt(spec: DesignSpec): string {
 @theme inline {
   --font-display: var(--font-display);
   --font-sans: var(--font-sans);
-  --color-background: var(--bg);
-  --color-foreground: var(--ink);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
 }
 
 body {
-  background-color: var(--bg);
-  color: var(--ink);
+  background-color: var(--background);
+  color: var(--foreground);
   font-family: var(--font-sans);
 }`;
 

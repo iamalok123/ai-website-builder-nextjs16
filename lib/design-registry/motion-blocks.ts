@@ -37,16 +37,16 @@ export function BentoCard({
   return (
     <div
       className={cn(
-        "group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6 transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--accent)]/40",
+        "group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-border bg-card p-5 sm:p-6 transition-all duration-200 hover:-translate-y-0.5 hover:border-accent/40",
         span,
         className
       )}
     >
       <div className="min-w-0">
         {(icon || eyebrow) && (
-          <div className="mb-3 flex items-center gap-2.5 text-xs font-medium text-[var(--accent)]">
+          <div className="mb-3 flex items-center gap-2.5 text-xs font-medium text-accent">
             {icon && (
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)]/12 text-[var(--accent)]">
+              <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent/12 text-accent">
                 {icon}
               </span>
             )}
@@ -54,12 +54,12 @@ export function BentoCard({
           </div>
         )}
         {title && (
-          <h3 className="text-base sm:text-lg font-semibold tracking-tight text-[var(--ink)]">
+          <h3 className="text-base sm:text-lg font-semibold tracking-tight text-foreground">
             {title}
           </h3>
         )}
         {description && (
-          <p className="mt-1.5 text-sm text-[var(--muted)] leading-relaxed">
+          <p className="mt-1.5 text-sm text-muted-foreground leading-relaxed">
             {description}
           </p>
         )}
@@ -90,15 +90,22 @@ export function Marquee({
   durationSec = 28,
   className = "",
 }) {
+  const maskStyle = {
+    maskImage: "linear-gradient(to right, transparent, black 8%, black 92%, transparent)",
+    WebkitMaskImage: "linear-gradient(to right, transparent, black 8%, black 92%, transparent)",
+  };
+
   return (
     <div
+      style={maskStyle}
       className={cn(
-        "group relative flex w-full overflow-hidden select-none gap-4 [mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent)]",
+        "relative flex w-full overflow-hidden select-none gap-4",
+        pauseOnHover && "zephyre-marquee-pause",
         className
       )}
     >
       <style>{
-        "@keyframes zephyre-marquee-scroll { from { transform: translateX(0); } to { transform: translateX(-100%); } }"
+        "@keyframes zephyre-marquee-scroll { from { transform: translateX(0); } to { transform: translateX(-100%); } } .zephyre-marquee-pause:hover .zephyre-marquee-track { animation-play-state: paused; }"
       }</style>
       {[0, 1].map((track) => (
         <div
@@ -108,10 +115,7 @@ export function Marquee({
             animation: \`zephyre-marquee-scroll \${durationSec}s linear infinite\`,
             animationDirection: reverse ? "reverse" : "normal",
           }}
-          className={cn(
-            "flex shrink-0 items-center gap-4 min-w-full justify-around",
-            pauseOnHover && "group-hover:[animation-play-state:paused]"
-          )}
+          className="zephyre-marquee-track flex shrink-0 items-center gap-4 min-w-full justify-around"
         >
           {children}
         </div>
@@ -230,7 +234,7 @@ export function SpotlightCard({ children, className = "", ...props }) {
       }}
       onMouseLeave={() => setCoords((prev) => ({ ...prev, active: false }))}
       className={cn(
-        "relative overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] transition-colors duration-200 hover:border-[var(--accent)]/45",
+        "relative overflow-hidden rounded-2xl border border-border bg-card text-card-foreground transition-colors duration-200 hover:border-accent/45",
         className
       )}
       {...props}
@@ -316,7 +320,7 @@ export function ShimmerButton({
     <button
       type={type}
       className={cn(
-        "group relative inline-flex items-center justify-center gap-2 overflow-hidden rounded-xl bg-[var(--accent)] px-5 py-2.5 text-sm font-medium text-[var(--accent-foreground,#ffffff)] shadow-sm transition-all duration-200 hover:opacity-95 active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]",
+        "group relative inline-flex items-center justify-center gap-2 overflow-hidden rounded-xl bg-accent px-5 py-2.5 text-sm font-medium text-accent-foreground shadow-xs transition-all duration-200 hover:opacity-95 active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         className
       )}
       {...props}
@@ -358,7 +362,7 @@ export function FloatingNavbar({
   return (
     <header
       className={cn(
-        "sticky top-0 z-40 w-full border-b border-[var(--border)] bg-[var(--bg)]/85 backdrop-blur-md",
+        "sticky top-0 z-40 w-full border-b border-border bg-background/85 backdrop-blur-md",
         className
       )}
     >
@@ -376,8 +380,8 @@ export function FloatingNavbar({
                 className={cn(
                   "rounded-lg px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap",
                   isActive
-                    ? "bg-[var(--surface)] text-[var(--ink)] border border-[var(--border)]"
-                    : "text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)]/60"
+                    ? "bg-card text-foreground border border-border"
+                    : "text-muted-foreground hover:text-foreground hover:bg-card/60"
                 )}
               >
                 {item.label}
@@ -393,15 +397,15 @@ export function FloatingNavbar({
             aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="inline-flex md:hidden h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] cursor-pointer"
+            className="inline-flex md:hidden size-9 items-center justify-center rounded-lg border border-border bg-card text-foreground cursor-pointer"
           >
-            {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            {mobileOpen ? <X className="size-4" /> : <Menu className="size-4" />}
           </button>
         </div>
       </div>
 
       {mobileOpen && (
-        <div className="border-t border-[var(--border)] bg-[var(--bg)] px-4 py-3 md:hidden space-y-2">
+        <div className="border-t border-border bg-background px-4 py-3 md:hidden space-y-2">
           <nav className="flex flex-col gap-1">
             {items.map((item) => {
               const isActive = item.id === activeId;
@@ -416,8 +420,8 @@ export function FloatingNavbar({
                   className={cn(
                     "w-full text-left rounded-lg px-3 py-2 text-sm font-medium cursor-pointer transition-colors",
                     isActive
-                      ? "bg-[var(--surface)] text-[var(--ink)]"
-                      : "text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--surface)]/60"
+                      ? "bg-card text-foreground"
+                      : "text-muted-foreground hover:text-foreground hover:bg-card/60"
                   )}
                 >
                   {item.label}
@@ -425,7 +429,7 @@ export function FloatingNavbar({
               );
             })}
           </nav>
-          {actions && <div className="pt-2 border-t border-[var(--border)] flex flex-wrap gap-2">{actions}</div>}
+          {actions && <div className="pt-2 border-t border-border flex flex-wrap gap-2">{actions}</div>}
         </div>
       )}
     </header>

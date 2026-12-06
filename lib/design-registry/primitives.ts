@@ -6,7 +6,7 @@ export const PRIMITIVE_REGISTRY_ENTRIES: RegistryComponentEntry[] = [
         filePath: "/src/components/ui/button.jsx",
         category: "primitive",
         title: "Button",
-        summary: "Accessible button primitive with primary, secondary, outline, ghost, and size variants styled via semantic tokens.",
+        summary: "Accessible button primitive with primary, secondary, outline, ghost, and size variants styled via Tailwind v4 @theme tokens.",
         exports: ["Button"],
         dependencies: [],
         code: `import React from "react";
@@ -14,22 +14,22 @@ import { cn } from "../../lib/utils";
 
 const VARIANT_CLASSES = {
   primary:
-    "bg-[var(--accent)] text-[var(--accent-foreground,#ffffff)] hover:opacity-90 shadow-sm",
+    "bg-accent text-accent-foreground hover:opacity-90 shadow-xs",
   secondary:
-    "bg-[var(--surface-elevated,var(--surface))] text-[var(--ink)] border border-[var(--border)] hover:opacity-90",
+    "bg-muted text-foreground border border-border hover:opacity-90",
   outline:
-    "bg-transparent text-[var(--ink)] border border-[var(--border)] hover:bg-[var(--surface)]",
+    "bg-transparent text-foreground border border-border hover:bg-card",
   ghost:
-    "bg-transparent text-[var(--ink)] hover:bg-[var(--surface)]",
+    "bg-transparent text-foreground hover:bg-card",
   destructive:
-    "bg-red-600 text-white hover:bg-red-500 shadow-sm",
+    "bg-red-600 text-white hover:bg-red-500 shadow-xs",
 };
 
 const SIZE_CLASSES = {
   sm: "h-9 px-3 text-xs rounded-lg gap-1.5",
   md: "h-10 px-4 text-sm rounded-xl gap-2",
   lg: "h-11 px-6 text-sm rounded-xl gap-2",
-  icon: "h-10 w-10 p-0 rounded-xl",
+  icon: "size-10 p-0 rounded-xl",
 };
 
 export function Button({
@@ -44,7 +44,7 @@ export function Button({
     <button
       type={type}
       className={cn(
-        "inline-flex items-center justify-center font-medium transition-all duration-150 cursor-pointer select-none whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50",
+        "inline-flex items-center justify-center font-medium transition-all duration-150 cursor-pointer select-none whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50",
         VARIANT_CLASSES[variant] || VARIANT_CLASSES.primary,
         SIZE_CLASSES[size] || SIZE_CLASSES.md,
         className
@@ -74,7 +74,7 @@ export function Card({ children, className = "", ...props }) {
   return (
     <div
       className={cn(
-        "rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-sm transition-colors",
+        "rounded-2xl border border-border bg-card text-card-foreground shadow-xs transition-colors",
         className
       )}
       {...props}
@@ -96,7 +96,7 @@ export function CardTitle({ children, className = "", ...props }) {
   return (
     <h3
       className={cn(
-        "text-base sm:text-lg font-semibold tracking-tight text-[var(--ink)] leading-snug",
+        "text-base sm:text-lg font-semibold tracking-tight text-foreground leading-snug",
         className
       )}
       {...props}
@@ -109,7 +109,7 @@ export function CardTitle({ children, className = "", ...props }) {
 export function CardDescription({ children, className = "", ...props }) {
   return (
     <p
-      className={cn("text-sm text-[var(--muted)] leading-relaxed", className)}
+      className={cn("text-sm text-muted-foreground leading-relaxed", className)}
       {...props}
     >
       {children}
@@ -129,7 +129,7 @@ export function CardFooter({ children, className = "", ...props }) {
   return (
     <div
       className={cn(
-        "flex items-center justify-between gap-3 px-5 py-4 sm:px-6 border-t border-[var(--border)]",
+        "flex items-center justify-between gap-3 px-5 py-4 sm:px-6 border-t border-border",
         className
       )}
       {...props}
@@ -155,11 +155,11 @@ import { cn } from "../../lib/utils";
 
 const BADGE_VARIANTS = {
   default:
-    "bg-[var(--surface-elevated,var(--surface))] text-[var(--ink)] border border-[var(--border)]",
+    "bg-muted text-foreground border border-border",
   accent:
-    "bg-[var(--accent)]/12 text-[var(--accent)] border border-[var(--accent)]/25",
+    "bg-accent/12 text-accent border border-accent/25",
   outline:
-    "bg-transparent text-[var(--muted)] border border-[var(--border)]",
+    "bg-transparent text-muted-foreground border border-border",
   success:
     "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25",
   warning:
@@ -189,7 +189,7 @@ export default Badge;
         filePath: "/src/components/ui/input.jsx",
         category: "primitive",
         title: "Input & Textarea",
-        summary: "Accessible Input, Textarea, and Label form fields styled to semantic surface and border tokens.",
+        summary: "Accessible Input, Textarea, and Label form fields styled to semantic background and border tokens.",
         exports: ["Input", "Textarea", "Label"],
         dependencies: [],
         code: `import React from "react";
@@ -199,7 +199,7 @@ export function Label({ children, className = "", ...props }) {
   return (
     <label
       className={cn(
-        "block text-xs font-medium text-[var(--ink)] mb-1.5 tracking-tight",
+        "block text-xs font-medium text-foreground mb-1.5 tracking-tight",
         className
       )}
       {...props}
@@ -214,7 +214,7 @@ export function Input({ className = "", type = "text", ...props }) {
     <input
       type={type}
       className={cn(
-        "flex h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:border-transparent disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-10 w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm text-foreground placeholder:text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:border-transparent disabled:cursor-not-allowed disabled:opacity-50",
         className
       )}
       {...props}
@@ -227,7 +227,7 @@ export function Textarea({ className = "", rows = 3, ...props }) {
     <textarea
       rows={rows}
       className={cn(
-        "flex w-full rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3.5 py-2.5 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:border-transparent disabled:cursor-not-allowed disabled:opacity-50 resize-y",
+        "flex w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:border-transparent disabled:cursor-not-allowed disabled:opacity-50 resize-y",
         className
       )}
       {...props}
@@ -277,7 +277,7 @@ export function Dialog({ open, onOpenChange, children }) {
         className="fixed inset-0 bg-black/55 backdrop-blur-xs transition-opacity"
         onClick={() => onOpenChange?.(false)}
       />
-      <div className="relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl">
+      <div className="relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-border bg-card text-card-foreground shadow-2xl">
         {children}
       </div>
     </div>
@@ -292,9 +292,9 @@ export function DialogContent({ children, className = "", onClose }) {
           type="button"
           onClick={onClose}
           aria-label="Close modal"
-          className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)] cursor-pointer transition-colors"
+          className="absolute right-4 top-4 inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-background hover:text-foreground cursor-pointer transition-colors"
         >
-          <X className="h-4 w-4" />
+          <X className="size-4" />
         </button>
       )}
       {children}
@@ -308,14 +308,14 @@ export function DialogHeader({ children, className = "" }) {
 
 export function DialogTitle({ children, className = "" }) {
   return (
-    <h2 className={cn("text-lg font-semibold tracking-tight text-[var(--ink)]", className)}>
+    <h2 className={cn("text-lg font-semibold tracking-tight text-foreground", className)}>
       {children}
     </h2>
   );
 }
 
 export function DialogDescription({ children, className = "" }) {
-  return <p className={cn("text-sm text-[var(--muted)]", className)}>{children}</p>;
+  return <p className={cn("text-sm text-muted-foreground", className)}>{children}</p>;
 }
 
 export function DialogFooter({ children, className = "" }) {
@@ -363,7 +363,7 @@ export function TabsList({ children, className = "" }) {
     <div
       role="tablist"
       className={cn(
-        "inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-(--surface) p-1",
+        "inline-flex flex-wrap items-center gap-1 rounded-xl border border-border bg-card p-1",
         className
       )}
     >
@@ -385,8 +385,8 @@ export function TabsTrigger({ value, children, className = "" }) {
       className={cn(
         "inline-flex items-center justify-center rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium transition-all cursor-pointer whitespace-nowrap",
         active
-          ? "bg-[var(--accent)] text-[var(--accent-foreground,#ffffff)] shadow-xs"
-          : "text-[var(--muted)] hover:text-[var(--ink)] hover:bg-[var(--bg)]/60",
+          ? "bg-accent text-accent-foreground shadow-xs"
+          : "text-muted-foreground hover:text-foreground hover:bg-background/60",
         className
       )}
     >
@@ -461,7 +461,7 @@ export function DropdownMenuTrigger({ children, className = "" }) {
       aria-expanded={Boolean(ctx?.open)}
       onClick={() => ctx?.setOpen((prev) => !prev)}
       className={cn(
-        "inline-flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-medium text-[var(--ink)] hover:opacity-90 cursor-pointer",
+        "inline-flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-medium text-foreground hover:opacity-90 cursor-pointer",
         className
       )}
     >
@@ -478,7 +478,7 @@ export function DropdownMenuContent({ children, align = "end", className = "" })
     <div
       role="menu"
       className={cn(
-        "absolute z-40 mt-2 min-w-44 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl",
+        "absolute z-40 mt-2 min-w-44 rounded-xl border border-border bg-card p-1.5 shadow-xl",
         align === "start" ? "left-0" : "right-0",
         className
       )}
@@ -499,7 +499,7 @@ export function DropdownMenuItem({ children, onClick, className = "" }) {
         ctx?.setOpen(false);
       }}
       className={cn(
-        "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-[var(--ink)] hover:bg-[var(--bg)] cursor-pointer transition-colors",
+        "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-foreground hover:bg-background cursor-pointer transition-colors",
         className
       )}
     >
@@ -509,7 +509,7 @@ export function DropdownMenuItem({ children, onClick, className = "" }) {
 }
 
 export function DropdownMenuSeparator({ className = "" }) {
-  return <div className={cn("my-1 h-px bg-[var(--border)]", className)} />;
+  return <div className={cn("my-1 h-px bg-border", className)} />;
 }
 
 export default DropdownMenu;
@@ -558,7 +558,7 @@ export function Sheet({ open, onOpenChange, side = "right", children, className 
       />
       <aside
         className={cn(
-          "fixed z-10 flex flex-col border-[var(--border)] bg-[var(--surface)] text-[var(--ink)] shadow-2xl overflow-y-auto",
+          "fixed z-10 flex flex-col border-border bg-card text-card-foreground shadow-2xl overflow-y-auto",
           SIDE_CLASSES[side] || SIDE_CLASSES.right,
           className
         )}
@@ -567,9 +567,9 @@ export function Sheet({ open, onOpenChange, side = "right", children, className 
           type="button"
           aria-label="Close panel"
           onClick={() => onOpenChange?.(false)}
-          className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--ink)] cursor-pointer transition-colors"
+          className="absolute right-4 top-4 inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-background hover:text-foreground cursor-pointer transition-colors"
         >
-          <X className="h-4 w-4" />
+          <X className="size-4" />
         </button>
         {children}
       </aside>
@@ -582,15 +582,15 @@ export function SheetContent({ children, className = "" }) {
 }
 
 export function SheetHeader({ children, className = "" }) {
-  return <div className={cn("flex flex-col gap-1 pr-8 pb-4 border-b border-[var(--border)]", className)}>{children}</div>;
+  return <div className={cn("flex flex-col gap-1 pr-8 pb-4 border-b border-border", className)}>{children}</div>;
 }
 
 export function SheetTitle({ children, className = "" }) {
-  return <h2 className={cn("text-lg font-semibold text-[var(--ink)]", className)}>{children}</h2>;
+  return <h2 className={cn("text-lg font-semibold text-foreground", className)}>{children}</h2>;
 }
 
 export function SheetDescription({ children, className = "" }) {
-  return <p className={cn("text-sm text-muted", className)}>{children}</p>;
+  return <p className={cn("text-sm text-muted-foreground", className)}>{children}</p>;
 }
 
 export default Sheet;

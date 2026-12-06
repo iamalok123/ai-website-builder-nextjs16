@@ -70,7 +70,7 @@ describe("Zephyre Design Intelligence System", () => {
             expect(text).not.toContain("Radial blur halos");
         }
 
-        expect(DEFAULT_SYSTEM_PROMPT).toContain("--bg");
+        expect(DEFAULT_SYSTEM_PROMPT).toContain("--background");
         expect(DEFAULT_SYSTEM_PROMPT).toContain("--accent");
         expect(DEFAULT_SYSTEM_PROMPT).toContain("fonts.googleapis.com");
         expect(DEFAULT_SYSTEM_PROMPT).toContain("375px");
@@ -97,9 +97,10 @@ describe("Zephyre Design Intelligence System", () => {
             ).not.toThrow();
             expect(entry.code).not.toContain("#09090b");
             expect(entry.code).not.toContain("bg-slate-900");
+            expect(entry.code).not.toMatch(/(?:bg|text|border|ring)-\[var\(--/);
             expect(entry.code).toContain("../../lib/utils");
             if (entry.category === "primitive" || entry.category === "layout") {
-                expect(entry.code).toContain("var(--");
+                expect(entry.code).toContain("border-border");
             }
         }
 
@@ -134,7 +135,8 @@ describe("Zephyre Design Intelligence System", () => {
         expect(fontHref).toContain("Plus+Jakarta+Sans");
 
         const promptBlock = formatDesignSpecForPrompt(spec!);
-        expect(promptBlock).toContain("--bg: #FAF8F5;");
+        expect(promptBlock).toContain("--background: #FAF8F5;");
+        expect(promptBlock).toContain("--color-border: var(--border);");
         expect(promptBlock).toContain("/src/components/ui/button.jsx");
         expect(promptBlock).toContain("/src/components/motion/bento-grid.jsx");
 
@@ -185,6 +187,7 @@ export default function App() {
         expect(validated["/index.html"].code).toContain("fonts.googleapis.com/css2?family=Fraunces");
 
         expect(validated["/src/index.css"].code).toContain('@import "tailwindcss";');
+        expect(validated["/src/index.css"].code).toContain("--color-border: var(--border");
         expect(validated["/src/index.css"].code).toContain("background-color: var(--bg);");
 
         expect(validated["/src/components/ui/button.jsx"]?.code).toContain("export function Button");

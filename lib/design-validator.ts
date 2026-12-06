@@ -61,14 +61,58 @@ function ensureGoogleFontsInHtml(html: string, designSpec?: DesignSpec | null): 
     return `${fontLinks}\n${html}`;
 }
 
+function ensureTailwindV4ThemeBridge(css: string): string {
+    const hasCanonicalRoot = /--background\s*:/.test(css) && /--foreground\s*:/.test(css);
+    const hasLegacyRoot = /--bg\s*:/.test(css) && /--ink\s*:/.test(css);
+    if (!hasCanonicalRoot && !hasLegacyRoot) {
+        return css;
+    }
+
+    let updated = css;
+    if (!/--color-border\s*:/.test(updated) && !/@theme\b[\s\S]*--color-background\s*:/.test(updated)) {
+        const themeBlock = hasCanonicalRoot
+            ? `@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card, var(--background));
+  --color-card-foreground: var(--card-foreground, var(--foreground));
+  --color-muted: var(--muted, var(--background));
+  --color-muted-foreground: var(--muted-foreground, var(--foreground));
+  --color-accent: var(--accent, var(--foreground));
+  --color-accent-foreground: var(--accent-foreground, #ffffff);
+  --color-border: var(--border, #e5e7eb);
+}`
+            : `@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+  --color-card: var(--surface, var(--bg));
+  --color-card-foreground: var(--ink);
+  --color-muted: var(--surface-elevated, var(--surface, var(--bg)));
+  --color-muted-foreground: var(--muted, var(--ink));
+  --color-accent: var(--accent, var(--ink));
+  --color-accent-foreground: var(--accent-foreground, #ffffff);
+  --color-border: var(--border, #e5e7eb);
+}`;
+        updated = `${updated.trimEnd()}\n\n${themeBlock}\n`;
+    }
+
+    return updated;
+}
+
 function ensureBodyTokenBinding(css: string): string {
-    if (!/--bg\s*:/.test(css) || !/--ink\s*:/.test(css)) {
-        return css;
+    let updated = ensureTailwindV4ThemeBridge(css);
+    const hasCanonical = /--background\s*:/.test(updated) && /--foreground\s*:/.test(updated);
+    const hasLegacy = /--bg\s*:/.test(updated) && /--ink\s*:/.test(updated);
+    if (!hasCanonical && !hasLegacy) {
+        return updated;
     }
-    if (/\bbody\s*\{[\s\S]*background(?:-color)?\s*:/i.test(css)) {
-        return css;
+    if (/\bbody\s*\{[\s\S]*background(?:-color)?\s*:/i.test(updated)) {
+        return updated;
     }
-    return `${css.trimEnd()}\n\nbody {\n  background-color: var(--bg);\n  color: var(--ink);\n  font-family: var(--font-sans, system-ui, sans-serif);\n}\n`;
+    const bgVar = hasCanonical ? "var(--background)" : "var(--bg)";
+    const fgVar = hasCanonical ? "var(--foreground)" : "var(--ink)";
+    updated = `${updated.trimEnd()}\n\nbody {\n  background-color: ${bgVar};\n  color: ${fgVar};\n  font-family: var(--font-sans, system-ui, sans-serif);\n}\n`;
+    return updated;
 }
 
 /**
