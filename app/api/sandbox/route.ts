@@ -11,6 +11,7 @@ import {
     deleteSandboxFiles,
     readSandboxBackendError,
     prewarmSandboxBase,
+    captureSandboxScreenshots,
     E2B_SANDBOX_TIMEOUT_MS,
     STANDARD_VITE_CONFIG,
     normalizeClientApiUrls,
@@ -97,7 +98,7 @@ export async function POST(req: NextRequest) {
             changedFiles,
             deletedPaths,
         } = body as {
-            action: "start" | "warm" | "sync" | "stop" | "pause" | "health" | "ping";
+            action: "start" | "warm" | "sync" | "stop" | "pause" | "health" | "ping" | "screenshot";
             sandboxId?: string;
             previousSandboxId?: string;
             warmSandboxId?: string;
@@ -556,6 +557,25 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ success: true, paused });
         }
 
+        if (action === "screenshot") {
+            if (!sandboxId) {
+                return NextResponse.json({ error: "sandboxId is required for screenshot" }, { status: 400 });
+            }
+
+            const ownership = await ensureOwnedSandbox(sandboxId, userId);
+            if (ownership.errorResponse) {
+                return ownership.errorResponse;
+            }
+
+            const sandbox = await connectE2bSandbox(sandboxId);
+            await sandbox.setTimeout(E2B_SANDBOX_TIMEOUT_MS).catch(() => {});
+            const shot = await captureSandboxScreenshots(sandbox);
+            return NextResponse.json({
+                success: true,
+                ...shot,
+            });
+        }
+
         if (action === "stop") {
             if (!sandboxId) {
                 return NextResponse.json({ error: "sandboxId is required to stop" }, { status: 400 });
@@ -579,7 +599,7 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ success: true, stopped: true });
         }
 
-        return NextResponse.json({ error: "Invalid action. Expected start, sync, stop, or health" }, { status: 400 });
+        return NextResponse.json({ error: "Invalid action. Expected start, sync, stop, health, or screenshot" }, { status: 400 });
     } catch (error: unknown) {
         console.error("[E2B Sandbox API Error]:", error);
         const errObj = error as { result?: { stderr?: string; stdout?: string }; message?: string };

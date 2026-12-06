@@ -10,7 +10,12 @@ import {
     createStreamingJsonFileExtractor,
     type ParsedLlmResponse,
 } from "@/lib/ai-json-parser";
-import { getSystemPrompt, synthesizeDomainBlueprint } from "@/lib/ai-prompts";
+import { getSystemPrompt, isPythonPromptIntent, synthesizeDomainBlueprint } from "@/lib/ai-prompts";
+import {
+    formatDesignSpecForPrompt,
+    generateDesignSpec,
+    type DesignSpec,
+} from "@/lib/design-architect";
 import {
     DEFAULT_GEMINI_MODEL,
     formatUserFacingGeminiError,
@@ -385,7 +390,34 @@ export async function POST(req: NextRequest) {
 
             try {
                 const isFixRequest = isDiagnosticPrompt(lastUserMessage);
+                const hasExistingWorkspaceFiles = Boolean(
+                    effectiveFileData?.files &&
+                        Object.keys(effectiveFileData.files).length > 0
+                );
                 const preferredModel = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+
+                let designSpec: DesignSpec | null = null;
+                let designGuidance: string | undefined;
+                if (
+                    !isFixRequest &&
+                    !hasExistingWorkspaceFiles &&
+                    !isPythonPromptIntent(lastUserMessage)
+                ) {
+                    enqueue(
+                        sseEvent("status", {
+                            message: "Designing palette, typography & layout…",
+                        })
+                    );
+                    designSpec = await generateDesignSpec({
+                        client: ai.models,
+                        prompt: lastUserMessage,
+                        externalSignal: req.signal,
+                    });
+                    if (designSpec) {
+                        designGuidance = formatDesignSpecForPrompt(designSpec);
+                    }
+                }
+
                 const promptUrls = !isFixRequest
                     ? extractSafePromptUrls(lastUserMessage)
                     : [];
@@ -423,7 +455,8 @@ export async function POST(req: NextRequest) {
                     config: {
                         systemInstruction: getSystemPrompt(
                             authoritativeMessages,
-                            effectiveFileData
+                            effectiveFileData,
+                            designGuidance
                         ),
                         temperature: isFixRequest ? 0.2 : 0.7,
                         maxOutputTokens: 65536,
@@ -522,6 +555,7 @@ export async function POST(req: NextRequest) {
                     files: mergedFiles,
                     dependencies: mergedDeps,
                     title: finalTitle,
+                    designSpec,
                     externalSignal: req.signal,
                     contextLabel: "gen-ai-code",
                     onStatus: (statusMsg) =>

@@ -9,7 +9,7 @@
 ![Playwright](https://img.shields.io/badge/Playwright-E2E_Verified-45ba4b?style=for-the-badge)
 ![Prisma](https://img.shields.io/badge/Prisma-7.8.0-1B222D?style=for-the-badge&logo=prisma)
 ![TailwindCSS](https://img.shields.io/badge/Tailwind-v4-38B2AC?style=for-the-badge&logo=tailwind-css)
-![Google Gemini](https://img.shields.io/badge/Google_Gemini-3.6_%2F_3.5_Flash-4285F4?style=for-the-badge&logo=google)
+![Google Gemini](https://img.shields.io/badge/Google_Gemini-4_Hydrogen_%2F_3.8_Flash-4285F4?style=for-the-badge&logo=google)
 ![Arcjet Security](https://img.shields.io/badge/Arcjet-Shield_%26_Bot_Protection-red?style=for-the-badge)
 ![Render](https://img.shields.io/badge/Render-Deployed-46E3B7?style=for-the-badge&logo=render)
 
@@ -19,6 +19,8 @@ A full-stack, enterprise-grade AI Web Application & Component Builder powered by
 
 ## 🌟 What's New in Recent Updates
 
+- 🎨 **Design Intelligence Layer (`lib/design-architect.ts`, `lib/design-registry/`, `lib/design-validator.ts`):** Plans bespoke domain palettes (`--bg`, `--surface`, `--ink`, `--accent`, `--border`), dynamic Google Font pairings, and non-generic section rhythms via fast structured planning before primary `gemini-4-hydrogen` generation, ships curated React 19 UI/Motion primitives (`Button`, `Card`, `Dialog`, `Tabs`, `Sheet`, `BentoGrid`, `Marquee`, `AnimatedNumberTicker`, `SpotlightCard`, `FloatingNavbar`), and deterministically hydrates missing registry components + `@/` aliases before Babel AST checks.
+- ✨ **On-Demand Visual QA & Polish UI (`POST /api/visual-audit`):** Captures `1440×900` desktop and `375×812` mobile screenshots plus DOM overflow/broken-image telemetry directly inside the E2B microVM (Playwright + headless Chromium), inspects visual polish with Gemini Vision, and routes any detected layout defects through `/api/improve` `patch_file` SSE streaming.
 - 🧩 **SOLID Modular AI Pipeline & Native `@google/genai` Agent:** Unified `/api/gen-ai-code`, `/api/improve`, and `/api/research` around shared request schema validation (`lib/ai-request-schema.ts`), route security & atomic credit locking (`lib/ai-route-guard.ts`), and post-generation verification + Postgres snapshot commits (`lib/generation-pipeline.ts`). Replaced `@cline/sdk` with native `@google/genai` multi-turn function calling (`ai.chats.create` + `chat.sendMessageStream` supporting `read_file`, `search_files`, `patch_file`, `update_file`, and `done_improving`), Tailwind v4 rules, and selective large-workspace context loading.
 - 🌐 **Live Web Grounding, URL Context & Pro Deep Research (`/api/research`):** Added user-selectable **Search** (`googleSearch` + SSRF-safe `urlContext` for pasted URLs) with automatic tool-compatibility fallback, plus Pro **Research** powered by `@google/genai` background Interactions (`ai.interactions.create`/`get`/`cancel`) with a grounded Search fallback.
 - 🖼️ **Broken Media Link Healer (`lib/media-resolver.ts`):** Automatically validates generated `images.unsplash.com` URLs concurrently after generation/improvement and replaces broken 404 URLs with verified category imagery.
@@ -79,7 +81,7 @@ graph TD
     User([User Browser]) -->|HTTP / SSE Request| NextApp[Next.js 16 App Router]
     NextApp -->|Session Auth| Clerk[Clerk Auth Provider]
     NextApp -->|Bot & Threat Check| Arcjet[Arcjet Security Engine]
-    NextApp -->|Stream Prompt & History| Gemini[Google Gemini 3.6 / 3.5 Flash]
+    NextApp -->|Stream Prompt & History| Gemini[Google Gemini 4 Hydrogen / 3.8 Flash]
     NextApp -->|Validate NPM Packages| NPMRegistry[NPM Registry API]
     NextApp -->|Atomic Transaction| Prisma[Prisma 7 ORM]
     Prisma -->|PostgreSQL| Supabase[(Supabase DB)]
@@ -207,8 +209,9 @@ NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
 
 # Google Gemini AI Configuration
 GEMINI_API_KEY=AIzaSy...
-GEMINI_MODEL=gemini-3.6-flash
-GEMINI_IMPROVE_MODEL=gemini-3.5-flash
+GEMINI_MODEL=gemini-4-hydrogen
+GEMINI_IMPROVE_MODEL=gemini-4-hydrogen
+# Optional: GEMINI_ARCHITECT_MODEL=gemini-3.5-flash-lite
 # Optional: GEMINI_DEEP_RESEARCH_AGENT=deep-research-preview-04-2026
 
 # E2B Sandbox Configuration
@@ -305,9 +308,12 @@ Open [http://localhost:3000](http://localhost:3000) in your browser to start bui
 - **Description:** Pro-gated Deep Research assistant over `v1beta` `@google/genai` background Interactions (`deep-research-preview-04-2026` and `deep-research-max-preview-04-2026`) enabling `thinking_summaries: "auto"`, native `visualization: "auto"`, optional `collaborative_planning`, multimodal PDF/image context, follow-up `previous_interaction_id`, citation extraction, `?stream=1` resumable SSE (`last_event_id`), and automatic grounded `googleSearch` synthesis fallback.
 
 ### 4. `POST /api/sandbox` & `/api/sandbox/proxy`
-- **Description:** Manages E2B Cloud MicroVM lifecycles (`warm`, `start`, `sync`, `health`/`ping`, `pause`, `stop`) with ownership verification, `warmSandboxId` reuse, and SSRF-hardened authenticated reverse proxying.
+- **Description:** Manages E2B Cloud MicroVM lifecycles (`warm`, `start`, `sync`, `screenshot`, `health`/`ping`, `pause`, `stop`) with ownership verification, `warmSandboxId` reuse, headless Playwright screenshot/telemetry capture inside E2B, and SSRF-hardened authenticated reverse proxying.
 
-### 5. `GET /api/health`
+### 5. `POST /api/visual-audit`
+- **Description:** Captures `1440×900` & `375×812` preview screenshots inside the user's owned E2B microVM and runs multimodal Gemini Vision + Chromium overflow/broken-image inspection (`runGeminiVisualAudit`) to generate surgical polish fixes when triggered via **Polish UI**.
+
+### 6. `GET /api/health`
 - **Description:** Lightweight health monitoring endpoint returning DB-verified system status for uptime monitors and Render health checks.
 
 ---

@@ -238,6 +238,9 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         ).toBeVisible({ timeout: 15_000 });
         expect(sandboxActionsSeen).toContain("warm");
         expect(sandboxActionsSeen).toContain("start");
+        await expect(
+            page.getByRole("button", { name: /Polish UI/i })
+        ).toBeVisible();
 
         // Switch to Code tab and verify incrementally streamed component file and converged CodeMirror text
         await page.getByRole("tab", { name: /Code/i }).click();

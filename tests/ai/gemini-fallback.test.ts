@@ -37,26 +37,27 @@ async function* yieldChunks(chunks: GenerateContentResponse[], errorAfter?: Erro
 }
 
 describe("Gemini Client Resilience & Failover", () => {
-    it("never includes deprecated 2.5/2.0 models in candidate lists and keeps 3.5-flash native-first for improve", () => {
+    it("never includes deprecated models (4-argon/2.5/2.0) in candidate lists and defaults to gemini-4-hydrogen across generation and improve", () => {
         const fromStaleEnv = getGeminiCandidateModels("gemini-2.5-flash");
-        expect(fromStaleEnv[0]).toBe("gemini-3.6-flash");
+        expect(fromStaleEnv[0]).toBe("gemini-4-hydrogen");
+        expect(getGeminiCandidateModels("gemini-4-argon")[0]).toBe("gemini-4-hydrogen");
         for (const deprecated of DEPRECATED_GEMINI_MODELS) {
             expect(fromStaleEnv).not.toContain(deprecated);
         }
 
         const fromStrippedPrefix = getGeminiCandidateModels("models/gemini-3.6-flash");
         expect(fromStrippedPrefix[0]).toBe("gemini-3.6-flash");
-        expect(fromStrippedPrefix[1]).toBe("gemini-3.5-flash");
+        expect(fromStrippedPrefix[1]).toBe("gemini-4-hydrogen");
         expect(fromStrippedPrefix).toContain("gemini-3.8-flash");
         expect(fromStrippedPrefix.length).toBeGreaterThanOrEqual(ACTIVE_GEMINI_STREAM_MODELS.length);
 
         const improveCandidates = getImproveCandidateModels(undefined, "gemini-3.6-flash");
-        expect(improveCandidates[0]).toBe("gemini-3.5-flash");
+        expect(improveCandidates[0]).toBe("gemini-4-hydrogen");
         expect(improveCandidates[1]).toBe("gemini-3.6-flash");
         expect(improveCandidates).not.toContain("gemini-2.5-flash");
 
         const improveStale = getImproveCandidateModels("gemini-2.5-flash", "gemini-3.6-flash");
-        expect(improveStale[0]).toBe("gemini-3.5-flash");
+        expect(improveStale[0]).toBe("gemini-4-hydrogen");
         expect(improveStale).not.toContain("gemini-2.5-flash");
     });
 
@@ -94,12 +95,12 @@ describe("Gemini Client Resilience & Failover", () => {
         const mockClient: GeminiModelsClient = {
             generateContentStream: vi.fn(async ({ model }) => {
                 triedModels.push(model);
-                if (model === "gemini-3.6-flash") {
+                if (model === "gemini-4-hydrogen") {
                     const err = new Error("This model is currently experiencing high demand.") as Error & { status: number };
                     err.status = 503;
                     throw err;
                 }
-                if (model === "gemini-3.5-flash") {
+                if (model === "gemini-3.8-flash") {
                     const err = new Error("NOT_FOUND") as Error & { status: number };
                     err.status = 404;
                     throw err;
@@ -114,15 +115,15 @@ describe("Gemini Client Resilience & Failover", () => {
 
         const res = await streamGeminiWithFallback({
             client: mockClient,
-            preferredModel: "gemini-3.6-flash",
+            preferredModel: "gemini-4-hydrogen",
             contents: [{ role: "user", parts: [{ text: "Build app" }] }],
             config: { responseMimeType: "application/json", thinkingConfig: { includeThoughts: true } },
             onStatus: (msg) => statusMessages.push(msg),
             retryDelayMs: 0,
         });
 
-        expect(triedModels).toEqual(["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3-flash-preview"]);
-        expect(res.modelUsed).toBe("gemini-3-flash-preview");
+        expect(triedModels).toEqual(["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash"]);
+        expect(res.modelUsed).toBe("gemini-3.6-flash");
         expect(res.text).toContain("Built app");
         expect(statusMessages.some((m) => m.includes("Switching"))).toBe(true);
     });
@@ -155,8 +156,8 @@ describe("Gemini Client Resilience & Failover", () => {
             retryDelayMs: 0,
         });
 
-        expect(triedModels).toEqual(["gemini-3.5-flash", "gemini-3.6-flash"]);
-        expect(res.modelUsed).toBe("gemini-3.6-flash");
+        expect(triedModels).toEqual(["gemini-3.5-flash", "gemini-4-hydrogen"]);
+        expect(res.modelUsed).toBe("gemini-4-hydrogen");
         expect(res.recoveredPartial).toBe(false);
     });
 
@@ -231,8 +232,8 @@ describe("Gemini Client Resilience & Failover", () => {
             retryDelayMs: 0,
         });
 
-        expect(calls).toEqual(["gemini-3.5-flash", "gemini-3.6-flash"]);
-        expect(res.modelUsed).toBe("gemini-3.6-flash");
+        expect(calls).toEqual(["gemini-3.5-flash", "gemini-4-hydrogen"]);
+        expect(res.modelUsed).toBe("gemini-4-hydrogen");
         expect(res.text).toBe('{"files":{}}');
     });
 

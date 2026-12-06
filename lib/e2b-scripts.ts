@@ -11,6 +11,15 @@ export const PREWARMED_BASE_DEPENDENCIES: Record<string, string> = {
     cors: "^2.8.5",
 };
 
+export const PREWARMED_V2_UI_DEPENDENCIES: Record<string, string> = {
+    "class-variance-authority": "^0.7.1",
+    motion: "^12.0.0",
+    "@radix-ui/react-dialog": "^1.1.0",
+    "@radix-ui/react-tabs": "^1.1.0",
+    "@radix-ui/react-dropdown-menu": "^2.1.0",
+    "@radix-ui/react-slot": "^1.1.0",
+};
+
 export const PREWARMED_BASE_DEV_DEPENDENCIES: Record<string, string> = {
     "@tailwindcss/vite": "^4.0.0",
     "@vitejs/plugin-react": "^4.3.4",
@@ -27,25 +36,41 @@ export const STANDARD_TAILWIND_CSS = '@import "tailwindcss";\n';
 
 /**
  * Normalizes Tailwind CSS v3 directives (`@tailwind base/components/utilities`)
- * into Tailwind CSS v4 (`@import "tailwindcss";`) and ensures `@import "tailwindcss"` is present.
+ * into Tailwind CSS v4 (`@import "tailwindcss";`), ensures any external `@import url(...)`
+ * precedes `@import "tailwindcss";` per CSS/LightningCSS rules, and preserves `:root`/`@theme` tokens.
  */
 export function normalizeCssForTailwindV4(rawCss: string): string {
     const trimmed = rawCss.trim();
     if (!trimmed) return STANDARD_TAILWIND_CSS;
 
-    let normalized = rawCss
-        .replace(/@tailwind\s+(?:base|components|utilities)\s*;?\s*\n?/g, "")
-        .trim();
+    const externalImports: string[] = [];
+    const remainingLines: string[] = [];
 
-    if (!/@import\s+["']tailwindcss["']/.test(normalized)) {
-        normalized = normalized
-            ? `${STANDARD_TAILWIND_CSS}\n${normalized}\n`
-            : STANDARD_TAILWIND_CSS;
-    } else if (!normalized.endsWith("\n")) {
-        normalized += "\n";
+    for (const line of rawCss.split(/\r?\n/)) {
+        const cleanLine = line.trim();
+        if (/@tailwind\s+(?:base|components|utilities)\s*;?/.test(cleanLine)) {
+            continue;
+        }
+        if (/^@import\s+(?:url\([^)]+\)|["']https?:\/\/[^"']+["'])\s*;?\s*$/.test(cleanLine)) {
+            externalImports.push(cleanLine.endsWith(";") ? cleanLine : `${cleanLine};`);
+            continue;
+        }
+        remainingLines.push(line);
     }
 
-    return normalized;
+    let body = remainingLines.join("\n").trim();
+    const hasTailwindImport = /@import\s+["']tailwindcss["']/.test(body);
+
+    if (!hasTailwindImport) {
+        body = body ? `${STANDARD_TAILWIND_CSS}\n${body}` : STANDARD_TAILWIND_CSS.trimEnd();
+    } else if (externalImports.length > 0) {
+        body = body.replace(/@import\s+["']tailwindcss["']\s*;?\s*\n*/, "").trim();
+        body = body ? `${STANDARD_TAILWIND_CSS}\n${body}` : STANDARD_TAILWIND_CSS.trimEnd();
+    }
+
+    const prefix = externalImports.length > 0 ? `${externalImports.join("\n")}\n\n` : "";
+    const combined = `${prefix}${body}`.trimEnd();
+    return `${combined}\n`;
 }
 
 /**

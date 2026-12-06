@@ -19,6 +19,7 @@ import {
     Crosshair,
     History,
     RotateCcw,
+    Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -127,6 +128,7 @@ export function CodePanel({
     const [isInspectorActive, setIsInspectorActive] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
     const [manualOverrideRunId, setManualOverrideRunId] = useState<number | null>(null);
+    const [isPolishingUi, setIsPolishingUi] = useState(false);
 
     const realFileData = authoritativeFileData !== undefined ? authoritativeFileData : fileData;
 
@@ -479,6 +481,37 @@ export function CodePanel({
         await onImprove(trimmed);
     };
 
+    const handlePolishUi = useCallback(async () => {
+        if (!sandboxId || !workspaceId || !previewUrl || isPolishingUi || isGenerating || isImproving) {
+            return;
+        }
+        setIsPolishingUi(true);
+        try {
+            const res = await fetch("/api/visual-audit", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ sandboxId, workspaceId }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                toast.error(data.error || "Visual UI audit failed");
+                return;
+            }
+            if (data.clean || !data.surgicalFixPrompt) {
+                toast.success(data.summary || "Visual audit passed — layout looks crisp!");
+                return;
+            }
+            const issueCount = Array.isArray(data.issues) ? data.issues.length : 1;
+            toast.info(`Found ${issueCount} visual fix${issueCount > 1 ? "es" : ""} — polishing UI…`);
+            await onImprove(data.surgicalFixPrompt);
+        } catch (err) {
+            console.error("[CodePanel] Visual audit failed:", err);
+            toast.error("Visual audit failed. Please try again.");
+        } finally {
+            setIsPolishingUi(false);
+        }
+    }, [sandboxId, workspaceId, previewUrl, isPolishingUi, isGenerating, isImproving, onImprove]);
+
     return (
         <div className="flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0d0d12] text-white">
             <Tabs
@@ -617,6 +650,32 @@ export function CodePanel({
                     <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                         {previewUrl && (
                             <>
+                                {sandboxId && workspaceId && (
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={handlePolishUi}
+                                        disabled={Boolean(
+                                            isGenerating ||
+                                                isImproving ||
+                                                isPolishingUi ||
+                                                isRevertingSnapshot ||
+                                                isStartingSandbox
+                                        )}
+                                        title="Run AI Visual QA & Polish UI across desktop and mobile viewports"
+                                        className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs font-medium text-amber-300/90 hover:text-amber-200 hover:bg-amber-500/15 disabled:opacity-50 cursor-pointer"
+                                    >
+                                        {isPolishingUi ? (
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+                                        ) : (
+                                            <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                                        )}
+                                        <span className="hidden lg:inline">
+                                            {isPolishingUi ? "Auditing…" : "Polish UI"}
+                                        </span>
+                                    </Button>
+                                )}
+
                                 <Button
                                     variant="ghost"
                                     size="sm"

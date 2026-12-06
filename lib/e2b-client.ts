@@ -621,3 +621,153 @@ export async function startSandboxApp(
         isPublic: !trafficAccessToken,
     };
 }
+
+export interface SandboxVisualMetrics {
+    desktopWidth: number;
+    desktopScrollWidth: number;
+    desktopOverflowPx: number;
+    mobileWidth: number;
+    mobileScrollWidth: number;
+    mobileOverflowPx: number;
+    emptyRoot: boolean;
+    brokenImageCount: number;
+    bodyBg: string;
+    bodyColor: string;
+    h1FontSize: string;
+    consoleErrors: string[];
+}
+
+export interface SandboxScreenshotResult {
+    desktopBase64: string;
+    mobileBase64: string;
+    mimeType: "image/jpeg";
+    metrics: SandboxVisualMetrics;
+}
+
+const SANDBOX_PLAYWRIGHT_AUDIT_CJS = `
+const { chromium } = require("playwright");
+
+(async () => {
+  const consoleErrors = [];
+  const browser = await chromium.launch({
+    headless: true,
+    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+  });
+
+  try {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+    });
+    const page = await context.newPage();
+    page.on("pageerror", (err) => consoleErrors.push(String(err.message || err).slice(0, 180)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(String(msg.text()).slice(0, 180));
+      }
+    });
+
+    await page.goto("http://127.0.0.1:3000/", { waitUntil: "networkidle", timeout: 20000 }).catch(() => {});
+    await page.evaluate(() => (document.fonts ? document.fonts.ready : Promise.resolve())).catch(() => {});
+    await page.waitForTimeout(550);
+
+    const desktopMetrics = await page.evaluate(() => {
+      const root = document.getElementById("root") || document.body;
+      const bodyStyle = getComputedStyle(document.body);
+      const h1 = document.querySelector("h1");
+      const h1Style = h1 ? getComputedStyle(h1) : null;
+      const imgs = Array.from(document.querySelectorAll("img"));
+      const brokenImageCount = imgs.filter((img) => img.complete && img.naturalWidth === 0).length;
+      return {
+        desktopWidth: window.innerWidth,
+        desktopScrollWidth: document.documentElement.scrollWidth,
+        desktopOverflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+        emptyRoot: !root || root.innerText.trim().length < 8,
+        brokenImageCount,
+        bodyBg: bodyStyle.backgroundColor || "",
+        bodyColor: bodyStyle.color || "",
+        h1FontSize: h1Style ? h1Style.fontSize : "",
+      };
+    });
+
+    const desktopBuf = await page.screenshot({ type: "jpeg", quality: 75, fullPage: false });
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.waitForTimeout(350);
+
+    const mobileMetrics = await page.evaluate(() => ({
+      mobileWidth: window.innerWidth,
+      mobileScrollWidth: document.documentElement.scrollWidth,
+      mobileOverflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+    }));
+
+    const mobileBuf = await page.screenshot({ type: "jpeg", quality: 75, fullPage: false });
+
+    const payload = {
+      desktopBase64: desktopBuf.toString("base64"),
+      mobileBase64: mobileBuf.toString("base64"),
+      mimeType: "image/jpeg",
+      metrics: {
+        ...desktopMetrics,
+        ...mobileMetrics,
+        consoleErrors: consoleErrors.slice(0, 8),
+      },
+    };
+    process.stdout.write("\\n__ZEPHYRE_AUDIT_JSON__" + JSON.stringify(payload) + "__END_ZEPHYRE_AUDIT_JSON__\\n");
+  } finally {
+    await browser.close().catch(() => {});
+  }
+})().catch((err) => {
+  console.error("AUDIT_ERROR:", err && err.message ? err.message : String(err));
+  process.exit(1);
+});
+`;
+
+/**
+ * Captures real desktop (1440x900) and mobile (375x812) browser screenshots + layout metrics
+ * directly inside the E2B sandbox without running Chromium inside the Next.js server host.
+ */
+export async function captureSandboxScreenshots(
+    sandbox: Sandbox,
+    options?: { allowLazyInstall?: boolean }
+): Promise<SandboxScreenshotResult> {
+    const allowLazyInstall = options?.allowLazyInstall !== false;
+    const scriptPath = "/tmp/zephyre-audit.cjs";
+
+    await sandbox.files.write(scriptPath, SANDBOX_PLAYWRIGHT_AUDIT_CJS);
+    try {
+        const ensureCmd = allowLazyInstall
+            ? `
+export PLAYWRIGHT_BROWSERS_PATH="\$( [ -d /opt/ms-playwright ] && [ "\$(ls -A /opt/ms-playwright 2>/dev/null)" ] && echo /opt/ms-playwright || echo /tmp/ms-playwright )"
+export NODE_PATH="/usr/local/lib/node_modules:/tmp/pw-audit/node_modules"
+if ! node -e "const { chromium } = require('playwright'); const fs = require('fs'); if (!fs.existsSync(chromium.executablePath())) process.exit(1);" 2>/dev/null; then
+  mkdir -p /tmp/pw-audit /tmp/ms-playwright
+  (npm --prefix /tmp/pw-audit install --no-save --no-audit --no-fund playwright >/tmp/pw-install.log 2>&1 || true)
+  PLAYWRIGHT_BROWSERS_PATH=/tmp/ms-playwright npx --yes --prefix /tmp/pw-audit playwright install chromium >>/tmp/pw-install.log 2>&1
+fi
+node ${scriptPath}
+`
+            : `
+export PLAYWRIGHT_BROWSERS_PATH="\$( [ -d /opt/ms-playwright ] && [ "\$(ls -A /opt/ms-playwright 2>/dev/null)" ] && echo /opt/ms-playwright || echo /tmp/ms-playwright )"
+export NODE_PATH="/usr/local/lib/node_modules:/tmp/pw-audit/node_modules"
+node ${scriptPath}
+`;
+
+        const res = await sandbox.commands.run(ensureCmd, { timeoutMs: 110_000 });
+        const stdout = res.stdout || "";
+        const startToken = "__ZEPHYRE_AUDIT_JSON__";
+        const endToken = "__END_ZEPHYRE_AUDIT_JSON__";
+        const startIdx = stdout.indexOf(startToken);
+        const endIdx = stdout.indexOf(endToken, startIdx + startToken.length);
+        if (startIdx === -1 || endIdx === -1) {
+            throw new Error(
+                `Visual audit failed to return screenshot payload: ${(res.stderr || stdout).slice(-300)}`
+            );
+        }
+
+        const jsonStr = stdout.slice(startIdx + startToken.length, endIdx);
+        return JSON.parse(jsonStr) as SandboxScreenshotResult;
+    } finally {
+        await sandbox.commands.run(`rm -f ${scriptPath}`).catch(() => {});
+    }
+}

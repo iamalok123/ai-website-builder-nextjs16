@@ -9,10 +9,12 @@ import {
 } from "@google/genai";
 import { applyPatch, normalizeFilePaths } from "@/lib/ai-json-parser";
 
-export const DEFAULT_GEMINI_MODEL = "gemini-3.6-flash";
-export const DEFAULT_IMPROVE_GEMINI_MODEL = "gemini-3.5-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
+export const DEFAULT_IMPROVE_GEMINI_MODEL = "gemini-4-hydrogen";
+export const DEFAULT_ARCHITECT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export const DEPRECATED_GEMINI_MODELS = new Set([
+    "gemini-4-argon",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
     "gemini-2.5-pro",
@@ -29,10 +31,11 @@ export const DEPRECATED_GEMINI_MODELS = new Set([
  * speed, and production JSON/AST reliability. Retired 2.5/2.0 models are never included.
  */
 export const ACTIVE_GEMINI_STREAM_MODELS = [
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash",
     "gemini-3-flash-preview",
-    "gemini-3.8-flash",
     "gemini-3.7-flash",
     "gemini-3.1-flash-lite",
 ] as const;
@@ -98,9 +101,9 @@ export function getGeminiCandidateModels(preferredModel?: string | null): string
 }
 
 /**
- * Builds candidate models for the Cline SDK Agent in `/api/improve`.
- * Keeps `gemini-3.5-flash` (natively cataloged in `@cline/llms`) first unless an
- * explicit `GEMINI_IMPROVE_MODEL` override is configured, then fails over cleanly.
+ * Builds candidate models for the native Gemini function-calling agent in `/api/improve`.
+ * Prioritizes `GEMINI_IMPROVE_MODEL` or `gemini-4-hydrogen` (Free-tier flagship UI quality),
+ * then fails over cleanly through active Flash models.
  */
 export function getImproveCandidateModels(
     preferredImproveModel?: string | null,
@@ -112,9 +115,10 @@ export function getImproveCandidateModels(
         ...(normalizedImprove ? [normalizedImprove] : []),
         DEFAULT_IMPROVE_GEMINI_MODEL,
         ...(normalizedFallback ? [normalizedFallback] : []),
-        "gemini-3.6-flash",
-        "gemini-3-flash-preview",
         "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3-flash-preview",
         "gemini-3.1-flash-lite",
         "gemini-3.5-flash-lite",
     ];

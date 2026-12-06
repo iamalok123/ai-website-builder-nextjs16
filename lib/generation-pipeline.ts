@@ -11,6 +11,8 @@ import {
     type FileSyntaxError,
 } from "@/lib/ai-json-parser";
 import { buildSyntaxRepairPrompt, DIAGNOSTIC_FIX_SYSTEM_PROMPT } from "@/lib/ai-prompts";
+import type { DesignSpec } from "@/lib/design-architect";
+import { validateAndHydrateDesignFiles } from "@/lib/design-validator";
 import { generateGeminiContentWithFallback, type GeminiModelsClient } from "@/lib/gemini-client";
 import {
     extractWorkspaceMessageMeta,
@@ -88,6 +90,7 @@ export interface VerifyHealOptions {
     files: Record<string, { code: string }>;
     dependencies: Record<string, string>;
     title: string;
+    designSpec?: DesignSpec | null;
     externalSignal?: AbortSignal;
     contextLabel: string;
     onStatus?: (message: string) => void;
@@ -109,6 +112,7 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
         files,
         dependencies,
         title,
+        designSpec,
         externalSignal,
         contextLabel,
         onStatus,
@@ -116,8 +120,16 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
     } = options;
 
     const ensured = ensureStandardFiles(files, dependencies, title);
-    let fullFiles = ensured.files;
+    let fullFiles = validateAndHydrateDesignFiles(ensured.files, designSpec);
     let fullDeps = ensured.dependencies;
+
+    if (onRepairedFile) {
+        for (const [hydratedPath, hydratedFile] of Object.entries(fullFiles)) {
+            if (ensured.files[hydratedPath]?.code !== hydratedFile.code) {
+                onRepairedFile(hydratedPath, hydratedFile.code);
+            }
+        }
+    }
 
     onStatus?.("Verifying build integrity…");
     let syntaxErrors = validateProjectSyntax(fullFiles);
@@ -156,7 +168,7 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
 
             const reapplied = applyFileChanges(fullFiles, repairedParsed.files);
             const reEnsured = ensureStandardFiles(reapplied, fullDeps, title);
-            fullFiles = reEnsured.files;
+            fullFiles = validateAndHydrateDesignFiles(reEnsured.files, designSpec);
             fullDeps = reEnsured.dependencies;
 
             for (const [repairedPath, repairedObj] of Object.entries(repairedParsed.files)) {

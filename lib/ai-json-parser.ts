@@ -1777,7 +1777,7 @@ export function ensureStandardFiles(
     <title>${title || "Zephyre App"}</title>
     ${ZEPHYRE_ERROR_BRIDGE_SCRIPT}
   </head>
-  <body class="bg-black text-white">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

@@ -11,6 +11,7 @@ const mockWriteFilesToSandbox = vi.fn();
 const mockStartSandboxApp = vi.fn();
 const mockDeleteSandboxFiles = vi.fn();
 const mockReadSandboxBackendError = vi.fn();
+const mockCaptureSandboxScreenshots = vi.fn();
 const mockUserFindUnique = vi.fn();
 const mockUserUpdateMany = vi.fn();
 const mockWorkspaceFindUnique = vi.fn();
@@ -61,6 +62,7 @@ vi.mock("@/lib/e2b", () => ({
   startSandboxApp: (...args: unknown[]) => mockStartSandboxApp(...args),
   deleteSandboxFiles: (...args: unknown[]) => mockDeleteSandboxFiles(...args),
   readSandboxBackendError: (...args: unknown[]) => mockReadSandboxBackendError(...args),
+  captureSandboxScreenshots: (...args: unknown[]) => mockCaptureSandboxScreenshots(...args),
   prewarmSandboxBase: vi.fn(),
   E2B_SANDBOX_TIMEOUT_MS: 300_000,
   STANDARD_VITE_CONFIG: "export default {}",
@@ -98,11 +100,13 @@ vi.mock("@/lib/arcjet", async (importOriginal) => {
 });
 
 vi.mock("@/lib/gemini-client", () => ({
-  DEFAULT_GEMINI_MODEL: "gemini-3.6-flash",
+  DEFAULT_GEMINI_MODEL: "gemini-4-hydrogen",
+  DEFAULT_IMPROVE_GEMINI_MODEL: "gemini-4-hydrogen",
+  DEFAULT_ARCHITECT_GEMINI_MODEL: "gemini-3.5-flash-lite",
   streamGeminiWithFallback: (...args: unknown[]) => mockStreamGemini(...args),
   generateGeminiContentWithFallback: (...args: unknown[]) => mockGenerateGemini(...args),
   runGeminiImproveAgent: (...args: unknown[]) => mockRunImproveAgent(...args),
-  getImproveCandidateModels: () => ["gemini-3.5-flash"],
+  getImproveCandidateModels: () => ["gemini-4-hydrogen"],
   classifyGeminiError: () => ({ kind: "fatal", isRetryable: false, message: "err" }),
   formatUserFacingGeminiError: () => "err",
 }));
@@ -1064,5 +1068,97 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       { stream: true, last_event_id: "ev_1" },
       expect.any(Object)
     );
+  });
+
+  it("enforces sandbox & workspace ownership on /api/sandbox screenshot and /api/visual-audit routes", async () => {
+    const { POST: sandboxPost } = await import("@/app/api/sandbox/route");
+    const { POST: auditPost } = await import("@/app/api/visual-audit/route");
+
+    // 1. Unauthenticated /api/visual-audit rejected with 401
+    mockAuth.mockResolvedValueOnce({ userId: null });
+    const unauthRes = await auditPost(
+      new NextRequest("http://localhost/api/visual-audit", {
+        method: "POST",
+        body: JSON.stringify({ sandboxId: "sb_1", workspaceId: "ws_1" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(unauthRes.status).toBe(401);
+
+    // 2. Cross-user workspace ownership rejected with 403 on /api/visual-audit
+    mockAuth.mockResolvedValueOnce({ userId: "clerk_user_a" });
+    mockWorkspaceFindFirst.mockResolvedValueOnce(null);
+    const foreignWsRes = await auditPost(
+      new NextRequest("http://localhost/api/visual-audit", {
+        method: "POST",
+        body: JSON.stringify({ sandboxId: "sb_other", workspaceId: "ws_other" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(foreignWsRes.status).toBe(403);
+
+    // 3. Cross-user sandbox ownership rejected with 403 on /api/sandbox screenshot
+    mockAuth.mockResolvedValueOnce({ userId: "clerk_user_a" });
+    mockVerifySandboxOwnership.mockResolvedValueOnce("forbidden");
+    const foreignShotRes = await sandboxPost(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({ action: "screenshot", sandboxId: "sb_other" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(foreignShotRes.status).toBe(403);
+
+    // 4. Owned /api/visual-audit captures sandbox screenshots and returns Vision + telemetry critique
+    mockAuth.mockResolvedValueOnce({ userId: "clerk_user_a" });
+    mockWorkspaceFindFirst.mockResolvedValueOnce({
+      id: "ws_1",
+      userId: "db_user_a",
+      fileData: { files: { "/src/App.jsx": { code: "export default function App(){}" } } },
+    });
+    mockVerifySandboxOwnership.mockResolvedValueOnce("owner");
+    mockConnectE2bSandbox.mockResolvedValueOnce({
+      setTimeout: vi.fn().mockResolvedValue(undefined),
+    });
+    mockCaptureSandboxScreenshots.mockResolvedValueOnce({
+      desktopBase64: "ZGVza3RvcA==",
+      mobileBase64: "bW9iaWxl",
+      mimeType: "image/jpeg",
+      metrics: {
+        desktopWidth: 1440,
+        desktopScrollWidth: 1440,
+        desktopOverflowPx: 0,
+        mobileWidth: 375,
+        mobileScrollWidth: 420,
+        mobileOverflowPx: 45,
+        emptyRoot: false,
+        brokenImageCount: 0,
+        bodyBg: "rgb(255, 255, 255)",
+        bodyColor: "rgb(17, 17, 17)",
+        h1FontSize: "42px",
+        consoleErrors: [],
+      },
+    });
+    mockGenerateGemini.mockResolvedValueOnce({
+      text: JSON.stringify({
+        clean: false,
+        summary: "Mobile navigation overflows horizontally.",
+        issues: ["Header links overflow 375px viewport"],
+        surgicalFixPrompt: "Collapse header navigation into mobile sheet at md breakpoint.",
+      }),
+    });
+
+    const auditOk = await auditPost(
+      new NextRequest("http://localhost/api/visual-audit", {
+        method: "POST",
+        body: JSON.stringify({ sandboxId: "sb_1", workspaceId: "ws_1" }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(auditOk.status).toBe(200);
+    const auditJson = await auditOk.json();
+    expect(auditJson.clean).toBe(false);
+    expect(auditJson.issues.some((i: string) => i.includes("45px"))).toBe(true);
+    expect(auditJson.surgicalFixPrompt).toContain("Collapse header navigation");
   });
 });

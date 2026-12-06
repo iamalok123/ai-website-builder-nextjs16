@@ -54,10 +54,10 @@ describe("Domain Knowledge & Feature Expansion Engine", () => {
         expect(bp).toContain("Atmospheric Metrics");
     });
 
-    it("should fall back to universal luxury product standard for general prompts", () => {
+    it("should fall back to universal design-led product standard for general prompts", () => {
         const bp = synthesizeDomainBlueprint("Create an inventory tracker for a vintage car collection");
-        expect(bp).toContain("AWARD-WINNING FULL-STACK DIGITAL PRODUCT");
-        expect(bp).toContain("Sticky Luxury Navigation Bar");
+        expect(bp).toContain("DESIGN-LED FULL-STACK DIGITAL PRODUCT");
+        expect(bp).toContain("Responsive Navigation Shell");
         expect(bp).toContain("Multi-View Architecture");
     });
 });

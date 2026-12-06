@@ -35,4 +35,7 @@ export {
     ensureSandboxSwap,
     prewarmSandboxBase,
     startSandboxApp,
+    captureSandboxScreenshots,
+    type SandboxVisualMetrics,
+    type SandboxScreenshotResult,
 } from "@/lib/e2b-client";
