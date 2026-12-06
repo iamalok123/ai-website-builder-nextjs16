@@ -110,6 +110,61 @@ export function formatFileSize(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const COMPRESSIBLE_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const MAX_IMAGE_DIMENSION = 1600;
+const MIN_BYTES_FOR_COMPRESSION = 200 * 1024;
+
+/**
+ * Downscales and WebP-compresses oversized raster images in-browser before uploading
+ * to keep Supabase 1 GB free storage & Gemini Vision payload sizes lean.
+ * Passes through SVGs, animated GIFs, small images, and server/test runs untouched.
+ */
+async function maybeCompressImageForUpload(
+    file: File,
+    category: AttachmentCategory
+): Promise<File> {
+    if (
+        category !== "image" ||
+        file.size < MIN_BYTES_FOR_COMPRESSION ||
+        !COMPRESSIBLE_IMAGE_TYPES.has(file.type) ||
+        typeof document === "undefined" ||
+        typeof createImageBitmap !== "function"
+    ) {
+        return file;
+    }
+
+    let bitmap: ImageBitmap | null = null;
+    try {
+        bitmap = await createImageBitmap(file);
+        const longestSide = Math.max(bitmap.width, bitmap.height);
+        const scale = longestSide > MAX_IMAGE_DIMENSION ? MAX_IMAGE_DIMENSION / longestSide : 1;
+        const targetW = Math.max(1, Math.round(bitmap.width * scale));
+        const targetH = Math.max(1, Math.round(bitmap.height * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return file;
+
+        ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+
+        const blob = await new Promise<Blob | null>((resolve) => {
+            canvas.toBlob((out) => resolve(out), "image/webp", 0.82);
+        });
+        if (!blob || blob.size >= file.size) {
+            return file;
+        }
+
+        const baseName = file.name.replace(/\.[^.]+$/, "");
+        return new File([blob], `${baseName}.webp`, { type: "image/webp" });
+    } catch {
+        return file;
+    } finally {
+        bitmap?.close();
+    }
+}
+
 /**
  * Reads a File object into an AttachedFile structure with base64/content and optional Supabase URL
  */
@@ -128,9 +183,10 @@ export async function processFileAttachment(
     }
 
     const { category } = validation;
-    const name = file.name;
-    const type = file.type || `application/octet-stream`;
-    const size = file.size;
+    const optimizedFile = await maybeCompressImageForUpload(file, category);
+    const name = optimizedFile.name;
+    const type = optimizedFile.type || `application/octet-stream`;
+    const size = optimizedFile.size;
 
     let content: string | undefined;
     let base64: string | undefined;
@@ -145,7 +201,7 @@ export async function processFileAttachment(
 
             const { error: uploadError } = await options.supabaseClient.storage
                 .from("workspace-images")
-                .upload(path, file, { contentType: type, upsert: true });
+                .upload(path, optimizedFile, { contentType: type, upsert: true });
 
             if (!uploadError) {
                 const { data } = options.supabaseClient.storage
@@ -162,7 +218,7 @@ export async function processFileAttachment(
 
     // 2. Extract text content or fallback binary base64 when no persistent URL exists
     if (category === "text" || category === "data" || category === "code") {
-        content = await file.text();
+        content = await optimizedFile.text();
     } else if (!url) {
         if (typeof FileReader !== "undefined") {
             base64 = await new Promise<string>((resolve, reject) => {
@@ -173,10 +229,10 @@ export async function processFileAttachment(
                     resolve(commaIdx !== -1 ? res.slice(commaIdx + 1) : res);
                 };
                 reader.onerror = (err) => reject(err);
-                reader.readAsDataURL(file);
+                reader.readAsDataURL(optimizedFile);
             });
         } else {
-            const buf = await file.arrayBuffer();
+            const buf = await optimizedFile.arrayBuffer();
             base64 = Buffer.from(buf).toString("base64");
         }
     }

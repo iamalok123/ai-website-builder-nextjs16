@@ -389,13 +389,17 @@ export function useSandbox({
         syncSandboxFiles,
     ]);
 
+    const lastHealthCheckAtRef = useRef(0);
+
     // Self-healing preview watchdog & backend crash log reporter
+    // Intentionally avoids periodic keepalive pings so idle sandboxes auto-pause to $0 after timeout
     useEffect(() => {
         if (!sandboxId || !previewUrl || isGenerating || isImproving || isStartingSandbox) return;
 
         let isCancelled = false;
         const checkHealth = async () => {
             if (isCancelled) return;
+            lastHealthCheckAtRef.current = Date.now();
             try {
                 const res = await fetch("/api/sandbox", {
                     method: "POST",
@@ -446,13 +450,12 @@ export function useSandbox({
 
         const timer1 = setTimeout(checkHealth, 3000);
         const timer2 = setTimeout(checkHealth, 10000);
-        const keepaliveInterval = setInterval(() => {
-            if (typeof document === "undefined" || document.visibilityState === "visible") {
-                checkHealth();
-            }
-        }, 4 * 60 * 1000);
         const handleVisibilityChange = () => {
-            if (typeof document !== "undefined" && document.visibilityState === "visible") {
+            if (
+                typeof document !== "undefined" &&
+                document.visibilityState === "visible" &&
+                Date.now() - lastHealthCheckAtRef.current >= 60_000
+            ) {
                 checkHealth();
             }
         };
@@ -462,7 +465,6 @@ export function useSandbox({
             isCancelled = true;
             clearTimeout(timer1);
             clearTimeout(timer2);
-            clearInterval(keepaliveInterval);
             document.removeEventListener("visibilitychange", handleVisibilityChange);
         };
     }, [sandboxId, previewUrl, isGenerating, isImproving, isStartingSandbox]);

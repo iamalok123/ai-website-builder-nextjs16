@@ -5,6 +5,7 @@ const mockAuth = vi.fn();
 const mockVerifySandboxOwnership = vi.fn();
 const mockCreateE2bSandbox = vi.fn();
 const mockConnectE2bSandbox = vi.fn();
+const mockPauseE2bSandbox = vi.fn();
 const mockKillE2bSandbox = vi.fn();
 const mockWriteFilesToSandbox = vi.fn();
 const mockStartSandboxApp = vi.fn();
@@ -39,12 +40,13 @@ vi.mock("@/lib/e2b", () => ({
   verifySandboxOwnership: (...args: unknown[]) => mockVerifySandboxOwnership(...args),
   createE2bSandbox: (...args: unknown[]) => mockCreateE2bSandbox(...args),
   connectE2bSandbox: (...args: unknown[]) => mockConnectE2bSandbox(...args),
+  pauseE2bSandbox: (...args: unknown[]) => mockPauseE2bSandbox(...args),
   killE2bSandbox: (...args: unknown[]) => mockKillE2bSandbox(...args),
   writeFilesToSandbox: (...args: unknown[]) => mockWriteFilesToSandbox(...args),
   startSandboxApp: (...args: unknown[]) => mockStartSandboxApp(...args),
   deleteSandboxFiles: (...args: unknown[]) => mockDeleteSandboxFiles(...args),
   readSandboxBackendError: (...args: unknown[]) => mockReadSandboxBackendError(...args),
-  E2B_SANDBOX_TIMEOUT_MS: 900_000,
+  E2B_SANDBOX_TIMEOUT_MS: 300_000,
   STANDARD_VITE_CONFIG: "export default {}",
   normalizeClientApiUrls: (c: string) => c,
   prepareBackendServerFiles: (c: string) => ({ isCjs: false, files: { "server.js": c } }),

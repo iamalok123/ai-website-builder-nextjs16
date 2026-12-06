@@ -22,39 +22,43 @@ const aj = arcjet({
 let hasWarnedMissingArcjetKey = false;
 
 export default clerkMiddleware(async (auth, req) => {
-    // Allow external health pings and Clerk/Svix webhook deliveries without Arcjet bot blocking
-    if (
-        req.nextUrl.pathname.startsWith("/api/health") ||
-        req.nextUrl.pathname.startsWith("/api/webhooks")
-    ) {
+    const pathname = req.nextUrl.pathname;
+
+    // Allow health pings and Clerk/Svix webhook deliveries cleanly without bot interception
+    if (pathname.startsWith("/api/health") || pathname.startsWith("/api/webhooks")) {
         return NextResponse.next();
     }
 
-    if (process.env.ARCJET_KEY) {
-        try {
-            const decision = await aj.protect(req);
-            if (decision.isErrored?.()) {
-                console.warn("[Proxy/Arcjet] Arcjet decision errored, failing open:", decision.reason);
-            } else if (decision.isDenied()) {
-                if (req.nextUrl.pathname.startsWith("/api")) {
-                    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    // Reserve Arcjet's 10k/mo free quota for actual SSR page visits and route-level AI endpoints
+    // (/api/gen-ai-code and /api/improve run dedicated Arcjet protection in-route; skip API subresources/prefetches here)
+    const isApiRoute = pathname.startsWith("/api/");
+    const isPrefetch =
+        req.headers.get("next-router-prefetch") === "1" ||
+        req.headers.get("purpose") === "prefetch";
+
+    if (!isApiRoute && !isPrefetch) {
+        if (process.env.ARCJET_KEY) {
+            try {
+                const decision = await aj.protect(req);
+                if (decision.isErrored?.()) {
+                    console.warn("[Proxy/Arcjet] Arcjet decision errored, failing open:", decision.reason);
+                } else if (decision.isDenied()) {
+                    return new NextResponse(
+                        "<!doctype html><html><body style='background:#09090b;color:#f4f4f5;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0'><div style='text-align:center;padding:24px'><h2>Access Denied (403)</h2><p style='color:#a1a1aa'>Request blocked by security policy.</p></div></body></html>",
+                        { status: 403, headers: { "content-type": "text/html; charset=utf-8" } }
+                    );
                 }
-                return new NextResponse(
-                    "<!doctype html><html><body style='background:#09090b;color:#f4f4f5;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0'><div style='text-align:center;padding:24px'><h2>Access Denied (403)</h2><p style='color:#a1a1aa'>Request blocked by security policy.</p></div></body></html>",
-                    { status: 403, headers: { "content-type": "text/html; charset=utf-8" } }
-                );
+            } catch (err) {
+                console.warn("[Proxy/Arcjet] Arcjet check failed, failing open:", err);
             }
-        } catch (err) {
-            console.warn("[Proxy/Arcjet] Arcjet check failed, failing open:", err);
+        } else if (process.env.NODE_ENV === "production" && !hasWarnedMissingArcjetKey) {
+            hasWarnedMissingArcjetKey = true;
+            console.warn("[Security] ARCJET_KEY is not configured in production; global bot/shield protection is inactive.");
         }
-    } else if (process.env.NODE_ENV === "production" && !hasWarnedMissingArcjetKey) {
-        hasWarnedMissingArcjetKey = true;
-        console.warn("[Security] ARCJET_KEY is not configured in production; global bot/shield protection is inactive.");
     }
 
     // Clerk auth guard — redirect unauthenticated users away from /workspace and /projects
     const { userId, redirectToSignIn } = await auth();
-    const pathname = req.nextUrl.pathname;
     const isProtected = pathname.startsWith("/workspace") || pathname.startsWith("/projects");
 
     if (!userId && isProtected) {

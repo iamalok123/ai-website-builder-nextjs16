@@ -20,6 +20,7 @@ export {
     createE2bSandbox,
     verifySandboxOwnership,
     connectE2bSandbox,
+    pauseE2bSandbox,
     killE2bSandbox,
     deleteSandboxFiles,
     readSandboxBackendError,

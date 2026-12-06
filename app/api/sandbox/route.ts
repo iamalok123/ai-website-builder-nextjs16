@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
     createE2bSandbox,
     connectE2bSandbox,
+    pauseE2bSandbox,
     killE2bSandbox,
     verifySandboxOwnership,
     writeFilesToSandbox,
@@ -94,7 +95,7 @@ export async function POST(req: NextRequest) {
             changedFiles,
             deletedPaths,
         } = body as {
-            action: "start" | "sync" | "stop" | "health" | "ping";
+            action: "start" | "sync" | "stop" | "pause" | "health" | "ping";
             sandboxId?: string;
             previousSandboxId?: string;
             workspaceId?: string;
@@ -451,6 +452,19 @@ export async function POST(req: NextRequest) {
             } catch {
                 return NextResponse.json({ success: true, healthy: false });
             }
+        }
+
+        if (action === "pause") {
+            if (!sandboxId) {
+                return NextResponse.json({ error: "sandboxId is required to pause" }, { status: 400 });
+            }
+
+            const ownership = await ensureOwnedSandbox(sandboxId, userId);
+            if (!ownership.expired && ownership.errorResponse) {
+                return ownership.errorResponse;
+            }
+            const paused = ownership.expired ? false : await pauseE2bSandbox(sandboxId);
+            return NextResponse.json({ success: true, paused });
         }
 
         if (action === "stop") {

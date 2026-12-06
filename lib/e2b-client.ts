@@ -18,7 +18,7 @@ import {
     prepareBackendServerFiles,
 } from "@/lib/e2b-scripts";
 
-export const E2B_SANDBOX_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes default idle timeout
+export const E2B_SANDBOX_TIMEOUT_MS = 5 * 60 * 1000; // 5-minute active idle window before auto-pausing to $0
 const CROSS_USER_IDLE_PRUNE_AGE_MS = 10 * 60 * 1000;
 
 export function getE2bApiKey(): string {
@@ -40,7 +40,7 @@ export function getE2bApiKey(): string {
  * pruning to the requesting user's oldest containers first and never terminating
  * another user's recently created active sandbox.
  */
-export async function pruneStaleSandboxes(keepCount = 10, ownerId?: string): Promise<number> {
+export async function pruneStaleSandboxes(keepCount = 6, ownerId?: string): Promise<number> {
     try {
         const apiKey = getE2bApiKey();
         const paginator = Sandbox.list({ apiKey });
@@ -130,9 +130,9 @@ export async function createE2bSandbox(
             msg.includes("429")
         ) {
             console.warn(
-                "[E2B] Concurrent sandbox limit (20) reached. Automatically pruning stale microVMs and retrying..."
+                "[E2B] Concurrent sandbox limit reached. Automatically pruning stale microVMs and retrying..."
             );
-            await pruneStaleSandboxes(8, ownerId);
+            await pruneStaleSandboxes(6, ownerId);
             await new Promise((res) => setTimeout(res, 500));
             return await Sandbox.create(createConfig);
         }
@@ -173,6 +173,18 @@ export async function verifySandboxOwnership(
 export async function connectE2bSandbox(sandboxId: string): Promise<Sandbox> {
     const apiKey = getE2bApiKey();
     return await Sandbox.connect(sandboxId, { apiKey });
+}
+
+/**
+ * Gracefully pauses a sandbox (preserving filesystem and memory at $0 compute cost).
+ */
+export async function pauseE2bSandbox(sandboxId: string): Promise<boolean> {
+    const apiKey = getE2bApiKey();
+    try {
+        return await Sandbox.pause(sandboxId, { apiKey });
+    } catch {
+        return false;
+    }
 }
 
 /**

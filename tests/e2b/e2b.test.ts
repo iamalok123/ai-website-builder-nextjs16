@@ -58,8 +58,8 @@ describe("E2B Sandbox Configuration & Stack Detection", () => {
   });
 
   describe("Constants & Network Defaults", () => {
-    it("should define a 15-minute default timeout", () => {
-      expect(E2B_SANDBOX_TIMEOUT_MS).toBe(15 * 60 * 1000);
+    it("should define a 5-minute active idle window before auto-pause", () => {
+      expect(E2B_SANDBOX_TIMEOUT_MS).toBe(5 * 60 * 1000);
     });
 
     it("should formulate expected network configuration with public access and host masking", () => {

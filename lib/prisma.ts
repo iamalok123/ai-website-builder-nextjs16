@@ -7,10 +7,17 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 function createPrismaClient() {
+    const parsedMax = Number(process.env.DB_POOL_MAX);
+    const isServerlessOrProd =
+        Boolean(process.env.VERCEL) ||
+        Boolean(process.env.RENDER) ||
+        process.env.NODE_ENV === "production";
+    const poolMax = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : isServerlessOrProd ? 3 : 10;
+
     const adapter = new PrismaPg({
         connectionString: process.env.DATABASE_URL!,
-        max: 10,
-        idleTimeoutMillis: 30_000,
+        max: poolMax,
+        idleTimeoutMillis: 15_000,
         connectionTimeoutMillis: 10_000,
     });
     return new PrismaClient({ adapter });
