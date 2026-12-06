@@ -6,7 +6,18 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/prisma";
 import { checkUser } from "@/lib/checkUser";
-import type { WorkspaceUser, WorkspaceData, FileData } from "@/types/workspace";
+import {
+    MAX_WORKSPACE_SNAPSHOTS,
+    createPrunedWorkspaceSnapshot,
+    decompressWorkspaceFileData,
+    hydrateWorkspaceMessages,
+} from "@/lib/workspace-persistence";
+import type {
+    WorkspaceUser,
+    WorkspaceData,
+    WorkspaceSnapshotSummary,
+    FileData,
+} from "@/types/workspace";
 
 export type { WorkspaceUser, WorkspaceData } from "@/types/workspace";
 
@@ -80,11 +91,34 @@ export async function getWorkspaceById(
             select: {
                 id: true,
                 title: true,
+                version: true,
                 messages: true,
                 fileData: true,
                 sandboxId: true,
                 activeRequestId: true,
                 userId: true,
+                messageRecords: {
+                    orderBy: { seq: "asc" },
+                    select: {
+                        role: true,
+                        content: true,
+                        displayContent: true,
+                        imageUrl: true,
+                        attachedFiles: true,
+                    },
+                },
+                snapshots: {
+                    orderBy: [{ createdAt: "desc" }, { version: "desc" }],
+                    take: MAX_WORKSPACE_SNAPSHOTS,
+                    select: {
+                        id: true,
+                        version: true,
+                        source: true,
+                        summary: true,
+                        title: true,
+                        createdAt: true,
+                    },
+                },
             },
         });
     } catch (err) {
@@ -96,25 +130,41 @@ export async function getWorkspaceById(
         redirect("/projects");
     }
 
-    return workspace;
+    const hydratedMessages = hydrateWorkspaceMessages(
+        workspace.messages,
+        workspace.messageRecords
+    );
+
+    return {
+        id: workspace.id,
+        title: workspace.title,
+        version: workspace.version ?? 1,
+        messages: hydratedMessages,
+        fileData: workspace.fileData,
+        snapshots: workspace.snapshots ?? [],
+        sandboxId: workspace.sandboxId,
+        activeRequestId: workspace.activeRequestId,
+        userId: workspace.userId,
+    };
 }
 
-// ─── Update workspace file data directly ──────────────────────────────────────
+// ─── Update workspace file data directly with optimistic version lock ────────
 
 export async function updateWorkspaceFileData(
     workspaceId: string,
     userId: string,
-    fileData: FileData
-): Promise<void> {
+    fileData: FileData,
+    expectedVersion?: number
+): Promise<{ saved: boolean; version?: number; conflict?: boolean }> {
     const { userId: clerkId } = await auth();
-    if (!clerkId) return; // Must be authenticated
+    if (!clerkId) return { saved: false };
 
-    if (!workspaceId || !userId) return;
+    if (!workspaceId || !userId) return { saved: false };
 
     const validated = WorkspaceFileDataSchema.safeParse(fileData);
     if (!validated.success) {
         console.warn("[updateWorkspaceFileData] Rejected malformed fileData payload:", validated.error.flatten());
-        return;
+        return { saved: false };
     }
 
     // Verify the caller owns this workspace via their Clerk ID
@@ -122,15 +172,124 @@ export async function updateWorkspaceFileData(
         where: { clerkId },
         select: { id: true },
     });
-    if (!user || user.id !== userId) return;
+    if (!user || user.id !== userId) return { saved: false };
 
     try {
-        await db.workspace.update({
-            where: { id_userId: { id: workspaceId, userId } },
-            data: { fileData: validated.data as never },
+        const updateOp = await db.workspace.updateMany({
+            where: {
+                id: workspaceId,
+                userId,
+                ...(typeof expectedVersion === "number" ? { version: expectedVersion } : {}),
+            },
+            data: {
+                fileData: validated.data as never,
+                version: { increment: 1 },
+            },
         });
+
+        if (updateOp.count === 0) {
+            return { saved: false, conflict: typeof expectedVersion === "number" };
+        }
+
         revalidatePath("/projects");
+        return {
+            saved: true,
+            version: typeof expectedVersion === "number" ? expectedVersion + 1 : undefined,
+        };
     } catch (e) {
         console.error("Failed to update workspace file data:", e);
+        return { saved: false };
+    }
+}
+
+// ─── Revert workspace codebase to a stored compressed snapshot checkpoint ────
+
+export async function revertWorkspaceSnapshot(
+    workspaceId: string,
+    snapshotId: string
+): Promise<{
+    success: boolean;
+    error?: string;
+    fileData?: FileData;
+    version?: number;
+    snapshots?: WorkspaceSnapshotSummary[];
+}> {
+    try {
+        const { userId: clerkId } = await auth();
+        if (!clerkId) {
+            return { success: false, error: "Unauthorized" };
+        }
+        if (!workspaceId || !snapshotId) {
+            return { success: false, error: "Workspace ID and Snapshot ID are required" };
+        }
+
+        const user = await db.user.findUnique({
+            where: { clerkId },
+            select: { id: true },
+        });
+        if (!user) {
+            return { success: false, error: "User not found" };
+        }
+
+        const workspace = await db.workspace.findUnique({
+            where: { id_userId: { id: workspaceId, userId: user.id } },
+            select: { id: true, title: true, version: true },
+        });
+        if (!workspace) {
+            return { success: false, error: "Workspace not found" };
+        }
+
+        const snapshot = await db.workspaceSnapshot.findFirst({
+            where: { id: snapshotId, workspaceId },
+            select: {
+                id: true,
+                version: true,
+                title: true,
+                fileDataGzip: true,
+            },
+        });
+        if (!snapshot) {
+            return { success: false, error: "Snapshot not found" };
+        }
+
+        const restoredRaw = decompressWorkspaceFileData(snapshot.fileDataGzip);
+        const validated = WorkspaceFileDataSchema.safeParse(restoredRaw);
+        if (!validated.success) {
+            return { success: false, error: "Snapshot data is corrupted" };
+        }
+
+        const restoredFileData: FileData = validated.data;
+        const updatedWorkspace = await db.workspace.update({
+            where: { id_userId: { id: workspaceId, userId: user.id } },
+            data: {
+                fileData: restoredFileData as never,
+                version: { increment: 1 },
+            },
+            select: { version: true, title: true },
+        });
+
+        const nextVersion = updatedWorkspace.version ?? workspace.version + 1;
+        const snapshots = await createPrunedWorkspaceSnapshot({
+            workspaceId,
+            version: nextVersion,
+            source: "revert",
+            summary: `Restored v${snapshot.version}`,
+            title: updatedWorkspace.title ?? snapshot.title,
+            fileData: restoredFileData,
+        });
+
+        revalidatePath("/projects");
+        return {
+            success: true,
+            fileData: restoredFileData,
+            version: nextVersion,
+            snapshots,
+        };
+    } catch (err) {
+        console.error("[revertWorkspaceSnapshot] failed:", err);
+        return {
+            success: false,
+            error: err instanceof Error ? err.message : "Failed to restore snapshot",
+        };
     }
 }

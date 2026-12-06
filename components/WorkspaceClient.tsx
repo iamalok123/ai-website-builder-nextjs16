@@ -20,9 +20,13 @@ import type {
     FileData,
     StatusStep,
     WorkspaceData,
+    WorkspaceSnapshotSummary,
     AttachedFile,
 } from "@/types/workspace";
-import { updateWorkspaceFileData } from "@/actions/workspace";
+import {
+    revertWorkspaceSnapshot,
+    updateWorkspaceFileData,
+} from "@/actions/workspace";
 import type { UserCreditInfo } from "@/actions/user";
 import { buildErrorFixPrompt, formatErrorFixDisplay, parseRawError } from "@/lib/error-fixer";
 import { SUBSCRIPTION_UPDATED_EVENT } from "@/lib/subscription-sync";
@@ -87,6 +91,15 @@ export function WorkspaceClient({
     const [fileData, setFileData] = useState<FileData | null>(
         parseFileData(workspace?.fileData)
     );
+    const [snapshots, setSnapshots] = useState<WorkspaceSnapshotSummary[]>(
+        Array.isArray(workspace?.snapshots) ? workspace.snapshots : []
+    );
+    const [isRevertingSnapshot, setIsRevertingSnapshot] = useState(false);
+
+    const workspaceVersionRef = useRef<number>(workspace?.version ?? 1);
+    useEffect(() => {
+        workspaceVersionRef.current = workspace?.version ?? 1;
+    }, [workspace?.version]);
 
     const [credits, setCredits] = useState(userCredits);
     const [plan, setPlan] = useState(userPlan);
@@ -157,9 +170,19 @@ export function WorkspaceClient({
         if (!isManualEditRef.current) return;
 
         const timeout = setTimeout(() => {
-            updateWorkspaceFileData(workspaceId, userId, fileData)
-                .then(() => {
+            updateWorkspaceFileData(
+                workspaceId,
+                userId,
+                fileData,
+                workspaceVersionRef.current
+            )
+                .then((res) => {
                     isManualEditRef.current = false;
+                    if (res?.saved && typeof res.version === "number") {
+                        workspaceVersionRef.current = res.version;
+                    } else if (res?.conflict) {
+                        toast.info("Workspace updated in another session; auto-save skipped to prevent overwrite.");
+                    }
                 })
                 .catch((err) => {
                     console.error("Auto-save failed:", err);
@@ -223,7 +246,15 @@ export function WorkspaceClient({
 
             // Flush any pending manual editor changes so Postgres stays authoritative before generating
             if (currentWorkspaceId && isManualEditRef.current && fileDataRef.current) {
-                await updateWorkspaceFileData(currentWorkspaceId, userId, fileDataRef.current).catch(() => {});
+                const flushed = await updateWorkspaceFileData(
+                    currentWorkspaceId,
+                    userId,
+                    fileDataRef.current,
+                    workspaceVersionRef.current
+                ).catch(() => null);
+                if (flushed?.saved && typeof flushed.version === "number") {
+                    workspaceVersionRef.current = flushed.version;
+                }
                 isManualEditRef.current = false;
             }
 
@@ -332,6 +363,12 @@ export function WorkspaceClient({
                                 isManualEditRef.current = false;
                                 setWorkspaceId(event.workspaceId);
                                 setFileData(event.fileData);
+                                if (typeof event.version === "number") {
+                                    workspaceVersionRef.current = event.version;
+                                }
+                                if (Array.isArray(event.snapshots)) {
+                                    setSnapshots(event.snapshots);
+                                }
                                 setCredits(event.creditsRemaining);
                                 window.dispatchEvent(
                                     new CustomEvent<UserCreditInfo>(SUBSCRIPTION_UPDATED_EVENT, {
@@ -374,6 +411,12 @@ export function WorkspaceClient({
                                     isManualEditRef.current = false;
                                     setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
                                     setFileData(parseFileData(recData.workspace.fileData));
+                                    if (typeof recData.workspace.version === "number") {
+                                        workspaceVersionRef.current = recData.workspace.version;
+                                    }
+                                    if (Array.isArray(recData.workspace.snapshots)) {
+                                        setSnapshots(recData.workspace.snapshots);
+                                    }
                                     if (typeof recData.workspace.sandboxId === "string" || recData.workspace.sandboxId === null) {
                                         setWorkspaceSandboxId(recData.workspace.sandboxId);
                                     }
@@ -544,6 +587,12 @@ export function WorkspaceClient({
                                 // Apply all patches at once now that the stream is complete
                                 isManualEditRef.current = false;
                                 setFileData(event.fileData);
+                                if (typeof event.version === "number") {
+                                    workspaceVersionRef.current = event.version;
+                                }
+                                if (Array.isArray(event.snapshots)) {
+                                    setSnapshots(event.snapshots);
+                                }
                                 setCredits(event.creditsRemaining);
                                 window.dispatchEvent(
                                     new CustomEvent<UserCreditInfo>(SUBSCRIPTION_UPDATED_EVENT, {
@@ -581,6 +630,12 @@ export function WorkspaceClient({
                                     isManualEditRef.current = false;
                                     setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
                                     setFileData(parseFileData(recData.workspace.fileData));
+                                    if (typeof recData.workspace.version === "number") {
+                                        workspaceVersionRef.current = recData.workspace.version;
+                                    }
+                                    if (Array.isArray(recData.workspace.snapshots)) {
+                                        setSnapshots(recData.workspace.snapshots);
+                                    }
                                     if (typeof recData.workspace.sandboxId === "string" || recData.workspace.sandboxId === null) {
                                         setWorkspaceSandboxId(recData.workspace.sandboxId);
                                     }
@@ -646,6 +701,35 @@ export function WorkspaceClient({
         []
     );
 
+
+    const handleRevertSnapshot = useCallback(
+        async (snapshotId: string) => {
+            const currentId = workspaceIdRef.current;
+            if (!currentId || isGenerating || isImproving || isRevertingSnapshot) return;
+            setIsRevertingSnapshot(true);
+            try {
+                const res = await revertWorkspaceSnapshot(currentId, snapshotId);
+                if (!res.success || !res.fileData) {
+                    toast.error(res.error || "Failed to restore snapshot");
+                    return;
+                }
+                isManualEditRef.current = false;
+                setFileData(res.fileData);
+                if (typeof res.version === "number") {
+                    workspaceVersionRef.current = res.version;
+                }
+                if (Array.isArray(res.snapshots)) {
+                    setSnapshots(res.snapshots);
+                }
+                toast.success("Restored version checkpoint and synced preview.");
+            } catch {
+                toast.error("Failed to restore checkpoint");
+            } finally {
+                setIsRevertingSnapshot(false);
+            }
+        },
+        [isGenerating, isImproving, isRevertingSnapshot]
+    );
 
     const toggleMobileView = useCallback(() => {
         setMobileView((prev) => (prev === "chat" ? "preview" : "chat"));
@@ -722,6 +806,9 @@ export function WorkspaceClient({
                             setSelectedTarget(target);
                             setMobileView("chat");
                         }}
+                        snapshots={snapshots}
+                        onRevertSnapshot={handleRevertSnapshot}
+                        isRevertingSnapshot={isRevertingSnapshot}
                     />
                 </div>
             </div>

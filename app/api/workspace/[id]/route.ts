@@ -1,6 +1,10 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/prisma";
+import {
+    MAX_WORKSPACE_SNAPSHOTS,
+    hydrateWorkspaceMessages,
+} from "@/lib/workspace-persistence";
 
 export const dynamic = "force-dynamic";
 
@@ -26,10 +30,33 @@ export async function GET(
         select: {
             id: true,
             title: true,
+            version: true,
             messages: true,
             fileData: true,
             sandboxId: true,
             activeRequestId: true,
+            messageRecords: {
+                orderBy: { seq: "asc" },
+                select: {
+                    role: true,
+                    content: true,
+                    displayContent: true,
+                    imageUrl: true,
+                    attachedFiles: true,
+                },
+            },
+            snapshots: {
+                orderBy: [{ createdAt: "desc" }, { version: "desc" }],
+                take: MAX_WORKSPACE_SNAPSHOTS,
+                select: {
+                    id: true,
+                    version: true,
+                    source: true,
+                    summary: true,
+                    title: true,
+                    createdAt: true,
+                },
+            },
             user: {
                 select: {
                     credits: true,
@@ -47,8 +74,10 @@ export async function GET(
         workspace: {
             id: workspace.id,
             title: workspace.title,
-            messages: workspace.messages,
+            version: workspace.version ?? 1,
+            messages: hydrateWorkspaceMessages(workspace.messages, workspace.messageRecords),
             fileData: workspace.fileData,
+            snapshots: workspace.snapshots ?? [],
             sandboxId: workspace.sandboxId,
             activeRequestId: workspace.activeRequestId,
         },

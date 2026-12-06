@@ -28,21 +28,54 @@ model User {
 }
 
 model Workspace {
-  id              String   @id @default(cuid())
+  id              String             @id @default(cuid())
   title           String?
   userId          String
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages        Json     @default("[]")
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages        Json               @default("[]")
   firstPrompt     String?
-  messageCount    Int      @default(0)
+  messageCount    Int                @default(0)
+  version         Int                @default(1)
   sandboxId       String?
   activeRequestId String?
   fileData        Json?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  messageRecords  WorkspaceMessage[]
+  snapshots       WorkspaceSnapshot[]
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
 
   @@unique([id, userId])
   @@index([userId])
+}
+
+model WorkspaceMessage {
+  id             String    @id @default(cuid())
+  workspaceId    String
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  seq            Int
+  role           String
+  content        String
+  displayContent String?
+  imageUrl       String?
+  attachedFiles  Json?
+  createdAt      DateTime  @default(now())
+
+  @@unique([workspaceId, seq])
+  @@index([workspaceId, seq])
+}
+
+model WorkspaceSnapshot {
+  id           String    @id @default(cuid())
+  workspaceId  String
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  version      Int
+  source       String    @default("generate")
+  summary      String    @default("")
+  title        String?
+  fileDataGzip Bytes
+  createdAt    DateTime  @default(now())
+
+  @@index([workspaceId, createdAt])
 }
 
 model WebhookEvent {

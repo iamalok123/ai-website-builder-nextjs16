@@ -133,7 +133,17 @@ export async function deleteProject(workspaceId: string): Promise<{ success: boo
 
         const workspace = await db.workspace.findFirst({
             where: { id: workspaceId, userId: user.id },
-            select: { id: true, messages: true },
+            select: {
+                id: true,
+                messages: true,
+                messageRecords: {
+                    select: {
+                        content: true,
+                        imageUrl: true,
+                        attachedFiles: true,
+                    },
+                },
+            },
         });
 
         const deleteOp = await db.workspace.deleteMany({
@@ -145,7 +155,11 @@ export async function deleteProject(workspaceId: string): Promise<{ success: boo
         }
 
         if (workspace) {
-            const storagePaths = extractStoragePathsFromMessages(workspace.messages, user.id);
+            const storageSources =
+                workspace.messageRecords && workspace.messageRecords.length > 0
+                    ? workspace.messageRecords
+                    : workspace.messages;
+            const storagePaths = extractStoragePathsFromMessages(storageSources, user.id);
             await cleanupProjectStorageAssets(storagePaths);
         }
 

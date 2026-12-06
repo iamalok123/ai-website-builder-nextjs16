@@ -17,12 +17,22 @@ import {
     Monitor,
     PanelLeftOpen,
     Crosshair,
+    History,
+    RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import type { FileData, StatusStep } from "@/types/workspace";
+import type { FileData, StatusStep, WorkspaceSnapshotSummary } from "@/types/workspace";
 import { getFileIcon } from "@/components/ui/file-icons";
 import {
     ErrorInfo,
@@ -67,6 +77,9 @@ interface CodePanelProps {
     isChatOpen?: boolean;
     onToggleChat?: () => void;
     onInspectElement?: (targetLabel: string) => void;
+    snapshots?: WorkspaceSnapshotSummary[];
+    onRevertSnapshot?: (snapshotId: string) => Promise<void>;
+    isRevertingSnapshot?: boolean;
 }
 
 export function CodePanel({
@@ -85,6 +98,9 @@ export function CodePanel({
     isChatOpen,
     onToggleChat,
     onInspectElement,
+    snapshots = [],
+    onRevertSnapshot,
+    isRevertingSnapshot = false,
 }: CodePanelProps) {
     const [activeTab, setActiveTab] = useState<ActiveTab>("preview");
     const [viewport, setViewport] = useState<Viewport>("desktop");
@@ -562,6 +578,61 @@ export function CodePanel({
                                     <span className="hidden sm:inline">Share URL</span>
                                 </Button>
                             </>
+                        )}
+
+                        {workspaceId && snapshots.length > 0 && onRevertSnapshot && (
+                            <DropdownMenu>
+                                <DropdownMenuTrigger
+                                    disabled={Boolean(isGenerating || isImproving || isRevertingSnapshot)}
+                                    title="Restore a previous AI checkpoint"
+                                    className="inline-flex items-center justify-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-md text-xs font-medium text-zinc-400 hover:text-white hover:bg-white/5 disabled:opacity-50 disabled:pointer-events-none cursor-pointer transition-colors"
+                                >
+                                    {isRevertingSnapshot ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-orange-400" />
+                                    ) : (
+                                        <History className="h-3.5 w-3.5" />
+                                    )}
+                                    <span className="hidden sm:inline">History</span>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent
+                                    align="end"
+                                    className="w-72 border border-white/10 bg-[#12121a] text-zinc-200 shadow-2xl"
+                                >
+                                    <DropdownMenuLabel className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                                        <span>Saved Checkpoints</span>
+                                        <span className="text-[10px] font-mono text-zinc-500">Latest 5</span>
+                                    </DropdownMenuLabel>
+                                    <DropdownMenuSeparator className="bg-white/10" />
+                                    {snapshots.map((snap) => {
+                                        const ts = new Date(snap.createdAt);
+                                        const timeLabel = Number.isNaN(ts.getTime())
+                                            ? ""
+                                            : ts.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                                        return (
+                                            <DropdownMenuItem
+                                                key={snap.id}
+                                                onClick={() => onRevertSnapshot(snap.id)}
+                                                className="flex flex-col items-start gap-1 py-2 px-2.5 cursor-pointer hover:bg-white/5 focus:bg-white/10 focus:text-white"
+                                            >
+                                                <div className="flex w-full items-center justify-between gap-2">
+                                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-white">
+                                                        <RotateCcw className="h-3 w-3 text-orange-400" />
+                                                        v{snap.version} · {snap.source}
+                                                    </span>
+                                                    <span className="text-[10px] font-mono text-zinc-500">
+                                                        {timeLabel}
+                                                    </span>
+                                                </div>
+                                                {snap.summary && (
+                                                    <span className="line-clamp-1 w-full text-[11px] text-zinc-400">
+                                                        {snap.summary}
+                                                    </span>
+                                                )}
+                                            </DropdownMenuItem>
+                                        );
+                                    })}
+                                </DropdownMenuContent>
+                            </DropdownMenu>
                         )}
 
                         <Button

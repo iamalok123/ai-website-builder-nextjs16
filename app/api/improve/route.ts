@@ -16,6 +16,11 @@ import {
     sanitizeMessagesForPersistence,
 } from "@/lib/message-sanitizer";
 import {
+    createPrunedWorkspaceSnapshot,
+    hydrateWorkspaceMessages,
+    syncWorkspaceMessages,
+} from "@/lib/workspace-persistence";
+import {
     applyFileChanges,
     ensureStandardFiles,
     normalizeFilePaths,
@@ -102,7 +107,23 @@ export async function POST(request: NextRequest) {
 
     const existingWorkspace = await db.workspace.findUnique({
         where: { id_userId: { id: workspaceId, userId } },
-        select: { id: true, messages: true, fileData: true },
+        select: {
+            id: true,
+            title: true,
+            version: true,
+            messages: true,
+            fileData: true,
+            messageRecords: {
+                orderBy: { seq: "asc" },
+                select: {
+                    role: true,
+                    content: true,
+                    displayContent: true,
+                    imageUrl: true,
+                    attachedFiles: true,
+                },
+            },
+        },
     });
     if (!existingWorkspace) {
         return Response.json({ message: "Workspace not found" }, { status: 404 });
@@ -513,17 +534,12 @@ RULES:
                 // ── Save updated workspace (credit already locked up front) ──────
 
                 const summaryText = finalSummary || result.outputText || "Updated workspace files.";
-                const rawExistingMessages = Array.isArray(existingWorkspace.messages)
-                    ? (existingWorkspace.messages as unknown[])
-                    : [];
-                const existingMessages = rawExistingMessages.filter(
-                    (m): m is Message =>
-                        typeof m === "object" &&
-                        m !== null &&
-                        "role" in m &&
-                        "content" in m &&
-                        typeof (m as { content?: unknown }).content === "string"
+                const existingMessages = hydrateWorkspaceMessages(
+                    existingWorkspace.messages,
+                    existingWorkspace.messageRecords
                 );
+                const priorMessageCount =
+                    existingWorkspace.messageRecords?.length ?? existingMessages.length;
                 const updatedMessages: Message[] = sanitizeMessagesForPersistence([
                     ...existingMessages,
                     { role: "user", content: userRequest.trim() },
@@ -537,16 +553,31 @@ RULES:
                     title: fileData.title,
                 };
 
-                await db.workspace.update({
+                const savedWorkspace = await db.workspace.update({
                     where: { id_userId: { id: workspaceId, userId } },
                     data: {
                         messages: updatedMessages as never,
                         firstPrompt: messageMeta.firstPrompt,
                         messageCount: messageMeta.messageCount,
+                        version: { increment: 1 },
                         activeRequestId: requestId ?? null,
                         fileData: newFileData as never,
                     },
+                    select: { version: true, title: true },
                 });
+
+                const savedVersion = savedWorkspace.version ?? (existingWorkspace.version ? existingWorkspace.version + 1 : 2);
+                const [, snapshots] = await Promise.all([
+                    syncWorkspaceMessages(workspaceId, updatedMessages, priorMessageCount),
+                    createPrunedWorkspaceSnapshot({
+                        workspaceId,
+                        version: savedVersion,
+                        source: "improve",
+                        summary: summaryText,
+                        title: savedWorkspace.title ?? fileData.title,
+                        fileData: newFileData,
+                    }),
+                ]);
                 creditCommitted = true;
 
                 const updatedUser = await db.user.findUnique({
@@ -565,6 +596,8 @@ RULES:
                 enqueue(
                     sseEvent("done", {
                         fileData: newFileData,
+                        version: savedVersion,
+                        snapshots,
                         summary: summaryText,
                         creditsRemaining: updatedUser?.credits ?? Math.max(0, user.credits - CREDIT_COST_PER_GENERATION),
                     })

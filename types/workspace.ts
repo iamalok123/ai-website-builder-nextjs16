@@ -32,11 +32,22 @@ export interface StatusStep {
     status: "running" | "done";
 }
 
+export interface WorkspaceSnapshotSummary {
+    id: string;
+    version: number;
+    source: string;
+    summary: string;
+    title: string | null;
+    createdAt: Date | string;
+}
+
 export interface WorkspaceData {
     id: string;
     title: string | null;
     messages: unknown;
     fileData: unknown;
+    version?: number;
+    snapshots?: WorkspaceSnapshotSummary[];
     sandboxId?: string | null;
     activeRequestId?: string | null;
 }

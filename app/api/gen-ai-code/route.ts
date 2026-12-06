@@ -22,6 +22,12 @@ import {
     extractWorkspaceMessageMeta,
     sanitizeMessagesForPersistence,
 } from "@/lib/message-sanitizer";
+import {
+    createPrunedWorkspaceSnapshot,
+    hydrateWorkspaceMessages,
+    syncWorkspaceMessages,
+    type StoredWorkspaceMessageRow,
+} from "@/lib/workspace-persistence";
 
 
 
@@ -259,30 +265,42 @@ export async function POST(req: NextRequest) {
     // ── Load authoritative workspace before Arcjet / credit reservation ───────
     let existingWorkspace: {
         id: string;
+        version?: number;
         messages: unknown;
         fileData: unknown;
+        messageRecords?: StoredWorkspaceMessageRow[];
     } | null = null;
 
     if (workspaceId) {
         existingWorkspace = await db.workspace.findUnique({
             where: { id_userId: { id: workspaceId, userId } },
-            select: { id: true, messages: true, fileData: true },
+            select: {
+                id: true,
+                version: true,
+                messages: true,
+                fileData: true,
+                messageRecords: {
+                    orderBy: { seq: "asc" },
+                    select: {
+                        role: true,
+                        content: true,
+                        displayContent: true,
+                        imageUrl: true,
+                        attachedFiles: true,
+                    },
+                },
+            },
         });
     }
 
+    const priorMessages = existingWorkspace
+        ? hydrateWorkspaceMessages(existingWorkspace.messages, existingWorkspace.messageRecords)
+        : [];
+    const priorMessageCount = existingWorkspace?.messageRecords?.length ?? priorMessages.length;
+
     let authoritativeMessages: Message[] = [];
     if (message && existingWorkspace) {
-        const storedMsgs = Array.isArray(existingWorkspace.messages)
-            ? (existingWorkspace.messages as unknown[]).filter(
-                  (m): m is Message =>
-                      typeof m === "object" &&
-                      m !== null &&
-                      "role" in m &&
-                      "content" in m &&
-                      typeof (m as { content?: unknown }).content === "string"
-              )
-            : [];
-        authoritativeMessages = [...storedMsgs, message];
+        authoritativeMessages = [...priorMessages, message];
     } else if (Array.isArray(messages) && messages.length > 0) {
         authoritativeMessages = messages;
     } else if (message) {
@@ -575,9 +593,11 @@ export async function POST(req: NextRequest) {
                             messages: updatedMessages as never,
                             firstPrompt: messageMeta.firstPrompt,
                             messageCount: messageMeta.messageCount,
+                            version: { increment: 1 },
                             activeRequestId: requestId ?? null,
                             fileData: newFileData as never,
                         },
+                        select: { id: true, version: true, title: true },
                     })
                     : await db.workspace.create({
                         data: {
@@ -589,9 +609,22 @@ export async function POST(req: NextRequest) {
                             activeRequestId: requestId ?? null,
                             fileData: newFileData as never,
                         },
+                        select: { id: true, version: true, title: true },
                     });
 
                 finalWorkspaceId = savedWorkspace.id;
+                const savedVersion = savedWorkspace.version ?? (existingWorkspace?.version ? existingWorkspace.version + 1 : 1);
+                const [, snapshots] = await Promise.all([
+                    syncWorkspaceMessages(finalWorkspaceId, updatedMessages, workspaceId ? priorMessageCount : 0),
+                    createPrunedWorkspaceSnapshot({
+                        workspaceId: finalWorkspaceId,
+                        version: savedVersion,
+                        source: "generate",
+                        summary: assistantMessage,
+                        title: savedWorkspace.title ?? finalTitle,
+                        fileData: newFileData,
+                    }),
+                ]);
                 creditCommitted = true;
 
                 // Re-fetch updated credit balance
@@ -610,6 +643,8 @@ export async function POST(req: NextRequest) {
                 enqueue(
                     sseEvent("done", {
                         workspaceId: finalWorkspaceId,
+                        version: savedVersion,
+                        snapshots,
                         assistantMessage,
                         fileData: newFileData,
                         creditsRemaining: updatedUser?.credits ?? Math.max(0, user.credits - CREDIT_COST_PER_GENERATION),
