@@ -577,7 +577,7 @@ export interface GenerateWithFallbackOptions {
  */
 export async function generateGeminiContentWithFallback(
     options: GenerateWithFallbackOptions
-): Promise<{ text: string; modelUsed: string }> {
+): Promise<{ text: string; modelUsed: string; groundingSources?: GroundingSource[] }> {
     const {
         client,
         preferredModel,
@@ -614,9 +614,13 @@ export async function generateGeminiContentWithFallback(
                     },
                 },
             });
+            const collectedSources = new Map<string, GroundingSource>();
+            collectGroundingSources(response.candidates?.[0], collectedSources);
+            const groundingSources = Array.from(collectedSources.values());
             return {
                 text: response.text || "",
                 modelUsed: model,
+                ...(groundingSources.length > 0 ? { groundingSources } : {}),
             };
         } catch (err: unknown) {
             lastError = err;

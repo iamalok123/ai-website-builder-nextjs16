@@ -161,6 +161,7 @@ ai_website_builder_nextjs_16/
 │   ├── arcjet.ts                    # Arcjet security rules configuration
 │   ├── checkUser.ts                 # Resilient Clerk-to-Prisma user sync & auto-provisioning
 │   ├── constants.ts                 # Application constants (e.g. credit cost rules)
+│   ├── deep-research.ts             # Deep Research prompt/multimodal/steps/citations helpers
 │   ├── e2b-client.ts                # E2B microVM lifecycle, prewarm, pruning & sync engine
 │   ├── e2b.ts                       # E2B helper barrel & script builders
 │   ├── file-attachments.ts          # Multi-format attachment guardrails, blacklist & payload builders
@@ -301,7 +302,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser to start bui
   4. Validates NPM dependencies, heals syntax/media URLs, checks abort status, and commits versioned files & snapshots atomically.
 
 ### 3. `POST / GET / DELETE /api/research`
-- **Description:** Pro-gated Deep Research assistant using `@google/genai` background Interactions (`ai.interactions.create`/`get`/`cancel`) with automatic grounded `googleSearch` synthesis fallback.
+- **Description:** Pro-gated Deep Research assistant over `v1beta` `@google/genai` background Interactions (`deep-research-preview-04-2026` and `deep-research-max-preview-04-2026`) enabling `thinking_summaries: "auto"`, native `visualization: "auto"`, optional `collaborative_planning`, multimodal PDF/image context, follow-up `previous_interaction_id`, citation extraction, `?stream=1` resumable SSE (`last_event_id`), and automatic grounded `googleSearch` synthesis fallback.
 
 ### 4. `POST /api/sandbox` & `/api/sandbox/proxy`
 - **Description:** Manages E2B Cloud MicroVM lifecycles (`warm`, `start`, `sync`, `health`/`ping`, `pause`, `stop`) with ownership verification, `warmSandboxId` reuse, and SSRF-hardened authenticated reverse proxying.

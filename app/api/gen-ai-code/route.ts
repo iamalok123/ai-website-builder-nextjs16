@@ -17,7 +17,6 @@ import {
     streamGeminiWithFallback,
 } from "@/lib/gemini-client";
 import { isDiagnosticPrompt, extractDiagnosticSummary } from "@/lib/error-fixer";
-import { isSafeExternalUrl } from "@/lib/security";
 import { validateDependencies } from "@/lib/npm-validator";
 import { hydrateWorkspaceMessages, type StoredWorkspaceMessageRow } from "@/lib/workspace-persistence";
 import {
@@ -34,7 +33,11 @@ import {
     commitWorkspaceTurn,
     verifyAndSelfHealWorkspaceFiles,
 } from "@/lib/generation-pipeline";
-import { healBrokenUnsplashUrls } from "@/lib/media-resolver";
+import {
+    healBrokenUnsplashUrls,
+    fetchSafeExternalBinary,
+    MAX_ACTIVE_TURN_BINARY_BYTES,
+} from "@/lib/media-resolver";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
 
@@ -45,44 +48,6 @@ function sseEvent(type: string, payload: unknown): string {
 function trimHistory(messages: Message[]): Message[] {
     if (messages.length <= 10) return messages;
     return [messages[0], ...messages.slice(-8)];
-}
-
-const MAX_EXTERNAL_ASSET_BYTES = 10 * 1024 * 1024;
-const MAX_ACTIVE_TURN_BINARY_BYTES = 12 * 1024 * 1024;
-
-async function fetchSafeExternalBinary(
-    rawUrl: string,
-    fallbackMime: string
-): Promise<{ base64: string; mimeType: string; byteLength: number } | null> {
-    if (!isSafeExternalUrl(rawUrl)) {
-        console.warn("[Security SSRF Block] Blocked untrusted URL:", rawUrl);
-        return null;
-    }
-
-    const res = await fetch(rawUrl, {
-        signal: AbortSignal.timeout(5000),
-        redirect: "manual",
-    });
-
-    if (!res.ok) return null;
-
-    const declaredLength = Number(res.headers.get("content-length") || "0");
-    if (declaredLength > MAX_EXTERNAL_ASSET_BYTES) {
-        console.warn("[Security] Skipped oversized external attachment:", rawUrl);
-        return null;
-    }
-
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength > MAX_EXTERNAL_ASSET_BYTES) {
-        console.warn("[Security] Skipped oversized external attachment body:", rawUrl);
-        return null;
-    }
-
-    return {
-        base64: Buffer.from(buf).toString("base64"),
-        mimeType: res.headers.get("content-type") || fallbackMime,
-        byteLength: buf.byteLength,
-    };
 }
 
 /**

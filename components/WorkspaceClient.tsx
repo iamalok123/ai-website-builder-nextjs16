@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { ChatPanel } from "./ChatPanel";
 import dynamic from "next/dynamic";
 
@@ -747,6 +747,11 @@ export function WorkspaceClient({
         setMobileView((prev) => (prev === "chat" ? "preview" : "chat"));
     }, [setMobileView]);
 
+    const workspaceFilePaths = useMemo(
+        () => (fileData?.files ? Object.keys(fileData.files).slice(0, 40) : undefined),
+        [fileData]
+    );
+
     return (
         <>
             {/* Workspace — Responsive layout (stacked on mobile, side-by-side on desktop) */}
@@ -777,6 +782,7 @@ export function WorkspaceClient({
                         selectedTarget={selectedTarget}
                         onClearTarget={() => setSelectedTarget(null)}
                         isProUser={plan === "pro"}
+                        workspaceFilePaths={workspaceFilePaths}
                     />
                 </div>
                 

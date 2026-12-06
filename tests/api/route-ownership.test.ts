@@ -961,7 +961,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       new NextRequest("http://localhost/api/research?id=int_abc&userId=db_user_a")
     );
     expect(getRes.status).toBe(200);
-    expect(await getRes.json()).toEqual({
+    expect(await getRes.json()).toMatchObject({
       interactionId: "int_abc",
       status: "completed",
       brief: "Verified competitor benchmarks",
@@ -977,5 +977,92 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(deleteRes.status).toBe(200);
     expect(await deleteRes.json()).toEqual({ cancelled: true });
     expect(mockInteractionsCancel).toHaveBeenCalledWith("int_abc");
+  });
+
+  it("supports Deep Research Max fallback, agent_config flags, follow-up state, and resumable SSE streaming", async () => {
+    const { POST: researchPost, GET: researchGet } = await import("@/app/api/research/route");
+    mockAuth.mockResolvedValue({
+      userId: "clerk_user_a",
+      has: ({ plan }: { plan: string }) => plan === "pro",
+    });
+
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
+    mockInteractionsCreate
+      .mockRejectedValueOnce(Object.assign(new Error("Max agent unavailable"), { status: 404 }))
+      .mockResolvedValueOnce({
+        id: "int_plan_1",
+        status: "requires_action",
+        output_text: "### Proposed Research Plan\n1. Compare SaaS benchmarks",
+        steps: [],
+      });
+
+    const maxRes = await researchPost(
+      new NextRequest("http://localhost/api/research", {
+        method: "POST",
+        body: JSON.stringify({
+          userId: "db_user_a",
+          topic: "Enterprise SaaS Analytics",
+          depth: "max",
+          collaborativePlanning: true,
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(maxRes.status).toBe(200);
+    const maxJson = await maxRes.json();
+    expect(maxJson.interactionId).toBe("int_plan_1");
+    expect(maxJson.status).toBe("requires_action");
+    expect(maxJson.agent).toBe("deep-research-preview-04-2026");
+
+    expect(mockInteractionsCreate).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        agent: "deep-research-max-preview-04-2026",
+        background: true,
+        store: true,
+        agent_config: {
+          type: "deep-research",
+          thinking_summaries: "auto",
+          visualization: "auto",
+          collaborative_planning: true,
+        },
+      }),
+      expect.any(Object)
+    );
+
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
+    mockInteractionsGet.mockResolvedValueOnce(
+      (async function* () {
+        yield {
+          event_type: "step.delta",
+          event_id: "ev_2",
+          delta: { type: "thought_summary", content: { type: "text", text: "Checking competitors" } },
+        };
+        yield {
+          event_type: "interaction.completed",
+          event_id: "ev_3",
+          interaction: {
+            id: "int_plan_1",
+            status: "completed",
+            output_text: "Final competitive breakdown",
+            steps: [],
+          },
+        };
+      })()
+    );
+
+    const sseRes = await researchGet(
+      new NextRequest("http://localhost/api/research?id=int_plan_1&userId=db_user_a&stream=1&lastEventId=ev_1")
+    );
+    expect(sseRes.status).toBe(200);
+    const sseBody = await sseRes.text();
+    expect(sseBody).toContain('"type":"thought"');
+    expect(sseBody).toContain("Checking competitors");
+    expect(sseBody).toContain('"type":"done"');
+    expect(mockInteractionsGet).toHaveBeenCalledWith(
+      "int_plan_1",
+      { stream: true, last_event_id: "ev_1" },
+      expect.any(Object)
+    );
   });
 });

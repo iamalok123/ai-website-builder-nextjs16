@@ -153,3 +153,45 @@ export async function healBrokenUnsplashUrls(
 export function clearMediaHealthCache(): void {
     mediaHealthCache.clear();
 }
+
+export const MAX_EXTERNAL_ASSET_BYTES = 10 * 1024 * 1024;
+export const MAX_ACTIVE_TURN_BINARY_BYTES = 12 * 1024 * 1024;
+
+/**
+ * Fetches an external binary image or PDF attachment safely with SSRF checks,
+ * redirect blocking, timeouts, and strict byte limits to keep Render Free RAM bounded.
+ */
+export async function fetchSafeExternalBinary(
+    rawUrl: string,
+    fallbackMime: string
+): Promise<{ base64: string; mimeType: string; byteLength: number } | null> {
+    if (!isSafeExternalUrl(rawUrl)) {
+        console.warn("[Security SSRF Block] Blocked untrusted URL:", rawUrl);
+        return null;
+    }
+
+    const res = await fetch(rawUrl, {
+        signal: AbortSignal.timeout(5000),
+        redirect: "manual",
+    });
+
+    if (!res.ok) return null;
+
+    const declaredLength = Number(res.headers.get("content-length") || "0");
+    if (declaredLength > MAX_EXTERNAL_ASSET_BYTES) {
+        console.warn("[Security] Skipped oversized external attachment:", rawUrl);
+        return null;
+    }
+
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > MAX_EXTERNAL_ASSET_BYTES) {
+        console.warn("[Security] Skipped oversized external attachment body:", rawUrl);
+        return null;
+    }
+
+    return {
+        base64: Buffer.from(buf).toString("base64"),
+        mimeType: res.headers.get("content-type") || fallbackMime,
+        byteLength: buf.byteLength,
+    };
+}

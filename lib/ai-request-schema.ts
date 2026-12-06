@@ -69,10 +69,21 @@ export const ImproveRequestSchema = z.object({
     useWebSearch: z.boolean().optional(),
 });
 
+export const ResearchWorkspaceContextSchema = z.object({
+    title: z.string().trim().max(200).optional(),
+    stack: z.string().trim().max(60).optional(),
+    filePaths: z.array(z.string().max(260)).max(60).optional(),
+});
+
 export const ResearchRequestSchema = z.object({
     userId: z.string().trim().min(1, "Missing user ID").max(128),
     topic: z.string().trim().min(3, "Please enter a clearer research topic").max(MAX_RESEARCH_TOPIC_CHARS),
     workspaceId: z.string().trim().max(128).nullable().optional(),
+    depth: z.enum(["standard", "max"]).optional().default("standard"),
+    collaborativePlanning: z.boolean().optional().default(false),
+    previousInteractionId: z.string().trim().max(256).optional(),
+    attachedFiles: z.array(AttachedFileSchema).max(5).optional(),
+    workspaceContext: ResearchWorkspaceContextSchema.optional(),
 });
 
 /**

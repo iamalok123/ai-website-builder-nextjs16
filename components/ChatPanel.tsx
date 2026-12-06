@@ -17,11 +17,21 @@ import {
     AlertCircle,
     Globe,
     Compass,
+    ChevronDown,
+    Check,
 } from "lucide-react";
 import { isDiagnosticPrompt } from "@/lib/error-fixer";
 import { cn } from "@/lib/utils";
 import ReactMarkdown from "react-markdown";
 import { Button } from "@/components/ui/button";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { PricingModal } from "@/components/PricingModal";
 import type { Message, StatusStep, AttachedFile } from "@/types/workspace";
 import {
@@ -218,6 +228,25 @@ interface ChatPanelProps {
     selectedTarget?: string | null;
     onClearTarget?: () => void;
     isProUser?: boolean;
+    workspaceFilePaths?: string[];
+}
+
+interface ResearchProgressState {
+    latestThought?: string | null;
+    searchQueries?: string[];
+    fetchedUrls?: string[];
+    stepCount?: number;
+}
+
+interface ResearchSourceItem {
+    title: string;
+    url: string;
+}
+
+interface ResearchPlanPendingState {
+    interactionId: string;
+    topic: string;
+    planText: string;
 }
 
 export function ChatPanel({
@@ -237,6 +266,7 @@ export function ChatPanel({
     selectedTarget,
     onClearTarget,
     isProUser = false,
+    workspaceFilePaths,
 }: ChatPanelProps) {
     const { user } = useUser();
     const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -247,6 +277,14 @@ export function ChatPanel({
     const [isUploading, setIsUploading] = useState(false);
     const [webSearchEnabled, setWebSearchEnabled] = useState(false);
     const [isResearching, setIsResearching] = useState(false);
+    const [researchDepth, setResearchDepth] = useState<"standard" | "max">("standard");
+    const [collaborativePlanMode, setCollaborativePlanMode] = useState(false);
+    const [followUpFromPrior, setFollowUpFromPrior] = useState(true);
+    const [lastResearchInteractionId, setLastResearchInteractionId] = useState<string | null>(null);
+    const [researchProgress, setResearchProgress] = useState<ResearchProgressState | null>(null);
+    const [researchSources, setResearchSources] = useState<ResearchSourceItem[]>([]);
+    const [researchPlanPending, setResearchPlanPending] = useState<ResearchPlanPendingState | null>(null);
+    const [planFeedback, setPlanFeedback] = useState("");
     const researchInteractionIdRef = useRef<string | null>(null);
     const researchCancelledRef = useRef(false);
 
@@ -297,7 +335,7 @@ export function ChatPanel({
                 };
                 hasPendingStoragePrompt = Boolean(pendingParsed?.prompt);
             }
-        } catch {}
+        } catch { }
 
         const urlSearchFlag =
             typeof window !== "undefined" &&
@@ -315,7 +353,7 @@ export function ChatPanel({
         if (pendingParsed?.prompt) {
             try {
                 sessionStorage.removeItem("zephyre_pending_project");
-            } catch {}
+            } catch { }
             hasAutoSubmittedRef.current = true;
             onGenerate(pendingParsed.prompt, pendingParsed.attachedFiles, undefined, {
                 useWebSearch: Boolean(pendingParsed.useWebSearch || urlSearchFlag),
@@ -338,26 +376,35 @@ export function ChatPanel({
         };
     }, []);
 
-    const handleDeepResearch = async () => {
-        if (isResearching) {
-            researchCancelledRef.current = true;
-            const activeId = researchInteractionIdRef.current;
-            researchInteractionIdRef.current = null;
-            setIsResearching(false);
-            if (activeId) {
-                fetch(
-                    `/api/research?id=${encodeURIComponent(activeId)}&userId=${encodeURIComponent(userId)}`,
-                    { method: "DELETE" }
-                ).catch(() => {});
-            }
-            return;
-        }
-
-        const topic = input.trim();
-        if (!topic || isGenerating || isImproving || !isProUser) return;
+    const executeDeepResearchRequest = async (opts: {
+        rawTopic: string;
+        displayTopic?: string;
+        depth: "standard" | "max";
+        collaborativePlanning: boolean;
+        previousInteractionId?: string;
+    }) => {
+        const cleanTopic = opts.rawTopic.split("\n\n=== Research Brief ===")[0].trim();
+        const preservedTopic = (opts.displayTopic || cleanTopic).trim();
+        if (!cleanTopic || isGenerating || isImproving || !isProUser) return;
 
         researchCancelledRef.current = false;
+        setResearchPlanPending(null);
         setIsResearching(true);
+        setResearchProgress({
+            latestThought: opts.previousInteractionId
+                ? opts.collaborativePlanning
+                    ? "Continuing prior research…"
+                    : "Executing approved research plan…"
+                : opts.collaborativePlanning
+                    ? "Drafting structured research plan…"
+                    : opts.depth === "max"
+                        ? "Launching exhaustive multi-source investigation…"
+                        : "Starting multi-source research…",
+            searchQueries: [],
+            fetchedUrls: [],
+            stepCount: 0,
+        });
+
         try {
             const startRes = await fetch("/api/research", {
                 method: "POST",
@@ -365,7 +412,23 @@ export function ChatPanel({
                 body: JSON.stringify({
                     userId,
                     workspaceId: workspaceId ?? undefined,
-                    topic,
+                    topic: cleanTopic,
+                    depth: opts.depth,
+                    collaborativePlanning: opts.collaborativePlanning,
+                    ...(opts.previousInteractionId
+                        ? { previousInteractionId: opts.previousInteractionId }
+                        : {}),
+                    ...(!opts.previousInteractionId && pendingFiles.length > 0
+                        ? { attachedFiles: pendingFiles.slice(0, 5) }
+                        : {}),
+                    ...(workspaceFilePaths && workspaceFilePaths.length > 0
+                        ? {
+                            workspaceContext: {
+                                title: appTitle ?? undefined,
+                                filePaths: workspaceFilePaths,
+                            },
+                        }
+                        : {}),
                 }),
             });
             if (!startRes.ok) {
@@ -377,31 +440,78 @@ export function ChatPanel({
                 interactionId?: string | null;
                 status?: string;
                 brief?: string | null;
+                progress?: ResearchProgressState;
+                sources?: ResearchSourceItem[];
+                visualizationsCount?: number;
+                errorMessage?: string;
             };
             researchInteractionIdRef.current = current.interactionId ?? null;
+            if (current.interactionId) {
+                setLastResearchInteractionId(current.interactionId);
+            }
+            if (current.progress) {
+                setResearchProgress(current.progress);
+            }
 
+            let pollErrors = 0;
+            let pollCount = 0;
             while (
                 !researchCancelledRef.current &&
                 current.interactionId &&
-                (current.status === "in_progress" || current.status === "requires_action")
+                pollCount < 180 &&
+                (current.status === "in_progress" ||
+                    (!opts.collaborativePlanning && current.status === "requires_action"))
             ) {
-                await new Promise((r) => setTimeout(r, 3500));
+                pollCount++;
+                await new Promise((r) => setTimeout(r, 2500));
                 if (researchCancelledRef.current) return;
                 const pollRes = await fetch(
                     `/api/research?id=${encodeURIComponent(current.interactionId)}&userId=${encodeURIComponent(userId)}`,
                     { cache: "no-store" }
                 );
-                if (!pollRes.ok) break;
+                if (!pollRes.ok) {
+                    pollErrors++;
+                    if (pollErrors >= 3) break;
+                    continue;
+                }
+                pollErrors = 0;
                 current = await pollRes.json();
+                if (current.progress) {
+                    setResearchProgress(current.progress);
+                }
             }
 
             if (researchCancelledRef.current) return;
 
+            if (
+                opts.collaborativePlanning &&
+                current.interactionId &&
+                (current.status === "requires_action" || current.status === "completed") &&
+                current.brief?.trim()
+            ) {
+                setResearchPlanPending({
+                    interactionId: current.interactionId,
+                    topic: cleanTopic,
+                    planText: current.brief.trim(),
+                });
+                toast.success("Research plan ready — review and approve to start full synthesis.");
+                return;
+            }
+
             if (current.status === "completed" && current.brief?.trim()) {
-                setInput(`${topic}\n\n=== Research Brief ===\n${current.brief.trim()}`);
-                toast.success("Research brief added — review or press Enter to build.");
+                const nextSources = Array.isArray(current.sources) ? current.sources : [];
+                setResearchSources(nextSources);
+                setPlanFeedback("");
+                setInput(`${preservedTopic}\n\n=== Research Brief ===\n${current.brief.trim()}`);
+                toast.success(
+                    `Research brief added${nextSources.length > 0 ? ` (${nextSources.length} cited sources)` : ""
+                    } — review or press Enter to build.`
+                );
             } else {
-                toast.error("Research did not complete cleanly. Try refining your topic.");
+                toast.error(
+                    current.errorMessage ||
+                    "Research did not complete cleanly. Try refining your topic."
+                );
             }
         } catch {
             if (!researchCancelledRef.current) {
@@ -410,7 +520,53 @@ export function ChatPanel({
         } finally {
             researchInteractionIdRef.current = null;
             setIsResearching(false);
+            setResearchProgress(null);
         }
+    };
+
+    const handleDeepResearch = async () => {
+        if (isResearching) {
+            researchCancelledRef.current = true;
+            const activeId = researchInteractionIdRef.current;
+            researchInteractionIdRef.current = null;
+            setIsResearching(false);
+            setResearchProgress(null);
+            if (activeId) {
+                fetch(
+                    `/api/research?id=${encodeURIComponent(activeId)}&userId=${encodeURIComponent(userId)}`,
+                    { method: "DELETE" }
+                ).catch(() => { });
+            }
+            return;
+        }
+
+        const topic = input.trim();
+        if (!topic || isGenerating || isImproving || !isProUser) return;
+
+        await executeDeepResearchRequest({
+            rawTopic: topic,
+            depth: researchDepth,
+            collaborativePlanning: collaborativePlanMode,
+            previousInteractionId:
+                followUpFromPrior && lastResearchInteractionId && !collaborativePlanMode
+                    ? lastResearchInteractionId
+                    : undefined,
+        });
+    };
+
+    const handleApproveResearchPlan = async () => {
+        if (!researchPlanPending || isResearching) return;
+        const refinement = planFeedback.trim();
+        const approvalPrompt = refinement
+            ? `Proceed with the research plan, incorporating this refinement: ${refinement}`
+            : `Proceed and execute the full research plan for: ${researchPlanPending.topic}`;
+        await executeDeepResearchRequest({
+            rawTopic: approvalPrompt,
+            displayTopic: researchPlanPending.topic,
+            depth: researchDepth,
+            collaborativePlanning: false,
+            previousInteractionId: researchPlanPending.interactionId,
+        });
     };
 
     const handleSubmit = async () => {
@@ -478,7 +634,8 @@ export function ChatPanel({
         setPendingFiles((prev) => prev.filter((_, i) => i !== idx));
     };
 
-    const canSubmit = input.trim().length > 0 && !isGenerating && !isImproving && !noCredits;
+    const canSubmit =
+        input.trim().length > 0 && !isGenerating && !isImproving && !isResearching && !noCredits;
 
     return (
         <div className="flex h-full w-full shrink-0 flex-col border-b border-white/6 bg-[#0d0d0d] md:border-b-0">
@@ -759,36 +916,138 @@ export function ChatPanel({
                                 /\.(png|jpe?g|webp|svg|gif)$/i.test(file.name);
                             const thumbSrc = file.url || (file.base64 ? `data:${file.type};base64,${file.base64}` : null);
                             return (
-                            <div
-                                key={idx}
-                                className="relative group flex items-center gap-1.5 p-1.5 pr-2.5 rounded-lg bg-white/8 border border-white/10 text-xs font-mono text-white/90"
-                            >
-                                {isImageFile && thumbSrc ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img
-                                        src={thumbSrc}
-                                        alt={file.name}
-                                        className="h-7 w-7 rounded object-cover"
-                                    />
-                                ) : (
-                                    <FileCode className="h-4 w-4 text-orange-400 shrink-0 ml-1" />
-                                )}
-                                <span className="max-w-30 truncate">{file.name}</span>
-                                <span className="text-[10px] text-white/40">({formatFileSize(file.size)})</span>
-                                <button
-                                    type="button"
-                                    onClick={() => removePendingFile(idx)}
-                                    className="ml-1 p-0.5 rounded text-white/40 hover:text-white hover:bg-white/10 transition-colors"
-                                    title="Remove file"
+                                <div
+                                    key={idx}
+                                    className="relative group flex items-center gap-1.5 p-1.5 pr-2.5 rounded-lg bg-white/8 border border-white/10 text-xs font-mono text-white/90"
                                 >
-                                    <X className="h-3 w-3" />
-                                </button>
-                            </div>
-                        );})}
+                                    {isImageFile && thumbSrc ? (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img
+                                            src={thumbSrc}
+                                            alt={file.name}
+                                            className="h-7 w-7 rounded object-cover"
+                                        />
+                                    ) : (
+                                        <FileCode className="h-4 w-4 text-orange-400 shrink-0 ml-1" />
+                                    )}
+                                    <span className="max-w-30 truncate">{file.name}</span>
+                                    <span className="text-[10px] text-white/40">({formatFileSize(file.size)})</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => removePendingFile(idx)}
+                                        className="ml-1 p-0.5 rounded text-white/40 hover:text-white hover:bg-white/10 transition-colors"
+                                        title="Remove file"
+                                    >
+                                        <X className="h-3 w-3" />
+                                    </button>
+                                </div>
+                            );
+                        })}
                     </div>
                 )}
 
 
+
+                {/* Live Deep Research Progress Card */}
+                {isResearching && researchProgress && (
+                    <div className="mb-2.5 rounded-xl border border-amber-500/25 bg-amber-500/8 px-3 py-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-amber-200 font-medium">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300 shrink-0" />
+                                <span>
+                                    {researchDepth === "max" ? "Deep Research Max" : "Deep Research"}
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={handleDeepResearch}
+                                className="text-[11px] text-amber-300/80 hover:text-white transition-colors cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                        </div>
+                        {researchProgress.latestThought && (
+                            <p className="mt-1.5 text-[11px] leading-relaxed text-white/75 line-clamp-2">
+                                {researchProgress.latestThought}
+                            </p>
+                        )}
+                        {((researchProgress.searchQueries?.length ?? 0) > 0 ||
+                            (researchProgress.fetchedUrls?.length ?? 0) > 0) && (
+                                <div className="mt-2 flex flex-wrap gap-1">
+                                    {(researchProgress.searchQueries ?? []).slice(-3).map((q, idx) => (
+                                        <span
+                                            key={idx}
+                                            className="inline-flex items-center rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-white/70 truncate max-w-45"
+                                        >
+                                            Search: {q}
+                                        </span>
+                                    ))}
+                                    {(researchProgress.fetchedUrls?.length ?? 0) > 0 && (
+                                        <span className="inline-flex items-center rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-amber-200/80">
+                                            {researchProgress.fetchedUrls?.length} URLs read
+                                        </span>
+                                    )}
+                                </div>
+                            )}
+                    </div>
+                )}
+
+                {/* Collaborative Planning Review Card */}
+                {researchPlanPending && !isResearching && (
+                    <div className="mb-2.5 rounded-xl border border-amber-500/30 bg-[#14120e] p-3 text-xs space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-amber-200">
+                                Review Research Plan
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => setResearchPlanPending(null)}
+                                className="text-white/45 hover:text-white cursor-pointer"
+                                title="Dismiss plan"
+                            >
+                                <X className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+                        <div className="prose prose-xs prose-invert max-h-36 overflow-y-auto text-[11.5px] leading-relaxed text-white/80 pr-1">
+                            <ReactMarkdown>{researchPlanPending.planText}</ReactMarkdown>
+                        </div>
+                        <div className="flex items-center gap-1.5 pt-1">
+                            <input
+                                type="text"
+                                value={planFeedback}
+                                onChange={(e) => setPlanFeedback(e.target.value)}
+                                placeholder="Optional adjustment (or click Approve)…"
+                                className="flex-1 min-w-0 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-[11px] text-white placeholder:text-white/35 focus:outline-none focus:border-amber-500/40"
+                            />
+                            <Button
+                                type="button"
+                                size="sm"
+                                onClick={handleApproveResearchPlan}
+                                className="h-7 px-2.5 text-[11px] bg-amber-500 text-black hover:bg-amber-400 font-semibold shrink-0"
+                            >
+                                Approve &amp; Run
+                            </Button>
+                        </div>
+                    </div>
+                )}
+
+                {/* Grounded Research Citations Indicator */}
+                {researchSources.length > 0 && !isResearching && (
+                    <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-white/4 px-2.5 py-1.5 text-[11px] text-white/65">
+                        <span className="truncate">
+                            {researchSources.length} verified source
+                            {researchSources.length === 1 ? "" : "s"} attached to prompt
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => setResearchSources([])}
+                            className="text-white/40 hover:text-white cursor-pointer shrink-0"
+                            title="Clear sources badge"
+                        >
+                            <X className="h-3 w-3" />
+                        </button>
+                    </div>
+                )}
 
                 {/* Text Input Field */}
                 <div
@@ -850,31 +1109,99 @@ export function ChatPanel({
                             </button>
 
                             {isProUser && (
-                                <button
-                                    type="button"
-                                    onClick={handleDeepResearch}
-                                    disabled={(!input.trim() && !isResearching) || isGenerating || isImproving || noCredits}
-                                    title={
-                                        isResearching
-                                            ? "Cancel background research"
-                                            : "Pro: Research live industry specs & competitors before building"
-                                    }
-                                    className={cn(
-                                        "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0 border disabled:opacity-40 disabled:pointer-events-none",
-                                        isResearching
-                                            ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
-                                            : "border-white/8 bg-white/4 text-white/55 hover:text-white hover:bg-white/8"
-                                    )}
-                                >
-                                    {isResearching ? (
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
-                                    ) : (
-                                        <Compass className="h-3.5 w-3.5" />
-                                    )}
-                                    <span className="hidden sm:inline">
-                                        {isResearching ? "Researching…" : "Research"}
-                                    </span>
-                                </button>
+                                <div className="inline-flex items-center rounded-lg shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={handleDeepResearch}
+                                        disabled={(!input.trim() && !isResearching) || isGenerating || isImproving || noCredits}
+                                        title={
+                                            isResearching
+                                                ? "Cancel background research"
+                                                : `Pro: ${researchDepth === "max" ? "Max exhaustive" : "Standard"} Deep Research${collaborativePlanMode ? " (Plan First)" : ""}`
+                                        }
+                                        className={cn(
+                                            "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-l-lg text-xs font-medium transition-colors cursor-pointer border border-r-0 disabled:opacity-40 disabled:pointer-events-none",
+                                            isResearching
+                                                ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                                : "border-white/8 bg-white/4 text-white/55 hover:text-white hover:bg-white/8"
+                                        )}
+                                    >
+                                        {isResearching ? (
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+                                        ) : (
+                                            <Compass className="h-3.5 w-3.5" />
+                                        )}
+                                        <span className="hidden sm:inline">
+                                            {isResearching
+                                                ? "Researching…"
+                                                : researchDepth === "max"
+                                                    ? "Research Max"
+                                                    : "Research"}
+                                        </span>
+                                    </button>
+                                    <DropdownMenu>
+                                        <DropdownMenuTrigger
+                                            disabled={isResearching || isGenerating || isImproving || noCredits}
+                                            aria-label="Research options"
+                                            title="Deep Research options"
+                                            className={cn(
+                                                "inline-flex items-center justify-center h-8 w-6 rounded-r-lg border transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none",
+                                                isResearching
+                                                    ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                                    : "border-white/8 bg-white/4 text-white/45 hover:text-white hover:bg-white/8"
+                                            )}
+                                        >
+                                            <ChevronDown className="h-3 w-3" />
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent align="start" side="top" className="w-56 bg-[#141417] border-white/10 text-white">
+                                            <DropdownMenuLabel className="text-[11px] text-white/50">
+                                                Deep Research Mode
+                                            </DropdownMenuLabel>
+                                            <DropdownMenuItem
+                                                onClick={() => setResearchDepth("standard")}
+                                                className="text-xs flex items-center justify-between cursor-pointer"
+                                            >
+                                                <span>Standard (Fast Preview)</span>
+                                                {researchDepth === "standard" && <Check className="h-3.5 w-3.5 text-amber-400" />}
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                                onClick={() => setResearchDepth("max")}
+                                                className="text-xs flex items-center justify-between cursor-pointer"
+                                            >
+                                                <span>Max (Exhaustive 1M Spec)</span>
+                                                {researchDepth === "max" && <Check className="h-3.5 w-3.5 text-amber-400" />}
+                                            </DropdownMenuItem>
+                                            <DropdownMenuSeparator className="bg-white/10" />
+                                            <DropdownMenuItem
+                                                onClick={() => setCollaborativePlanMode((prev) => !prev)}
+                                                className="text-xs flex items-center justify-between cursor-pointer"
+                                            >
+                                                <span>Plan First (Approve Scope)</span>
+                                                {collaborativePlanMode && <Check className="h-3.5 w-3.5 text-amber-400" />}
+                                            </DropdownMenuItem>
+                                            {lastResearchInteractionId && (
+                                                <>
+                                                    <DropdownMenuItem
+                                                        onClick={() => setFollowUpFromPrior((prev) => !prev)}
+                                                        className="text-xs flex items-center justify-between cursor-pointer"
+                                                    >
+                                                        <span>Continue Prior Session</span>
+                                                        {followUpFromPrior && <Check className="h-3.5 w-3.5 text-amber-400" />}
+                                                    </DropdownMenuItem>
+                                                    <DropdownMenuItem
+                                                        onClick={() => {
+                                                            setLastResearchInteractionId(null);
+                                                            toast.success("Started fresh research context.");
+                                                        }}
+                                                        className="text-xs text-white/60 cursor-pointer"
+                                                    >
+                                                        Reset Research Context
+                                                    </DropdownMenuItem>
+                                                </>
+                                            )}
+                                        </DropdownMenuContent>
+                                    </DropdownMenu>
+                                </div>
                             )}
                         </div>
 
