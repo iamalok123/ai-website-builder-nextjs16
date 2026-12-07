@@ -6,11 +6,13 @@ import type { Message, FileData } from "@/types/workspace";
 import {
     parseLlmJson,
     applyFileChanges,
+    canAcceptPartialLlmFiles,
     validateProjectSyntax,
     createStreamingJsonFileExtractor,
     type ParsedLlmResponse,
 } from "@/lib/ai-json-parser";
 import { getSystemPrompt, isPythonPromptIntent, synthesizeDomainBlueprint } from "@/lib/ai-prompts";
+import { detectWorkspaceStack } from "@/lib/workspace-paths";
 import {
     formatDesignSpecForPrompt,
     generateDesignSpec,
@@ -394,15 +396,14 @@ export async function POST(req: NextRequest) {
                     effectiveFileData?.files &&
                         Object.keys(effectiveFileData.files).length > 0
                 );
+                const isPythonIntent = hasExistingWorkspaceFiles
+                    ? detectWorkspaceStack(effectiveFileData?.files) === "python"
+                    : isPythonPromptIntent(lastUserMessage);
                 const preferredModel = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
                 let designSpec: DesignSpec | null = null;
                 let designGuidance: string | undefined;
-                if (
-                    !isFixRequest &&
-                    !hasExistingWorkspaceFiles &&
-                    !isPythonPromptIntent(lastUserMessage)
-                ) {
+                if (!isFixRequest && !hasExistingWorkspaceFiles && !isPythonIntent) {
                     enqueue(
                         sseEvent("status", {
                             message: "Designing palette, typography & layout…",
@@ -481,10 +482,24 @@ export async function POST(req: NextRequest) {
                         if (text.trim().length < 150) return false;
                         try {
                             const candidate = parseLlmJson(text);
-                            return Boolean(
-                                candidate?.files &&
-                                    Object.keys(candidate.files).length > 0
-                            );
+                            return canAcceptPartialLlmFiles(candidate?.files, {
+                                hasExistingWorkspaceFiles,
+                                isFixRequest,
+                                isPythonIntent,
+                            });
+                        } catch {
+                            return false;
+                        }
+                    },
+                    validateCompletedText: (text) => {
+                        if (text.trim().length < 100) return false;
+                        try {
+                            const candidate = parseLlmJson(text);
+                            return canAcceptPartialLlmFiles(candidate?.files, {
+                                hasExistingWorkspaceFiles,
+                                isFixRequest,
+                                isPythonIntent,
+                            });
                         } catch {
                             return false;
                         }
@@ -556,11 +571,38 @@ export async function POST(req: NextRequest) {
                     dependencies: mergedDeps,
                     title: finalTitle,
                     designSpec,
+                    designGuidance,
+                    userPrompt: lastUserMessage,
+                    requireCompleteApp:
+                        !isFixRequest && !hasExistingWorkspaceFiles && !isPythonIntent,
                     externalSignal: req.signal,
                     contextLabel: "gen-ai-code",
                     onStatus: (statusMsg) =>
                         enqueue(sseEvent("status", { message: statusMsg })),
                 });
+
+                const missingPythonEntry =
+                    isPythonIntent &&
+                    !hasExistingWorkspaceFiles &&
+                    !healedResult.files["/main.py"]?.code?.trim() &&
+                    !healedResult.files["/app.py"]?.code?.trim();
+
+                if (
+                    (!hasExistingWorkspaceFiles && !isFixRequest && healedResult.hasCriticalRootStub) ||
+                    missingPythonEntry
+                ) {
+                    console.error(
+                        "[gen-ai-code] Refusing to save incomplete stub workspace without usable entrypoint.",
+                        { title: finalTitle, fileKeys: Object.keys(healedResult.files) }
+                    );
+                    enqueue(
+                        sseEvent("error", {
+                            message:
+                                "The AI stream ended before finishing the application UI. Your credit has been refunded — please try again.",
+                        })
+                    );
+                    return;
+                }
 
                 const fullFiles = await healBrokenUnsplashUrls(
                     healedResult.files,

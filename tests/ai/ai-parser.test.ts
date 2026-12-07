@@ -6,6 +6,8 @@ import {
   repairTruncatedCode,
   validateProjectSyntax,
   isJsSyntaxValid,
+  canAcceptPartialLlmFiles,
+  isEmergencyFallbackAppStub,
   createStreamingJsonFileExtractor,
 } from "@/lib/ai-json-parser";
 import {
@@ -463,5 +465,67 @@ export default function App() { return <div><MissingModal /><Header /><NonExiste
     expect(messages.some((m) => m.includes('"/src/components/Header.jsx" does not export "NonExistentBadge"'))).toBe(true);
     // Transitive `export * from './Button'` via `/src/components/ui/index.js` must resolve cleanly
     expect(messages.some((m) => m.includes("Button"))).toBe(false);
+  });
+
+  it("rejects partial stream recovery when /src/App.jsx or imported components are missing", () => {
+    // Reproduces the truncated stream fragment saved in Aether Research Agent
+    const truncatedUtilityOnly = {
+      "/src/index.css": { code: '@import "tailwindcss"; :root { --background: #FAF8F5; }' },
+      "/src/lib/sound.js": { code: "export function playTone() {}" },
+      "/src/lib/utils.js": { code: "export function cn(...args) { return args.join(' '); }" },
+      "/src/data/mockData.js": { code: "export const RESEARCH_REPORTS = [\n  {\n    id: '1',\n    sources: [\n      { id" },
+    };
+    expect(
+      canAcceptPartialLlmFiles(truncatedUtilityOnly, {
+        hasExistingWorkspaceFiles: false,
+        isFixRequest: false,
+        isPythonIntent: false,
+      })
+    ).toBe(false);
+
+    // Rejects when /src/App.jsx imports a sibling component that hasn't streamed yet
+    const appWithMissingChild = {
+      "/src/App.jsx": {
+        code: `import React from 'react';\nimport ResearchFeed from './components/ResearchFeed';\nexport default function App() { return <main className="p-6"><ResearchFeed /></main>; }`,
+      },
+    };
+    expect(canAcceptPartialLlmFiles(appWithMissingChild)).toBe(false);
+
+    // Accepts when /src/App.jsx and imported siblings are complete even if backend dropped later
+    const completeFrontendOnly = {
+      "/src/App.jsx": {
+        code: `import React from 'react';\nimport ResearchFeed from './components/ResearchFeed';\nexport default function App() { return <main className="min-h-screen p-6"><ResearchFeed /></main>; }`,
+      },
+      "/src/components/ResearchFeed.jsx": {
+        code: `export default function ResearchFeed() { return <section className="space-y-4"><h2>Synthesis</h2></section>; }`,
+      },
+    };
+    expect(canAcceptPartialLlmFiles(completeFrontendOnly)).toBe(true);
+  });
+
+  it("repairs truncated object keys inside mockData arrays without leaving `{ id }` ReferenceErrors and uses safe string categories", () => {
+    const truncatedNested = `export const REPORTS = [\n  {\n    id: 'rep-1',\n    sources: [\n      { id`;
+    const repairedNested = repairTruncatedCode(truncatedNested, "/src/data/mockData.js");
+    expect(isJsSyntaxValid(repairedNested, "/src/data/mockData.js")).toBe(true);
+    expect(repairedNested).not.toMatch(/\{\s*id\s*\}/);
+
+    const truncatedTrailingProp = `export const REPORTS = [\n  { id: '1', url`;
+    const repairedTrailing = repairTruncatedCode(truncatedTrailingProp, "/src/data/mockData.js");
+    expect(isJsSyntaxValid(repairedTrailing, "/src/data/mockData.js")).toBe(true);
+    expect(repairedTrailing).not.toContain("url");
+
+    const { files } = ensureStandardFiles(
+      {
+        "/src/App.jsx": { code: `import { CATEGORIES } from './data/mockData';\nexport default function App() { return <div>{CATEGORIES.map(c => <span key={c}>{c}</span>)}</div>; }` },
+        "/src/data/mockData.js": { code: `export const ITEMS = [];` },
+      },
+      {},
+      "Research Hub"
+    );
+    expect(files["/src/data/mockData.js"].code).toContain("export const CATEGORIES = [");
+    expect(files["/src/data/mockData.js"].code).not.toContain("Cyberpunk");
+
+    const stubbed = ensureStandardFiles({}, {}, "Empty Fallback");
+    expect(isEmergencyFallbackAppStub(stubbed.files["/src/App.jsx"].code)).toBe(true);
   });
 });

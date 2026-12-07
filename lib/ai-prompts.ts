@@ -28,8 +28,8 @@ CRITICAL ARCHITECTURAL CONVENTIONS & CONTEXT-AWARE INTELLIGENCE:
 
 2. RICH REALISTIC DATASETS (NEVER EMPTY SHELLS):
    - Never output hollow placeholders or 1-2 generic items.
-   - Always provide extensive mock data (/src/data/mockData.js or pre-populated in ./database.json) with 10 to 16+ deeply realistic items.
-   - Every record must have realistic titles, rich descriptions, categories, tags, prices/metrics, ratings, timestamps, and high-resolution Unsplash image URLs.
+   - Always provide realistic mock data (/src/data/mockData.js or pre-populated in ./database.json) with 6 to 10 concise, deeply realistic domain items (keep total mockData.js under 95 lines so complex multi-view apps finish comfortably within a single pass).
+   - Every record must have realistic titles, crisp descriptions, categories, tags, metrics, ratings/timestamps, and high-resolution Unsplash image URLs where visual media fits.
    - DEFENSIVE IMAGE FALLBACK: Always attach onError to images to prevent broken image icons: onError={(e) => { e.currentTarget.src = 'https://images.unsplash.com/photo-1579546929518-9e396f3cc809?w=800&auto=format&fit=crop&q=80'; }}
 
 3. FULL-STACK PERSISTENCE & OPTIMISTIC UI:
@@ -54,18 +54,16 @@ CRITICAL ARCHITECTURAL CONVENTIONS & CONTEXT-AWARE INTELLIGENCE:
    - COMPOSE WITH CURATED /src/components/ui/* PRIMITIVES:
      * Keep reusable Button, Card, Badge, Input, Dialog/Modal, and Tabs primitives clean in \`/src/components/ui/\`, styled against canonical Tailwind v4 semantic utilities (\`bg-card\`, \`text-foreground\`, \`text-muted-foreground\`, \`bg-accent\`, \`border-border\`) with crisp focus rings and subtle hover/press feedback (\`transition-colors\`, restrained lift, or \`motion\` animation when helpful).
 
-5. MANDATORY MODULAR PROJECT STRUCTURE & TOKEN BUDGETING:
-   Decompose the application into clean, modular files and subfolders (7 to 10 high-impact files total):
-   - /src/App.jsx: Root application component orchestrating global state, view routing, modals, and layout.
-   - /src/components/: Feature-level components (Header.jsx, Hero.jsx, Catalog.jsx, ItemModal.jsx, SecondaryViews.jsx, Footer.jsx, etc.).
-   - /src/components/ui/: Reusable UI primitives (Button.jsx, Card.jsx, Badge.jsx, Input.jsx, Modal.jsx, Toast.jsx).
-   - /src/data/mockData.js: Rich, deep realistic datasets (10 to 14 high-quality items, under 120 lines). Put ALL seed arrays, mock items, and configuration data here.
-   - /src/lib/utils.js: Utility helpers including 'cn' (clsx + tailwind-merge) and formatters.
-   - /src/lib/sound.js: Lightweight Web Audio API sound synthesizer (<40 lines).
-   - /server.js: Lightweight Express persistence backend on port 3001 (<80 lines).
-   - Never exhaust token capacity by generating dozens of bloated micro-files. Target 6 to 9 complete, production-grade files (aim for 8-10 concise, domain-realistic items in /src/data/mockData.js).
+5. MANDATORY MODULAR PROJECT STRUCTURE, FILE ORDERING & TOKEN BUDGETING:
+   Decompose the application into clean, modular files and subfolders (6 to 9 high-impact files total):
+   CRITICAL EMISSION ORDER inside "files" (ALWAYS emit core UI entry BEFORE large data arrays so UI never starves if output grows large):
+   1. /src/index.css: Semantic CSS variables and Tailwind v4 @theme inline block.
+   2. /src/App.jsx: Root application component orchestrating global state, view routing, modals, and full interactive UI layout — ALWAYS emit complete renderable JSX before writing /src/data/mockData.js.
+   3. /src/components/: Feature-level components (Header.jsx, MainWorkspace/Catalog, Inspector/Modal, etc.) and reusable primitives in /src/components/ui/.
+   4. /src/data/mockData.js: Concise domain-realistic datasets (6 to 10 high-quality items, strictly under 95 lines total). Put ALL seed arrays, mock items, and category lists here.
+   5. /src/lib/utils.js, /src/lib/sound.js (<40 lines), and /server.js (<80 lines Express persistence backend on port 3001).
+   - Never exhaust token capacity by generating dozens of bloated micro-files or verbose essays inside mockData.js.
    - Every single file MUST be 100% complete and fully closed. Every opened JSX tag, curly brace, parenthesis, and string literal must have its matching closing tag. Never leave any file cut off or truncated mid-JSX tag.
-   - Always emit a complete JSX return (...) block in /src/App.jsx BEFORE writing child files or finishing generation.
    - Omit /README.md from your JSON output (the build system creates it automatically).
 
 6. RULES & OUTPUT FORMAT:
@@ -270,7 +268,12 @@ export function getSystemPrompt(
  */
 export function buildSyntaxRepairPrompt(
     syntaxErrors: FileSyntaxError[],
-    files: Record<string, { code: string }>
+    files: Record<string, { code: string }>,
+    options?: {
+        userPrompt?: string;
+        designGuidance?: string;
+        includeSiblingContext?: boolean;
+    }
 ): string {
     const errorLines = syntaxErrors
         .map(
@@ -288,21 +291,42 @@ export function buildSyntaxRepairPrompt(
         fileBlocks += `\n--- ${err.path} ---\n\`\`\`\n${code}\n\`\`\`\n`;
     }
 
+    if (options?.includeSiblingContext) {
+        const contextPaths = Object.keys(files).filter(
+            (p) =>
+                !included.has(p) &&
+                p !== "/README.md" &&
+                p !== "/vite.config.js" &&
+                p !== "/package.json" &&
+                p !== "/src/main.jsx"
+        );
+        for (const ctxPath of contextPaths.slice(0, 10)) {
+            included.add(ctxPath);
+            fileBlocks += `\n--- ${ctxPath} (existing sibling file) ---\n\`\`\`\n${files[ctxPath]?.code ?? ""}\n\`\`\`\n`;
+        }
+    }
+
     if (files["/package.json"] && !included.has("/package.json")) {
         fileBlocks += `\n--- /package.json ---\n\`\`\`json\n${files["/package.json"].code}\n\`\`\`\n`;
     }
 
+    const promptContextSection = options?.userPrompt?.trim()
+        ? `\nOriginal User Goal:\n${options.userPrompt.trim()}\n`
+        : "";
+    const designSection = options?.designGuidance?.trim()
+        ? `\n${options.designGuidance.trim()}\n`
+        : "";
+
     return `🚨 PRE-SAVE COMPILER VERIFICATION FAILURE — TARGETED FILE REPAIR REQUIRED
 
-The automated Vite/Babel AST compiler detected syntax or truncation errors in these workspace file(s):
-${errorLines}
-
-Broken File Contents:
+The automated Vite/Babel AST compiler detected syntax, missing-entry, or truncation errors in these workspace file(s):
+${errorLines}${promptContextSection}${designSection}
+Broken / Relevant File Contents:
 ${fileBlocks}
 
 INSTRUCTIONS:
-1. Fix EVERY listed file so it compiles cleanly under Vite / @babel/parser with zero syntax errors, restoring any truncated functions, HTML template literals, JSX blocks, objects, or arrays completely.
-2. Return ONLY valid JSON with FULL complete "code" for each broken file listed above (no "patches", no placeholders).
+1. Fix EVERY listed file so it compiles cleanly under Vite / @babel/parser with zero syntax errors, restoring any missing /src/App.jsx application UI, truncated functions, HTML template literals, JSX blocks, objects, or arrays completely.
+2. Return ONLY valid JSON with FULL complete "code" for each file created or fixed (no "patches", no empty stubs, no placeholders).
 3. Properly escape every internal double-quote as \\" inside JSON "code" strings.`;
 }
 

@@ -551,4 +551,48 @@ describe("Gemini Client Resilience & Failover", () => {
         expect(result.summary).not.toContain("Internal chain-of-thought");
         expect(result.summary).not.toContain("Analyzing hero spacing first");
     });
+
+    it("treats empty stream errors as retryable and fails over when validateCompletedText rejects stub output", async () => {
+        expect(
+            classifyGeminiError(new Error("Empty response stream from model gemini-3.5-flash"))
+        ).toMatchObject({
+            kind: "stream_or_network",
+            isRetryable: true,
+        });
+
+        const triedModels: string[] = [];
+        const mockClient: GeminiModelsClient = {
+            generateContentStream: vi.fn(async ({ model }) => {
+                triedModels.push(model);
+                if (model === "gemini-3.5-flash") {
+                    return yieldChunks([
+                        makeChunk(
+                            '{"assistantMessage":"Partial","files":{"/src/index.css":{"code":"body{}"}}}',
+                            { finishReason: "MAX_TOKENS" }
+                        ),
+                    ]);
+                }
+                return yieldChunks([
+                    makeChunk(
+                        '{"assistantMessage":"Full App","files":{"/src/App.jsx":{"code":"import React from \\"react\\"; export default function App() { return <main className=\\"p-6\\">Aether Research</main>; }"}}}'
+                    ),
+                ]);
+            }),
+            generateContent: vi.fn(),
+        };
+
+        const res = await streamGeminiWithFallback({
+            client: mockClient,
+            preferredModel: "gemini-3.5-flash",
+            contents: [{ role: "user", parts: [{ text: "Build research agent" }] }],
+            config: { responseMimeType: "application/json" },
+            canRecoverPartial: (text) => text.includes('"/src/App.jsx"'),
+            validateCompletedText: (text) => text.includes('"/src/App.jsx"'),
+            retryDelayMs: 0,
+        });
+
+        expect(triedModels).toEqual(["gemini-3.5-flash", "gemini-4-hydrogen"]);
+        expect(res.modelUsed).toBe("gemini-4-hydrogen");
+        expect(res.recoveredPartial).toBe(false);
+    });
 });

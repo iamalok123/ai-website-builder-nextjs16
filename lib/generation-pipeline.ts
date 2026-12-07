@@ -6,11 +6,14 @@ import { validateDependencies } from "@/lib/npm-validator";
 import {
     applyFileChanges,
     ensureStandardFiles,
+    isEmergencyFallbackAppStub,
+    normalizeFilePaths,
     parseLlmJson,
     validateProjectSyntax,
     type FileSyntaxError,
 } from "@/lib/ai-json-parser";
 import { buildSyntaxRepairPrompt, DIAGNOSTIC_FIX_SYSTEM_PROMPT } from "@/lib/ai-prompts";
+import { detectWorkspaceStack } from "@/lib/workspace-paths";
 import type { DesignSpec } from "@/lib/design-architect";
 import { validateAndHydrateDesignFiles } from "@/lib/design-validator";
 import { generateGeminiContentWithFallback, type GeminiModelsClient } from "@/lib/gemini-client";
@@ -91,6 +94,9 @@ export interface VerifyHealOptions {
     dependencies: Record<string, string>;
     title: string;
     designSpec?: DesignSpec | null;
+    designGuidance?: string;
+    userPrompt?: string;
+    requireCompleteApp?: boolean;
     externalSignal?: AbortSignal;
     contextLabel: string;
     onStatus?: (message: string) => void;
@@ -99,12 +105,13 @@ export interface VerifyHealOptions {
 
 /**
  * Ensures standard scaffold files, validates syntax & cross-file relative imports via Babel AST,
- * and triggers bounded targeted Gemini repair only when actual errors are detected.
+ * and triggers bounded targeted Gemini repair when actual errors or a missing/stubbed `/src/App.jsx` are detected.
  */
 export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions): Promise<{
     files: Record<string, { code: string }>;
     dependencies: Record<string, string>;
     syntaxErrors: FileSyntaxError[];
+    hasCriticalRootStub: boolean;
 }> {
     const {
         aiModels,
@@ -113,11 +120,22 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
         dependencies,
         title,
         designSpec,
+        designGuidance,
+        userPrompt,
+        requireCompleteApp = false,
         externalSignal,
         contextLabel,
         onStatus,
         onRepairedFile,
     } = options;
+
+    const normalizedInput = normalizeFilePaths(files);
+    const isPython = detectWorkspaceStack(normalizedInput) === "python";
+    const incomingAppCode = normalizedInput["/src/App.jsx"]?.code;
+    const missingRootBeforeEnsure =
+        !isPython &&
+        (!incomingAppCode?.trim() ||
+            (requireCompleteApp && isEmergencyFallbackAppStub(incomingAppCode)));
 
     const ensured = ensureStandardFiles(files, dependencies, title);
     let fullFiles = validateAndHydrateDesignFiles(ensured.files, designSpec);
@@ -145,6 +163,17 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
 
     onStatus?.("Verifying build integrity…");
     let syntaxErrors = validateProjectSyntax(fullFiles);
+    if (missingRootBeforeEnsure) {
+        syntaxErrors = [
+            {
+                path: "/src/App.jsx",
+                message:
+                    "CRITICAL: /src/App.jsx was missing or stubbed. Generate the complete, interactive React 19 UI in /src/App.jsx (and any imported components) using existing design tokens and sibling files.",
+            },
+            ...syntaxErrors.filter((e) => e.path !== "/src/App.jsx"),
+        ];
+    }
+
     let healAttempts = 0;
     const maxHealAttempts = Number(process.env.GEMINI_MAX_HEAL_ATTEMPTS) || 1;
 
@@ -152,11 +181,19 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
         if (externalSignal?.aborted) break;
         healAttempts++;
         onStatus?.(
-            `Auto-repairing syntax (${syntaxErrors.length} file${syntaxErrors.length > 1 ? "s" : ""})…`
+            missingRootBeforeEnsure
+                ? "Recovering application interface…"
+                : `Auto-repairing syntax (${syntaxErrors.length} file${syntaxErrors.length > 1 ? "s" : ""})…`
         );
 
         try {
-            const repairPrompt = buildSyntaxRepairPrompt(syntaxErrors, fullFiles);
+            const includeSiblingContext =
+                missingRootBeforeEnsure || syntaxErrors.some((e) => e.path === "/src/App.jsx");
+            const repairPrompt = buildSyntaxRepairPrompt(syntaxErrors, fullFiles, {
+                userPrompt,
+                designGuidance,
+                includeSiblingContext,
+            });
             const repairResult = await generateGeminiContentWithFallback({
                 client: aiModels,
                 preferredModel,
@@ -191,11 +228,23 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
             }
 
             syntaxErrors = validateProjectSyntax(fullFiles);
+            if (!isPython && isEmergencyFallbackAppStub(fullFiles["/src/App.jsx"]?.code)) {
+                syntaxErrors = [
+                    {
+                        path: "/src/App.jsx",
+                        message: "CRITICAL: /src/App.jsx is still an empty fallback stub.",
+                    },
+                    ...syntaxErrors.filter((e) => e.path !== "/src/App.jsx"),
+                ];
+            }
         } catch (healErr) {
             console.warn(`[${contextLabel}] Self-healing pass ${healAttempts} failed:`, healErr);
             break;
         }
     }
+
+    const hasCriticalRootStub =
+        !isPython && isEmergencyFallbackAppStub(fullFiles["/src/App.jsx"]?.code);
 
     if (syntaxErrors.length > 0) {
         console.warn(
@@ -208,6 +257,7 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
         files: fullFiles,
         dependencies: fullDeps,
         syntaxErrors,
+        hasCriticalRootStub,
     };
 }
 

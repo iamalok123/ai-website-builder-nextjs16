@@ -198,7 +198,7 @@ export function classifyGeminiError(err: unknown): ClassifiedGeminiError {
         causeCode === "ECONNRESET" ||
         errObj.code === "ETIMEDOUT" ||
         causeCode === "ETIMEDOUT" ||
-        /aborted|timeout|terminated|Incomplete JSON segment|Response body is empty|fetch failed/i.test(
+        /aborted|timeout|terminated|Incomplete JSON segment|Incomplete application output|Empty response stream|Response body is empty|fetch failed/i.test(
             message
         )
     ) {
@@ -305,6 +305,8 @@ export interface StreamWithFallbackOptions {
     onStatus?: (message: string) => void;
     onTextChunk?: (accumulatedText: string) => void;
     canRecoverPartial?: (accumulatedText: string) => boolean;
+    /** Optional validator run when a stream/unary call finishes without throwing. */
+    validateCompletedText?: (accumulatedText: string) => boolean;
     externalSignal?: AbortSignal;
     timeouts?: {
         firstChunkMs?: number;
@@ -344,6 +346,7 @@ export async function streamGeminiWithFallback(
         onStatus,
         onTextChunk,
         canRecoverPartial,
+        validateCompletedText,
         externalSignal,
         timeouts,
         retryDelayMs = 450,
@@ -389,6 +392,7 @@ export async function streamGeminiWithFallback(
             let accumulated = "";
             let lastFinishReason: string | undefined;
             const collectedSources = new Map<string, GroundingSource>();
+            let completedValidationFailed = false;
 
             try {
                 const attemptConfig = buildAttemptConfig(useThinking, useTools, config);
@@ -441,6 +445,11 @@ export async function streamGeminiWithFallback(
                     throw new Error(`Empty response stream from model ${model}`);
                 }
 
+                if (validateCompletedText && !validateCompletedText(accumulated)) {
+                    completedValidationFailed = true;
+                    throw new Error(`Incomplete application output from model ${model}`);
+                }
+
                 const groundingSources = Array.from(collectedSources.values());
                 return {
                     text: accumulated,
@@ -458,7 +467,11 @@ export async function streamGeminiWithFallback(
                 }
 
                 // If stream truncated near completion with parseable files, recover cleanly
-                if (accumulated.length > 0 && canRecoverPartial?.(accumulated)) {
+                if (
+                    !completedValidationFailed &&
+                    accumulated.length > 0 &&
+                    canRecoverPartial?.(accumulated)
+                ) {
                     console.info(
                         `[gen-ai-code] Resilient stream recovery on ${model}: using valid accumulated files (${accumulated.length} bytes).`
                     );
@@ -545,13 +558,16 @@ export async function streamGeminiWithFallback(
                 },
             });
             const text = response.text || "";
-            if (text.trim().length > 0) {
+            if (text.trim().length > 0 && (!validateCompletedText || validateCompletedText(text))) {
                 return {
                     text,
                     modelUsed: model,
                     finishReason: response.candidates?.[0]?.finishReason,
                     recoveredPartial: false,
                 };
+            }
+            if (text.trim().length > 0) {
+                lastError = new Error(`Incomplete application output from model ${model}`);
             }
         } catch (err: unknown) {
             lastError = err;

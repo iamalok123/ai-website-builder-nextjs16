@@ -856,6 +856,88 @@ export function validateProjectSyntax(
     return errors;
 }
 
+export const EMERGENCY_APP_STUB_MARKER = "zephyre-emergency-fallback-stub";
+
+/**
+ * Returns true if the supplied `/src/App.jsx` source is empty or matches
+ * our emergency black-screen fallback stub rather than a generated application UI.
+ */
+export function isEmergencyFallbackAppStub(code?: string | null): boolean {
+    if (typeof code !== "string" || !code.trim()) return true;
+    if (code.includes(EMERGENCY_APP_STUB_MARKER)) return true;
+    const trimmed = code.trim();
+    return (
+        trimmed.includes("min-h-screen bg-black text-white flex items-center justify-center") &&
+        trimmed.split("\n").length <= 14 &&
+        /<h1[^>]*>[^<]+<\/h1>/.test(trimmed) &&
+        !/useState|useEffect|onClick|<button|<main|<section|<nav/.test(trimmed)
+    );
+}
+
+export interface PartialRecoveryCheckOptions {
+    hasExistingWorkspaceFiles?: boolean;
+    isFixRequest?: boolean;
+    isPythonIntent?: boolean;
+}
+
+/**
+ * Determines whether a partially streamed LLM response contains enough structural code
+ * to recover directly rather than failing over to another Gemini model.
+ * Prevents half-streamed CSS/utility/data fragments from halting failover when `/src/App.jsx`
+ * or imported components were never generated.
+ */
+export function canAcceptPartialLlmFiles(
+    candidateFiles: Record<string, FileChange | { code: string }> | undefined | null,
+    options: PartialRecoveryCheckOptions = {}
+): boolean {
+    if (!candidateFiles || typeof candidateFiles !== "object") return false;
+    const normalizedChanges = normalizeFileChanges(candidateFiles);
+    const entries = Object.entries(normalizedChanges);
+    if (entries.length === 0) return false;
+
+    if (options.hasExistingWorkspaceFiles || options.isFixRequest) {
+        return entries.some(
+            ([, change]) =>
+                (typeof change.code === "string" && change.code.trim().length > 0) ||
+                (Array.isArray(change.patches) && change.patches.length > 0)
+        );
+    }
+
+    if (options.isPythonIntent) {
+        return Boolean(
+            normalizedChanges["/main.py"]?.code?.trim() ||
+                normalizedChanges["/app.py"]?.code?.trim()
+        );
+    }
+
+    const appCode = normalizedChanges["/src/App.jsx"]?.code;
+    if (
+        typeof appCode !== "string" ||
+        appCode.trim().length < 80 ||
+        isEmergencyFallbackAppStub(appCode)
+    ) {
+        return false;
+    }
+
+    const codeOnlyFiles: Record<string, { code: string }> = {};
+    for (const [path, change] of entries) {
+        if (typeof change.code === "string") {
+            codeOnlyFiles[path] = { code: change.code };
+        }
+    }
+
+    const scaffolded = ensureStandardFiles(codeOnlyFiles, {}, "App");
+    const syntaxErrors = validateProjectSyntax(scaffolded.files);
+
+    return !syntaxErrors.some(
+        (err) =>
+            err.path === "/src/App.jsx" ||
+            err.message.startsWith("Unresolved relative import ") ||
+            err.message.includes("Empty application entry") ||
+            err.message.includes("no return statement")
+    );
+}
+
 /**
  * Stateful single-pass incremental JSON extractor for streaming Gemini output.
  * Emits newly completed `"<path>": { "code": "..." }` entries immediately as chunks arrive,
@@ -1492,9 +1574,17 @@ export function repairTruncatedCode(code: string, filePath = "/file.jsx"): strin
 
     // Strip dangling incomplete attribute assignment (e.g. `size=` or `className=`)
     cleaned = cleaned.replace(/\s+[A-Za-z_:$][\w.\-:$]*=\s*$/, "");
-    // Strip dangling `<` or `</` or incomplete property dot/trailing comma
+    // Strip dangling `<` or `</`
     cleaned = cleaned.replace(/<\/?\s*$/, "");
+    // Strip trailing incomplete object properties (including uncolonized keys in truncated array objects like `sources: [{ id`)
     cleaned = cleaned.replace(/,\s*[A-Za-z_$][\w$]*\s*:\s*$/, "");
+    cleaned = cleaned.replace(/(\{\s*)[A-Za-z_$][\w$]*\s*:\s*$/, "$1");
+    cleaned = cleaned.replace(/(\[\s*)\{\s*[A-Za-z_$][\w$]*\s*:?\s*$/, "$1");
+    cleaned = cleaned.replace(/(},\s*)\{\s*[A-Za-z_$][\w$]*\s*:?\s*$/, "}");
+    cleaned = cleaned.replace(
+        /(:\s*(?:['"`][^'"`]*['"`]|true|false|null|\d+(?:\.\d+)?|[\]\}]))\s*,\s*[A-Za-z_$][\w$]*\s*$/,
+        "$1"
+    );
 
     const delimStack: ("{" | "[" | "(" | "${")[] = [];
     const jsxElements: { tag: string; delimDepth: number }[] = [];
@@ -1886,7 +1976,8 @@ if (rootElement) {
             delete updatedFiles["/App.jsx"];
         } else {
             updatedFiles["/src/App.jsx"] = {
-                code: `import React from 'react';
+                code: `/* ${EMERGENCY_APP_STUB_MARKER} */
+import React from 'react';
 
 export default function App() {
   return (
@@ -1961,7 +2052,7 @@ export default function App() {
                     exp.toLowerCase().includes("categories") ||
                     exp.toLowerCase().includes("mood")
                 ) {
-                    code += `\nexport const ${exp} = [\n  { id: 'Cyberpunk', label: 'Neon Cyberpunk' },\n  { id: 'Sci-Fi', label: 'Mind-Bending Sci-Fi' },\n  { id: 'Action', label: 'High-Octane Adrenaline' },\n  { id: 'Mystery', label: 'Dark Noir Mystery' },\n  { id: 'Drama', label: 'Deep Cerebral Drama' },\n  { id: 'Thriller', label: 'Edge-of-Seat Thriller' }\n];\n`;
+                    code += `\nexport const ${exp} = ['All', 'Featured', 'Active', 'Recent'];\n`;
                 } else {
                     code += `\nexport const ${exp} = [];\n`;
                 }
