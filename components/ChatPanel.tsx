@@ -7,7 +7,6 @@ import {
     Loader2,
     X,
     Sparkles,
-    Wand2,
     Square,
     ExternalLink,
     PanelLeftClose,
@@ -20,6 +19,7 @@ import {
     ChevronDown,
     Check,
 } from "lucide-react";
+import { ZephyreAuroraOrb } from "@/components/OrbitalRingLoader";
 import { isDiagnosticPrompt } from "@/lib/error-fixer";
 import { cn } from "@/lib/utils";
 import ReactMarkdown from "react-markdown";
@@ -815,9 +815,9 @@ export function ChatPanel({
                                             <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-white/5 px-4 py-3 sm:px-4 sm:py-3">
                                                 {isLiveStream && !msg.content ? (
                                                     // Empty placeholder — show Zephyre thinking indicator
-                                                    <div className="flex items-center gap-2">
-                                                        <Wand2 className="h-3.5 w-3.5 shrink-0 text-white/60 animate-pulse" />
-                                                        <span className="text-[13px] sm:text-sm text-white/60 animate-pulse">
+                                                    <div className="flex items-center gap-2.5">
+                                                        <ZephyreAuroraOrb size={16} />
+                                                        <span className="text-[13px] sm:text-sm text-white/75 animate-pulse">
                                                             Zephyre is thinking…
                                                         </span>
                                                     </div>
@@ -825,9 +825,9 @@ export function ChatPanel({
                                                     // Streaming thinking text — show raw (not markdown)
                                                     // with a blinking cursor at the end
                                                     <div>
-                                                        <div className="mb-2 flex items-center gap-1.5">
-                                                            <Wand2 className="h-3.5 w-3.5 shrink-0 text-white/60" />
-                                                            <span className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-white/60">
+                                                        <div className="mb-2 flex items-center gap-2">
+                                                            <ZephyreAuroraOrb size={15} />
+                                                            <span className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-white/65">
                                                                 Agent reasoning
                                                             </span>
                                                         </div>
@@ -865,7 +865,7 @@ export function ChatPanel({
                                         <div key={i} className="flex items-center gap-2.5">
                                             <div className="flex h-4 w-4 shrink-0 items-center justify-center">
                                                 {step.status === "running" ? (
-                                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-white/70" />
+                                                    <ZephyreAuroraOrb size={14} />
                                                 ) : (
                                                     <svg
                                                         className="h-3.5 w-3.5 text-white/30"
@@ -983,8 +983,8 @@ export function ChatPanel({
                 {isResearching && researchProgress && (
                     <div className="mb-2.5 rounded-xl border border-amber-500/25 bg-amber-500/8 px-3 py-2.5 text-xs">
                         <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 text-amber-200 font-medium">
-                                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300 shrink-0" />
+                            <div className="flex items-center gap-2 text-amber-200 font-medium">
+                                <ZephyreAuroraOrb size={15} />
                                 <span>
                                     {researchDepth === "max" ? "Deep Research Max" : "Deep Research"}
                                 </span>

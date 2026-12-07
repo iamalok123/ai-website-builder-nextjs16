@@ -256,6 +256,7 @@ export function useSandbox({
                         console.warn("[useSandbox] Sandbox expired or unreachable, resetting for re-boot...");
                         clearSandboxSession(workspaceIdRef.current);
                         setSandboxId(null);
+                        setPreviewUrl(null);
                         return;
                     }
                     try {
@@ -263,6 +264,7 @@ export function useSandbox({
                         if (errData?.code === "SANDBOX_EXPIRED") {
                             clearSandboxSession(workspaceIdRef.current);
                             setSandboxId(null);
+                            setPreviewUrl(null);
                         }
                     } catch {
                         // Ignore non-JSON error body
@@ -402,6 +404,7 @@ export function useSandbox({
             if (restoreKey && candidateSandboxId && attemptedRestoreKeyRef.current !== restoreKey) {
                 attemptedRestoreKeyRef.current = restoreKey;
                 restoringSandboxRef.current = true;
+                setIsStartingSandbox(true);
                 (async () => {
                     try {
                         const res = await fetch("/api/sandbox", {
@@ -438,11 +441,13 @@ export function useSandbox({
                     await startSandbox(fileData);
                 })().finally(() => {
                     restoringSandboxRef.current = false;
+                    setIsStartingSandbox(false);
                 });
                 return;
             }
 
             prevFilesRef.current = currentFiles;
+            setIsStartingSandbox(true);
             queueMicrotask(() => {
                 startSandbox(fileData);
             });

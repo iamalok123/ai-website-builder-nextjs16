@@ -3,13 +3,12 @@ import {
     Code2,
     Download,
     Eye,
-    Loader2,
     MessageSquare,
     PanelLeftClose,
     Plus,
     Square,
 } from "lucide-react";
-import { OrbitalRingLoader } from "@/components/OrbitalRingLoader";
+import { ZephyreAuroraOrb, ZephyreProcessLoader } from "@/components/OrbitalRingLoader";
 
 export default function WorkspaceLoading() {
     return (
@@ -51,7 +50,7 @@ export default function WorkspaceLoading() {
                         />
                         <div className="rounded-2xl rounded-tl-sm bg-white/5 px-4 py-3.5">
                             <div className="flex items-center gap-2.5">
-                                <Loader2 className="h-3.5 w-3.5 animate-spin text-white/70 shrink-0" />
+                                <ZephyreAuroraOrb size={15} />
                                 <span className="text-[13px] sm:text-sm text-white/85">
                                     Loading workspace...
                                 </span>
@@ -113,17 +112,14 @@ export default function WorkspaceLoading() {
                     </div>
                 </div>
 
-                {/* Pure Black Center Canvas Matching "Generating Application..." Animation */}
-                <div className="flex-1 flex flex-col items-center justify-center gap-4 bg-black text-center p-6">
-                    <OrbitalRingLoader color="#ffffff" size={40} />
-                    <div className="max-w-xs space-y-1">
-                        <p className="text-sm font-semibold text-white">
-                            Loading Workspace...
-                        </p>
-                        <p className="text-xs text-zinc-500">
-                            Fetching project files and preparing preview...
-                        </p>
-                    </div>
+                {/* Preview Center Canvas */}
+                <div className="flex-1 flex flex-col items-center justify-center bg-[#0a0a0a] text-center p-6">
+                    <ZephyreProcessLoader
+                        kind="loading"
+                        heading="Loading Workspace"
+                        detail="Fetching project files and preparing preview…"
+                        size={168}
+                    />
                 </div>
             </div>
         </div>

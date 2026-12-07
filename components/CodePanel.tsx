@@ -35,6 +35,7 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { MIN_CREDITS_TO_GENERATE } from "@/lib/constants";
+import { resolveWorkspaceLoaderState } from "@/lib/process-loader";
 import type { FileData, StatusStep, WorkspaceSnapshotSummary } from "@/types/workspace";
 import { getFileIcon } from "@/components/ui/file-icons";
 import {
@@ -541,6 +542,35 @@ export function CodePanel({
         onFixError,
     ]);
 
+    const codeProcessState = useMemo(
+        () =>
+            resolveWorkspaceLoaderState({
+                isGenerating,
+                isImproving,
+                isFixingError,
+                isPolishingUi,
+                isRevertingSnapshot,
+                isStartingSandbox: false,
+                hasPreviewUrl: Boolean(previewUrl),
+                hasFiles: fileList.length > 0,
+                hasStreamingActivity: Boolean(streamingPaths?.size || activeStreamingFile),
+                activeStreamingFile,
+                statusLog,
+            }),
+        [
+            isGenerating,
+            isImproving,
+            isFixingError,
+            isPolishingUi,
+            isRevertingSnapshot,
+            previewUrl,
+            fileList.length,
+            streamingPaths,
+            activeStreamingFile,
+            statusLog,
+        ]
+    );
+
     return (
         <div className="flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
             <Tabs
@@ -823,6 +853,10 @@ export function CodePanel({
                         isGenerating={isGenerating}
                         isImproving={isImproving}
                         isStartingSandbox={isStartingSandbox}
+                        isPolishingUi={isPolishingUi}
+                        isRevertingSnapshot={isRevertingSnapshot}
+                        activeStreamingFile={activeStreamingFile}
+                        hasStreamingActivity={Boolean(streamingPaths?.size || activeStreamingFile)}
                         statusLog={statusLog}
                         sandboxError={sandboxError}
                         activeError={activeError}
@@ -855,6 +889,8 @@ export function CodePanel({
                         onSearchChange={setSearchQuery}
                         streamingPaths={streamingPaths}
                         activeStreamingFile={activeStreamingFile}
+                        isProcessing={Boolean(codeProcessState)}
+                        processingLabel={codeProcessState ? `${codeProcessState.ringLabel}…` : null}
                     />
 
                     <div className="relative flex-1 flex flex-col min-w-0 h-full overflow-hidden">
@@ -872,6 +908,7 @@ export function CodePanel({
                                 activeStreamingFile === activeFile ||
                                     streamingPaths?.has(activeFile)
                             )}
+                            processState={codeProcessState}
                             getFileIcon={getFileIcon}
                         />
 

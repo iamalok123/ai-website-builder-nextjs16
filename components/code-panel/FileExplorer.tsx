@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { ChevronDown, ChevronRight, FolderTree, Search, X } from "lucide-react";
 import { FolderIcon, getFileIcon } from "@/components/ui/file-icons";
+import { ZephyreAuroraOrb } from "@/components/OrbitalRingLoader";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -202,6 +203,8 @@ interface FileExplorerProps {
     onSearchChange: (value: string) => void;
     streamingPaths?: Set<string>;
     activeStreamingFile?: string | null;
+    isProcessing?: boolean;
+    processingLabel?: string | null;
 }
 
 export function FileExplorer({
@@ -214,6 +217,8 @@ export function FileExplorer({
     onSearchChange,
     streamingPaths,
     activeStreamingFile,
+    isProcessing = false,
+    processingLabel,
 }: FileExplorerProps) {
     const fileTree = useMemo(() => buildFileTree(filteredFileList), [filteredFileList]);
 
@@ -277,8 +282,19 @@ export function FileExplorer({
                         />
                     ))}
                     {filteredFileList.length === 0 && (
-                        <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-                            No files matching &quot;{searchQuery}&quot;
+                        <div className="px-3 py-8 flex flex-col items-center justify-center gap-2 text-center text-xs text-muted-foreground">
+                            {searchQuery.trim() ? (
+                                <span>No files matching &quot;{searchQuery}&quot;</span>
+                            ) : isProcessing ? (
+                                <>
+                                    <ZephyreAuroraOrb size={20} />
+                                    <span className="text-zinc-300 font-medium">
+                                        {processingLabel || "Generating…"}
+                                    </span>
+                                </>
+                            ) : (
+                                <span>No files yet</span>
+                            )}
                         </div>
                     )}
                 </div>
