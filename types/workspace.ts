@@ -27,9 +27,41 @@ export interface FileData {
     title?: string;
 }
 
+export type AgentEventKind =
+    | "thought"
+    | "plan"
+    | "search"
+    | "read_url"
+    | "design"
+    | "file"
+    | "verify"
+    | "repair"
+    | "status";
+
+export interface StatusStepMeta {
+    detail?: string;
+    queries?: string[];
+    sources?: Array<{ title?: string; url: string; favicon?: string }>;
+    filePath?: string;
+    lineCount?: number;
+    design?: {
+        themeMode: "light" | "dark";
+        aestheticDirection: string;
+        palette: string[];
+        fonts: string[];
+        sections: string[];
+    };
+    durationMs?: number;
+    modelUsed?: string;
+    thoughtsTokenCount?: number;
+    outputTokenCount?: number;
+}
+
 export interface StatusStep {
     label: string;
     status: "running" | "done";
+    kind?: AgentEventKind;
+    meta?: StatusStepMeta;
 }
 
 export interface WorkspaceSnapshotSummary {

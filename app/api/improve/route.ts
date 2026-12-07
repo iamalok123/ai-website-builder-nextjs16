@@ -1,6 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest } from "next/server";
-import { GoogleGenAI, type Tool } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import { db } from "@/lib/prisma";
 import type { FileData } from "@/types/workspace";
 import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
@@ -11,7 +11,6 @@ import {
     classifyGeminiError,
     DEFAULT_GEMINI_MODEL,
     formatUserFacingGeminiError,
-    generateGeminiContentWithFallback,
     runGeminiImproveAgent,
 } from "@/lib/gemini-client";
 import { hydrateWorkspaceMessages } from "@/lib/workspace-persistence";
@@ -32,6 +31,7 @@ import {
     verifyAndSelfHealWorkspaceFiles,
 } from "@/lib/generation-pipeline";
 import { healBrokenUnsplashUrls } from "@/lib/media-resolver";
+import { isTavilyConfigured, runTavilyResearchBundle } from "@/lib/tavily";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
 
@@ -203,48 +203,33 @@ export async function POST(request: NextRequest) {
                 const promptUrls = extractSafePromptUrls(userRequest);
                 let groundingNotes: string | undefined;
 
-                // Optional fast grounding step when user enables Web Search or pastes URLs
-                if (useWebSearch || promptUrls.length > 0) {
+                // Optional fast grounding step via Tavily when user enables Web Search or pastes URLs
+                if ((useWebSearch || promptUrls.length > 0) && isTavilyConfigured()) {
                     enqueue(
                         sseEvent("status", {
                             message:
                                 promptUrls.length > 0
-                                    ? "Reading referenced URLs & web sources…"
-                                    : "Searching live web context…",
+                                    ? "Reading referenced URLs via Tavily…"
+                                    : "Searching live web context via Tavily…",
                         })
                     );
-                    const tools: Tool[] = [
-                        ...(useWebSearch ? [{ googleSearch: {} }] : []),
-                        ...(promptUrls.length > 0 ? [{ urlContext: {} }] : []),
-                    ];
                     try {
-                        const groundingRes = await generateGeminiContentWithFallback({
-                            client: ai.models,
-                            preferredModel:
-                                process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
-                            contents: [
-                                {
-                                    role: "user",
-                                    parts: [
-                                        {
-                                            text: `Gather concise, factual implementation details or design specs needed for this request:\n${userRequest}`,
-                                        },
-                                    ],
-                                },
-                            ],
-                            config: {
-                                tools,
-                                temperature: 0.2,
-                                maxOutputTokens: 2048,
-                            },
-                            externalSignal: request.signal,
-                            timeoutMs: 12_000,
+                        const cleanQuery = userRequest
+                            .replace(/https?:\/\/\S+/g, "")
+                            .trim()
+                            .slice(0, 400);
+                        const tavilyRes = await runTavilyResearchBundle({
+                            queries: useWebSearch && cleanQuery ? [cleanQuery] : [],
+                            urls: promptUrls,
+                            depth: "standard",
+                            intentQuery: cleanQuery || userRequest.slice(0, 300),
+                            signal: request.signal,
                         });
-                        if (groundingRes.text?.trim()) {
-                            groundingNotes = groundingRes.text.trim().slice(0, 4000);
+                        if (tavilyRes.evidenceContext.trim()) {
+                            groundingNotes = tavilyRes.evidenceContext.trim().slice(0, 4000);
                         }
                     } catch (groundErr) {
-                        console.warn("[improve] Optional web/URL grounding failed:", groundErr);
+                        console.warn("[improve] Optional Tavily web/URL grounding failed:", groundErr);
                     }
                 }
 

@@ -302,6 +302,7 @@ export interface StreamWithFallbackOptions {
     contents: GenerateContentParameters["contents"];
     config: Omit<GenerateContentConfig, "abortSignal">;
     onThoughtLabel?: (label: string) => void;
+    onThoughtDetail?: (heading: string | null, thoughtText: string) => void;
     onStatus?: (message: string) => void;
     onTextChunk?: (accumulatedText: string) => void;
     canRecoverPartial?: (accumulatedText: string) => boolean;
@@ -324,6 +325,11 @@ export interface StreamWithFallbackResult {
     finishReason?: string;
     recoveredPartial: boolean;
     groundingSources?: GroundingSource[];
+    usage?: {
+        promptTokenCount?: number;
+        thoughtsTokenCount?: number;
+        responseTokenCount?: number;
+    };
 }
 
 /**
@@ -343,6 +349,7 @@ export async function streamGeminiWithFallback(
         contents,
         config,
         onThoughtLabel,
+        onThoughtDetail,
         onStatus,
         onTextChunk,
         canRecoverPartial,
@@ -393,6 +400,8 @@ export async function streamGeminiWithFallback(
             let lastFinishReason: string | undefined;
             const collectedSources = new Map<string, GroundingSource>();
             let completedValidationFailed = false;
+            let lastUsage: StreamWithFallbackResult["usage"];
+            let lastThoughtDetailTime = 0;
 
             try {
                 const attemptConfig = buildAttemptConfig(useThinking, useTools, config);
@@ -420,6 +429,13 @@ export async function streamGeminiWithFallback(
                     if (candidate0?.finishReason) {
                         lastFinishReason = candidate0.finishReason;
                     }
+                    if (chunk.usageMetadata) {
+                        lastUsage = {
+                            promptTokenCount: chunk.usageMetadata.promptTokenCount,
+                            thoughtsTokenCount: chunk.usageMetadata.thoughtsTokenCount,
+                            responseTokenCount: chunk.usageMetadata.candidatesTokenCount,
+                        };
+                    }
                     collectGroundingSources(candidate0, collectedSources);
                     const parts = candidate0?.content?.parts ?? [];
 
@@ -427,12 +443,16 @@ export async function streamGeminiWithFallback(
                         if (!part.text) continue;
                         if (part.thought) {
                             const now = Date.now();
+                            const label = extractThoughtLabel(part.text);
                             if (onThoughtLabel && now - lastEmitTime > 600) {
-                                const label = extractThoughtLabel(part.text);
                                 if (label) {
                                     onThoughtLabel(label);
                                     lastEmitTime = now;
                                 }
+                            }
+                            if (onThoughtDetail && now - lastThoughtDetailTime > 400) {
+                                onThoughtDetail(label, part.text);
+                                lastThoughtDetailTime = now;
                             }
                         } else {
                             accumulated += part.text;
@@ -457,6 +477,7 @@ export async function streamGeminiWithFallback(
                     finishReason: lastFinishReason,
                     recoveredPartial: false,
                     ...(groundingSources.length > 0 ? { groundingSources } : {}),
+                    ...(lastUsage ? { usage: lastUsage } : {}),
                 };
             } catch (err: unknown) {
                 lastError = err;

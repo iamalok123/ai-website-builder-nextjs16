@@ -1,6 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextRequest } from "next/server";
-import { GoogleGenAI, type Tool } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import { db } from "@/lib/prisma";
 import type { Message, FileData } from "@/types/workspace";
 import {
@@ -45,6 +45,11 @@ import {
     fetchSafeExternalBinary,
     MAX_ACTIVE_TURN_BINARY_BYTES,
 } from "@/lib/media-resolver";
+import {
+    isTavilyConfigured,
+    runTavilyResearchBundle,
+    type TavilySourceItem,
+} from "@/lib/tavily";
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
 
@@ -389,6 +394,7 @@ export async function POST(req: NextRequest) {
             }, 2500);
 
             let creditCommitted = false;
+            const generationStartedAt = Date.now();
 
             try {
                 const isFixRequest = isDiagnosticPrompt(lastUserMessage);
@@ -416,37 +422,113 @@ export async function POST(req: NextRequest) {
                     });
                     if (designSpec) {
                         designGuidance = formatDesignSpecForPrompt(designSpec);
+                        enqueue(
+                            sseEvent("status", {
+                                message: `Architected ${designSpec.aestheticDirection}`,
+                                kind: "design",
+                                meta: {
+                                    design: {
+                                        themeMode: designSpec.themeMode,
+                                        aestheticDirection: designSpec.aestheticDirection,
+                                        palette: [
+                                            designSpec.palette.bg,
+                                            designSpec.palette.surface,
+                                            designSpec.palette.ink,
+                                            designSpec.palette.accent,
+                                        ],
+                                        fonts: [
+                                            designSpec.typography.displayFont,
+                                            designSpec.typography.bodyFont,
+                                        ],
+                                        sections: designSpec.sectionStructure,
+                                    },
+                                },
+                            })
+                        );
                     }
                 }
 
                 const promptUrls = !isFixRequest
                     ? extractSafePromptUrls(lastUserMessage)
                     : [];
-                const geminiTools: Tool[] = [];
-                if (useWebSearch && !isFixRequest) {
-                    geminiTools.push({ googleSearch: {} });
-                }
-                if (promptUrls.length > 0 && !isFixRequest) {
-                    geminiTools.push({ urlContext: {} });
-                }
+                let tavilySources: TavilySourceItem[] = [];
+                let tavilyContextBlock = "";
 
-                if (geminiTools.length > 0) {
-                    enqueue(
-                        sseEvent("status", {
-                            message:
-                                promptUrls.length > 0 && useWebSearch
-                                    ? "Searching web & reading URLs…"
-                                    : promptUrls.length > 0
-                                    ? "Reading referenced URL context…"
-                                    : "Searching live web context…",
-                        })
-                    );
+                if (!isFixRequest && (useWebSearch || promptUrls.length > 0)) {
+                    if (!isTavilyConfigured()) {
+                        if (useWebSearch) {
+                            enqueue(
+                                sseEvent("error", {
+                                    message:
+                                        "TAVILY_API_KEY is not configured. Add TAVILY_API_KEY to your environment to use Web Search.",
+                                })
+                            );
+                            return;
+                        }
+                    } else {
+                        const cleanQuery = lastUserMessage
+                            .replace(/https?:\/\/\S+/g, "")
+                            .trim()
+                            .slice(0, 400);
+                        const searchQueries = useWebSearch && cleanQuery ? [cleanQuery] : [];
+                        enqueue(
+                            sseEvent("status", {
+                                message:
+                                    promptUrls.length > 0 && searchQueries.length > 0
+                                        ? "Searching web & reading URLs via Tavily…"
+                                        : promptUrls.length > 0
+                                        ? "Reading referenced URLs via Tavily…"
+                                        : "Searching live web context via Tavily…",
+                                kind: promptUrls.length > 0 && searchQueries.length === 0 ? "read_url" : "search",
+                                meta: {
+                                    ...(searchQueries.length > 0 ? { queries: searchQueries } : {}),
+                                    ...(promptUrls.length > 0
+                                        ? { sources: promptUrls.map((url) => ({ url })) }
+                                        : {}),
+                                },
+                            })
+                        );
+
+                        const tavilyRes = await runTavilyResearchBundle({
+                            queries: searchQueries,
+                            urls: promptUrls,
+                            depth: "standard",
+                            intentQuery: cleanQuery || lastUserMessage.slice(0, 300),
+                            signal: req.signal,
+                        });
+                        tavilySources = tavilyRes.sources;
+                        tavilyContextBlock = tavilyRes.evidenceContext;
+
+                        if (tavilySources.length > 0) {
+                            enqueue(
+                                sseEvent("status", {
+                                    message: `Read ${tavilySources.length} verified web source${tavilySources.length === 1 ? "" : "s"}`,
+                                    kind: "read_url",
+                                    meta: {
+                                        sources: tavilySources.slice(0, 6).map((s) => ({
+                                            title: s.title,
+                                            url: s.url,
+                                            favicon: s.favicon,
+                                        })),
+                                    },
+                                })
+                            );
+                        }
+                    }
                 }
 
                 const contents = await buildContents(
                     authoritativeMessages,
                     effectiveFileData
                 );
+                if (tavilyContextBlock && contents.length > 0) {
+                    const lastTurn = contents[contents.length - 1];
+                    if (lastTurn && Array.isArray(lastTurn.parts)) {
+                        lastTurn.parts.push({
+                            text: `\n\n=== VERIFIED TAVILY WEB RESEARCH ===\n${tavilyContextBlock}`,
+                        });
+                    }
+                }
                 const fileExtractor = createStreamingJsonFileExtractor();
 
                 const generationResult = await streamGeminiWithFallback({
@@ -462,16 +544,17 @@ export async function POST(req: NextRequest) {
                         temperature: isFixRequest ? 0.2 : 0.7,
                         maxOutputTokens: 65536,
                         responseMimeType: "application/json",
-                        ...(geminiTools.length > 0 ? { tools: geminiTools } : {}),
                         thinkingConfig: {
                             includeThoughts: true,
                         },
                     },
                     externalSignal: req.signal,
                     onThoughtLabel: (label) =>
-                        enqueue(sseEvent("status", { message: label })),
+                        enqueue(sseEvent("status", { message: label, kind: "thought" })),
+                    onThoughtDetail: (heading, text) =>
+                        enqueue(sseEvent("thought", { heading, text })),
                     onStatus: (statusMsg) =>
-                        enqueue(sseEvent("status", { message: statusMsg })),
+                        enqueue(sseEvent("status", { message: statusMsg, kind: "status" })),
                     onTextChunk: (accumulatedText) => {
                         const newlyCompleted = fileExtractor.push(accumulatedText);
                         for (const streamedFile of newlyCompleted) {
@@ -617,15 +700,10 @@ export async function POST(req: NextRequest) {
                     assistantMessage = `${assistantMessage} (Verification notice: residual syntax issue remains in ${remainingSummary}.)`;
                 }
 
-                if (
-                    generationResult.groundingSources &&
-                    generationResult.groundingSources.length > 0
-                ) {
-                    const topSources = generationResult.groundingSources
+                if (tavilySources.length > 0) {
+                    const topSources = tavilySources
                         .slice(0, 4)
-                        .map((s) =>
-                            s.title ? `[${s.title}](${s.uri})` : s.uri
-                        )
+                        .map((s) => (s.title ? `[${s.title}](${s.url})` : s.url))
                         .join(" · ");
                     assistantMessage = `${assistantMessage}\n\nSources: ${topSources}`;
                 }
@@ -665,6 +743,12 @@ export async function POST(req: NextRequest) {
                         assistantMessage,
                         fileData: newFileData,
                         creditsRemaining: committed.creditsRemaining,
+                        meta: {
+                            durationMs: Date.now() - generationStartedAt,
+                            modelUsed: activeModel,
+                            thoughtsTokenCount: generationResult.usage?.thoughtsTokenCount,
+                            outputTokenCount: generationResult.usage?.responseTokenCount,
+                        },
                     })
                 );
             } catch (err: unknown) {

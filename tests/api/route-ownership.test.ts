@@ -939,6 +939,32 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       };
     });
 
+    const prevTavilyKey = process.env.TAVILY_API_KEY;
+    process.env.TAVILY_API_KEY = "tvly-test-key";
+    fetchSpy.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("api.tavily.com/search")) {
+        return new Response(
+          JSON.stringify({
+            query: "Redesign inspired by",
+            answer: "Linear uses crisp monochrome surfaces.",
+            results: [{ title: "Linear", url: "https://linear.app", content: "Clean UI" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("api.tavily.com/extract")) {
+        return new Response(
+          JSON.stringify({
+            results: [{ url: "https://linear.app", raw_content: "# Linear" }],
+            failed_results: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(null, { status: 200 });
+    });
+
     try {
       const res = await genPost(
         new NextRequest("http://localhost/api/gen-ai-code", {
@@ -979,14 +1005,18 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       expect(fetchedUrls).not.toContain("https://cdn.example.com/old-mockup.png");
       expect(capturedContents[0]?.parts?.every((p) => !p.inlineData)).toBe(true);
 
-      // Both googleSearch and urlContext must be passed cleanly
-      expect(capturedTools).toEqual([{ googleSearch: {} }, { urlContext: {} }]);
+      // Tavily search & extract endpoints must be called cleanly
+      expect(fetchedUrls.some((u) => u.includes("api.tavily.com/search"))).toBe(true);
+      expect(fetchedUrls.some((u) => u.includes("api.tavily.com/extract"))).toBe(true);
+      expect(capturedTools).toBeUndefined();
     } finally {
       fetchSpy.mockRestore();
+      if (prevTavilyKey === undefined) delete process.env.TAVILY_API_KEY;
+      else process.env.TAVILY_API_KEY = prevTavilyKey;
     }
   });
 
-  it("gates /api/research to Pro users cleanly and runs grounded fallback when preview agent is unavailable", async () => {
+  it("gates /api/research to Pro users cleanly and executes Tavily search + Gemini Flash synthesis", async () => {
     const { POST: researchPost } = await import("@/app/api/research/route");
 
     mockAuth.mockResolvedValue({ userId: "clerk_user_a", has: () => false });
@@ -1000,141 +1030,64 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     );
     expect(freeRes.status).toBe(403);
 
+    const prevKey = process.env.TAVILY_API_KEY;
+    delete process.env.TAVILY_API_KEY;
     mockAuth.mockResolvedValue({ userId: "clerk_user_a", has: ({ plan }: { plan: string }) => plan === "pro" });
     mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
-    mockInteractionsCreate.mockRejectedValueOnce(new Error("Preview agent unavailable on current tier"));
-    mockGenerateGemini.mockResolvedValueOnce({
-      text: "1. Real-time MRR cards\n2. Cohort retention grid",
-      modelUsed: "gemini-3.6-flash",
-    });
-
-    const proRes = await researchPost(
+    const missingKeyRes = await researchPost(
       new NextRequest("http://localhost/api/research", {
         method: "POST",
         body: JSON.stringify({ userId: "db_user_a", topic: "AI SaaS analytics benchmark" }),
         headers: { "Content-Type": "application/json" },
       })
     );
-    expect(proRes.status).toBe(200);
-    const proJson = await proRes.json();
-    expect(proJson.status).toBe("completed");
-    expect(proJson.brief).toContain("Real-time MRR cards");
+    expect(missingKeyRes.status).toBe(503);
 
-    const { GET: researchGet, DELETE: researchDelete } = await import("@/app/api/research/route");
-    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
-    mockInteractionsGet.mockResolvedValueOnce({
-      id: "int_abc",
-      status: "completed",
-      output_text: "Verified competitor benchmarks",
-    });
-
-    const getRes = await researchGet(
-      new NextRequest("http://localhost/api/research?id=int_abc&userId=db_user_a")
+    process.env.TAVILY_API_KEY = "tvly-test-key";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          query: "AI SaaS analytics benchmark",
+          answer: "Real-time MRR cards and cohort grids.",
+          results: [
+            {
+              title: "ChartMogul Benchmarks",
+              url: "https://chartmogul.com/benchmarks",
+              content: "SaaS retention metrics.",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
     );
-    expect(getRes.status).toBe(200);
-    expect(await getRes.json()).toMatchObject({
-      interactionId: "int_abc",
-      status: "completed",
-      brief: "Verified competitor benchmarks",
-    });
 
-    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
-    mockInteractionsCancel.mockResolvedValueOnce(undefined);
-    const deleteRes = await researchDelete(
-      new NextRequest("http://localhost/api/research?id=int_abc&userId=db_user_a", {
-        method: "DELETE",
-      })
-    );
-    expect(deleteRes.status).toBe(200);
-    expect(await deleteRes.json()).toEqual({ cancelled: true });
-    expect(mockInteractionsCancel).toHaveBeenCalledWith("int_abc");
-  });
-
-  it("supports Deep Research Max fallback, agent_config flags, follow-up state, and resumable SSE streaming", async () => {
-    const { POST: researchPost, GET: researchGet } = await import("@/app/api/research/route");
-    mockAuth.mockResolvedValue({
-      userId: "clerk_user_a",
-      has: ({ plan }: { plan: string }) => plan === "pro",
-    });
-
-    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
-    mockInteractionsCreate
-      .mockRejectedValueOnce(Object.assign(new Error("Max agent unavailable"), { status: 404 }))
-      .mockResolvedValueOnce({
-        id: "int_plan_1",
-        status: "requires_action",
-        output_text: "### Proposed Research Plan\n1. Compare SaaS benchmarks",
-        steps: [],
+    try {
+      mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
+      mockGenerateGemini.mockResolvedValueOnce({
+        text: "1. Real-time MRR cards\n2. Cohort retention grid",
+        modelUsed: "gemini-3.6-flash",
       });
 
-    const maxRes = await researchPost(
-      new NextRequest("http://localhost/api/research", {
-        method: "POST",
-        body: JSON.stringify({
-          userId: "db_user_a",
-          topic: "Enterprise SaaS Analytics",
-          depth: "max",
-          collaborativePlanning: true,
-        }),
-        headers: { "Content-Type": "application/json" },
-      })
-    );
-    expect(maxRes.status).toBe(200);
-    const maxJson = await maxRes.json();
-    expect(maxJson.interactionId).toBe("int_plan_1");
-    expect(maxJson.status).toBe("requires_action");
-    expect(maxJson.agent).toBe("deep-research-preview-04-2026");
-
-    expect(mockInteractionsCreate).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({
-        agent: "deep-research-max-preview-04-2026",
-        background: true,
-        store: true,
-        agent_config: {
-          type: "deep-research",
-          thinking_summaries: "auto",
-          visualization: "auto",
-          collaborative_planning: true,
-        },
-      }),
-      expect.any(Object)
-    );
-
-    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
-    mockInteractionsGet.mockResolvedValueOnce(
-      (async function* () {
-        yield {
-          event_type: "step.delta",
-          event_id: "ev_2",
-          delta: { type: "thought_summary", content: { type: "text", text: "Checking competitors" } },
-        };
-        yield {
-          event_type: "interaction.completed",
-          event_id: "ev_3",
-          interaction: {
-            id: "int_plan_1",
-            status: "completed",
-            output_text: "Final competitive breakdown",
-            steps: [],
-          },
-        };
-      })()
-    );
-
-    const sseRes = await researchGet(
-      new NextRequest("http://localhost/api/research?id=int_plan_1&userId=db_user_a&stream=1&lastEventId=ev_1")
-    );
-    expect(sseRes.status).toBe(200);
-    const sseBody = await sseRes.text();
-    expect(sseBody).toContain('"type":"thought"');
-    expect(sseBody).toContain("Checking competitors");
-    expect(sseBody).toContain('"type":"done"');
-    expect(mockInteractionsGet).toHaveBeenCalledWith(
-      "int_plan_1",
-      { stream: true, last_event_id: "ev_1" },
-      expect.any(Object)
-    );
+      const proRes = await researchPost(
+        new NextRequest("http://localhost/api/research", {
+          method: "POST",
+          body: JSON.stringify({ userId: "db_user_a", topic: "AI SaaS analytics benchmark" }),
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+      expect(proRes.status).toBe(200);
+      const proJson = await proRes.json();
+      expect(proJson.status).toBe("completed");
+      expect(proJson.mode).toBe("tavily-research");
+      expect(proJson.brief).toContain("Real-time MRR cards");
+      expect(proJson.sources).toEqual([
+        { title: "ChartMogul Benchmarks", url: "https://chartmogul.com/benchmarks" },
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevKey === undefined) delete process.env.TAVILY_API_KEY;
+      else process.env.TAVILY_API_KEY = prevKey;
+    }
   });
 
   it("enforces sandbox & workspace ownership on /api/sandbox screenshot and /api/visual-audit routes", async () => {

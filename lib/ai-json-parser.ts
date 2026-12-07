@@ -1994,9 +1994,13 @@ export default function App() {
     }
 
     // Ensure package.json exists and stays synchronized with newly added dependencies
+    const hasScssFiles = Object.keys(updatedFiles).some(
+        (p) => p.endsWith(".scss") || p.endsWith(".sass")
+    );
     const pkgMerge = mergeStandardPackageJson(updatedFiles["/package.json"]?.code, {
         userDeps: dependencies,
         hasServerJs,
+        hasScssFiles,
         preserveMalformed: true,
     });
     if (pkgMerge.changed && pkgMerge.jsonText !== undefined) {

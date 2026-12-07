@@ -16,9 +16,11 @@ const CodePanel = dynamic(() => import("./CodePanel").then((mod) => mod.CodePane
 import { MIN_CREDITS_TO_GENERATE } from "@/lib/constants";
 import { toast } from "sonner";
 import type {
+    AgentEventKind,
     Message,
     FileData,
     StatusStep,
+    StatusStepMeta,
     WorkspaceData,
     WorkspaceSnapshotSummary,
     AttachedFile,
@@ -199,13 +201,64 @@ export function WorkspaceClient({
 
 
 
-    const pushStep = (label: string) => {
-        setStatusLog((prev) => [
-            ...prev.map((s, i) =>
-                i === prev.length - 1 ? { ...s, status: "done" as const } : s
-            ),
-            { label, status: "running" as const },
-        ]);
+    const pushStep = (label: string, kind?: AgentEventKind, meta?: StatusStepMeta) => {
+        setStatusLog((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.label === label && last.status === "running") {
+                if (!meta && !kind) return prev;
+                return prev.map((s, i) =>
+                    i === prev.length - 1
+                        ? {
+                              ...s,
+                              ...(kind ? { kind } : {}),
+                              ...(meta ? { meta: { ...s.meta, ...meta } } : {}),
+                          }
+                        : s
+                );
+            }
+            return [
+                ...prev.map((s, i) =>
+                    i === prev.length - 1 ? { ...s, status: "done" as const } : s
+                ),
+                {
+                    label,
+                    status: "running" as const,
+                    ...(kind ? { kind } : {}),
+                    ...(meta ? { meta } : {}),
+                },
+            ];
+        });
+    };
+
+    const appendThoughtDetail = (heading: string | null, text: string) => {
+        const cleanText = text.trim();
+        if (!cleanText) return;
+        setStatusLog((prev) => {
+            if (prev.length === 0) return prev;
+            const lastIdx = prev.length - 1;
+            const last = prev[lastIdx];
+            if (last.status !== "running") return prev;
+            if (heading && last.label !== heading && last.kind === "thought") {
+                return [
+                    ...prev.map((s, i) => (i === lastIdx ? { ...s, status: "done" as const } : s)),
+                    {
+                        label: heading,
+                        status: "running" as const,
+                        kind: "thought" as const,
+                        meta: { detail: cleanText },
+                    },
+                ];
+            }
+            return prev.map((s, i) =>
+                i === lastIdx
+                    ? {
+                          ...s,
+                          kind: s.kind ?? "thought",
+                          meta: { ...s.meta, detail: cleanText },
+                      }
+                    : s
+            );
+        });
     };
 
 
@@ -353,9 +406,16 @@ export function WorkspaceClient({
                             }
 
                             if (event.type === "status") {
-                                // Gemini thought label – adds a new step to the status log
-                                // e.g. "Designing layout...", "Adding interactivity..."
-                                pushStep(event.message);
+                                // Gemini thought label / structured agent step
+                                pushStep(event.message, event.kind, event.meta);
+                            } else if (
+                                event.type === "thought" &&
+                                typeof event.text === "string"
+                            ) {
+                                appendThoughtDetail(
+                                    typeof event.heading === "string" ? event.heading : null,
+                                    event.text
+                                );
                             } else if (
                                 event.type === "file" &&
                                 typeof event.path === "string" &&
@@ -363,6 +423,10 @@ export function WorkspaceClient({
                             ) {
                                 isManualEditRef.current = false;
                                 enqueueStreamedFile(event.path, event.code);
+                                pushStep(`Writing ${event.path}`, "file", {
+                                    filePath: event.path,
+                                    lineCount: event.code.split("\n").length,
+                                });
                             } else if (event.type === "done") {
                                 completeSteps();
                                 isManualEditRef.current = false;

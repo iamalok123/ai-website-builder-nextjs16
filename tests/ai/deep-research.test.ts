@@ -1,176 +1,151 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
-    buildDeepResearchAgentConfig,
-    buildDeepResearchInput,
-    buildDeepResearchPrompt,
-    extractDeepResearchState,
-    resolveDeepResearchAgents,
-    STANDARD_DEEP_RESEARCH_AGENT,
-    MAX_DEEP_RESEARCH_AGENT,
+    appendVerifiedSourcesSection,
+    buildResearchSynthesisPrompt,
 } from "@/lib/deep-research";
+import {
+    extractWithTavily,
+    isTavilyConfigured,
+    runTavilyResearchBundle,
+    searchWithTavily,
+} from "@/lib/tavily";
 
-describe("Deep Research Agent Helpers", () => {
+describe("Tavily Web Research & Synthesis Helpers", () => {
     afterEach(() => {
         vi.restoreAllMocks();
-        delete process.env.GEMINI_DEEP_RESEARCH_AGENT;
-        delete process.env.GEMINI_DEEP_RESEARCH_MAX_AGENT;
+        delete process.env.TAVILY_API_KEY;
     });
 
-    it("resolves Standard and Max Deep Research agent fallback chains cleanly", () => {
-        expect(resolveDeepResearchAgents("standard")).toEqual([STANDARD_DEEP_RESEARCH_AGENT]);
-        expect(resolveDeepResearchAgents("max")).toEqual([
-            MAX_DEEP_RESEARCH_AGENT,
-            STANDARD_DEEP_RESEARCH_AGENT,
-        ]);
+    it("requires TAVILY_API_KEY without fallback and filters SSRF-unsafe URLs", async () => {
+        delete process.env.TAVILY_API_KEY;
+        expect(isTavilyConfigured()).toBe(false);
+        await expect(searchWithTavily({ query: "linear app ui" })).rejects.toThrow(
+            "TAVILY_API_KEY is not configured"
+        );
 
-        process.env.GEMINI_DEEP_RESEARCH_MAX_AGENT = STANDARD_DEEP_RESEARCH_AGENT;
-        expect(resolveDeepResearchAgents("max")).toEqual([STANDARD_DEEP_RESEARCH_AGENT]);
+        process.env.TAVILY_API_KEY = "tvly-test-key";
+        expect(isTavilyConfigured()).toBe(true);
+
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+            new Response(
+                JSON.stringify({
+                    query: "linear app ui",
+                    answer: "Linear uses monochrome surfaces with crisp 1px borders.",
+                    results: [
+                        {
+                            title: "Linear Design",
+                            url: "https://linear.app/features",
+                            content: "Clean keyboard-first UI.",
+                            favicon: "https://linear.app/favicon.ico",
+                        },
+                        {
+                            title: "Internal SSRF",
+                            url: "http://127.0.0.1:8080/admin",
+                            content: "Blocked",
+                        },
+                    ],
+                }),
+                { status: 200, headers: { "Content-Type": "application/json" } }
+            )
+        );
+
+        const res = await searchWithTavily({
+            query: "linear app ui",
+            searchDepth: "basic",
+        });
+
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(res.answer).toContain("monochrome surfaces");
+        expect(res.results).toHaveLength(1);
+        expect(res.results[0].url).toBe("https://linear.app/features");
     });
 
-    it("builds official Deep Research agent_config with thinking summaries, visualization, and optional planning", () => {
-        expect(buildDeepResearchAgentConfig()).toEqual({
-            type: "deep-research",
-            thinking_summaries: "auto",
-            visualization: "auto",
-        });
-
-        expect(buildDeepResearchAgentConfig({ collaborativePlanning: true })).toEqual({
-            type: "deep-research",
-            thinking_summaries: "auto",
-            visualization: "auto",
-            collaborative_planning: true,
-        });
-    });
-
-    it("constructs grounded prompts for initial, collaborative planning, and follow-up turns", () => {
-        const initial = buildDeepResearchPrompt({
-            topic: "Build an AI observability platform like https://linear.app",
-            safeUrls: ["https://linear.app"],
-            workspaceContext: {
-                title: "TracePulse",
-                stack: "react-vite",
-                filePaths: ["/src/App.jsx", "/src/components/MetricsChart.jsx"],
-            },
-        });
-        expect(initial).toContain("https://linear.app");
-        expect(initial).toContain("TracePulse");
-        expect(initial).toContain("explicitly state that it is unavailable");
-
-        const plan = buildDeepResearchPrompt({
-            topic: "SaaS billing analytics",
-            collaborativePlanning: true,
-        });
-        expect(plan).toContain("Research Plan");
-
-        const followUp = buildDeepResearchPrompt({
-            topic: "Focus on enterprise SOC2 tiers",
-            previousInteractionId: "int_prev_1",
-        });
-        expect(followUp).toContain("Continue and refine the prior research session");
-    });
-
-    it("hydrates multimodal image/PDF inputs under SSRF & 12 MB RAM bounds", async () => {
+    it("extracts markdown content via Tavily /extract and runs parallel search+extract bundles", async () => {
+        process.env.TAVILY_API_KEY = "tvly-test-key";
         const fetchSpy = vi
             .spyOn(globalThis, "fetch")
             .mockResolvedValueOnce(
-                new Response(Buffer.from("png-bytes"), {
-                    status: 200,
-                    headers: { "content-type": "image/png" },
-                })
+                new Response(
+                    JSON.stringify({
+                        query: "ai observability",
+                        answer: "Trace trees and token timelines.",
+                        results: [
+                            {
+                                title: "Langfuse Docs",
+                                url: "https://langfuse.com/docs",
+                                content: "Open source LLM observability.",
+                            },
+                        ],
+                    }),
+                    { status: 200 }
+                )
+            )
+            .mockResolvedValueOnce(
+                new Response(
+                    JSON.stringify({
+                        results: [
+                            {
+                                url: "https://stripe.com/docs",
+                                raw_content: "# Stripe API Reference\nClean 3-column layout.",
+                                favicon: "https://stripe.com/favicon.ico",
+                            },
+                        ],
+                        failed_results: [],
+                    }),
+                    { status: 200 }
+                )
             );
 
-        const result = await buildDeepResearchInput("Analyze competitor UI", [
-            {
-                name: "mockup.png",
-                type: "image/png",
-                url: "https://cdn.example.com/mockup.png",
-            },
-            {
-                name: "secret.png",
-                type: "image/png",
-                url: "http://127.0.0.1:8080/internal.png",
-            },
-            {
-                name: "schema.sql",
-                type: "text/plain",
-                content: "CREATE TABLE plans (id TEXT);",
-            },
-        ]);
+        const bundle = await runTavilyResearchBundle({
+            queries: ["ai observability"],
+            urls: ["https://stripe.com/docs", "http://127.0.0.1:3000/secret"],
+            depth: "standard",
+        });
 
-        expect(Array.isArray(result)).toBe(true);
-        const blocks = result as Array<{ type: string; mime_type?: string; text?: string }>;
-        expect(blocks.filter((b) => b.type === "image")).toHaveLength(1);
-        expect(blocks[blocks.length - 1]?.type).toBe("text");
-        expect(blocks[blocks.length - 1]?.text).toContain("CREATE TABLE plans");
-        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(bundle.sources.map((s) => s.url)).toEqual([
+            "https://langfuse.com/docs",
+            "https://stripe.com/docs",
+        ]);
+        expect(bundle.extractedUrls).toEqual(["https://stripe.com/docs"]);
+        expect(bundle.evidenceContext).toContain("Stripe API Reference");
+
+        const emptyExtract = await extractWithTavily({
+            urls: ["http://127.0.0.1:8080/internal"],
+        });
+        expect(emptyExtract.results).toEqual([]);
     });
 
-    it("extracts live thoughts, search queries, URLs, citations, visualizations, and usage from steps", () => {
-        const state = extractDeepResearchState({
-            id: "int_123",
-            status: "completed",
-            steps: [
+    it("constructs grounded synthesis prompts and appends missing verified sources", () => {
+        const prompt = buildResearchSynthesisPrompt({
+            topic: "Build an AI observability platform",
+            workspaceContext: {
+                title: "TracePulse",
+                stack: "react-vite",
+                filePaths: ["/src/App.jsx"],
+            },
+            searchResponses: [
                 {
-                    type: "thought",
-                    summary: [{ type: "text", text: "Comparing Stripe Billing and Lago pricing models" }],
-                },
-                {
-                    type: "google_search_call",
-                    arguments: { queries: ["Stripe billing pricing 2026", "Lago open source pricing"] },
-                },
-                {
-                    type: "url_context_call",
-                    arguments: {
-                        urls: [
-                            "https://stripe.com/pricing",
-                            "http://169.254.169.254/latest/meta-data",
-                        ],
-                    },
-                },
-                {
-                    type: "model_output",
-                    content: [
-                        { type: "image", data: "abc", mime_type: "image/png" },
+                    query: "ai observability",
+                    answer: "Trace trees",
+                    results: [
                         {
-                            type: "text",
-                            text: "## Market Benchmarks\nUsage-based metering leads SaaS monetization.",
-                            annotations: [
-                                {
-                                    type: "url_citation",
-                                    title: "Stripe Pricing",
-                                    url: "https://stripe.com/pricing",
-                                },
-                                {
-                                    type: "url_citation",
-                                    title: "Internal",
-                                    url: "http://127.0.0.1/secret",
-                                },
-                            ],
+                            title: "Langfuse",
+                            url: "https://langfuse.com",
+                            content: "LLM tracing",
                         },
                     ],
                 },
             ],
-            usage: {
-                total_input_tokens: 1200,
-                total_output_tokens: 800,
-                total_thought_tokens: 450,
-                total_tokens: 2450,
-            },
         });
 
-        expect(state.progress.latestThought).toBe("Comparing Stripe Billing and Lago pricing models");
-        expect(state.progress.searchQueries).toEqual([
-            "Stripe billing pricing 2026",
-            "Lago open source pricing",
+        expect(prompt).toContain("TracePulse");
+        expect(prompt).toContain("VERIFIED TAVILY WEB SEARCH RESULTS");
+
+        const withSources = appendVerifiedSourcesSection("Summary findings.", [
+            { title: "Langfuse", url: "https://langfuse.com" },
         ]);
-        expect(state.progress.fetchedUrls).toEqual(["https://stripe.com/pricing"]);
-        expect(state.sources).toEqual([
-            { title: "Stripe Pricing", url: "https://stripe.com/pricing" },
-        ]);
-        expect(state.visualizationsCount).toBe(1);
-        expect(state.usage?.totalTokens).toBe(2450);
-        expect(state.brief).toContain("Usage-based metering leads SaaS monetization.");
-        expect(state.brief).toContain("### Verified Sources");
-        expect(state.brief).toContain("[Stripe Pricing](https://stripe.com/pricing)");
+        expect(withSources).toContain("### Verified Sources");
+        expect(withSources).toContain("[Langfuse](https://langfuse.com)");
     });
 });

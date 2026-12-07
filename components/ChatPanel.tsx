@@ -849,7 +849,7 @@ export function ChatPanel({
                         );
                     })}
 
-                    {/* Live status steps — only shown during normal generation */}
+                    {/* Live status steps — Codex / Claude Code / Gemini style agent trace */}
                     {isGenerating && (
                         <div className="flex items-start gap-2.5">
                             <Image
@@ -859,39 +859,105 @@ export function ChatPanel({
                                 height={28}
                                 className="mt-0.5 h-7 w-7 sm:h-7.5 sm:w-7.5 shrink-0 rounded-md"
                             />
-                            <div className="rounded-2xl rounded-tl-sm bg-white/5 px-4 py-3.5 sm:px-4 sm:py-3.5">
+                            <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-white/5 px-4 py-3.5 sm:px-4 sm:py-3.5">
                                 <div className="space-y-2.5">
                                     {statusLog.map((step, i) => (
-                                        <div key={i} className="flex items-center gap-2.5">
-                                            <div className="flex h-4 w-4 shrink-0 items-center justify-center">
-                                                {step.status === "running" ? (
-                                                    <ZephyreAuroraOrb size={14} />
-                                                ) : (
-                                                    <svg
-                                                        className="h-3.5 w-3.5 text-white/30"
-                                                        viewBox="0 0 12 12"
-                                                        fill="none"
-                                                    >
-                                                        <path
-                                                            d="M2 6l3 3 5-5"
-                                                            stroke="currentColor"
-                                                            strokeWidth="1.5"
-                                                            strokeLinecap="round"
-                                                            strokeLinejoin="round"
-                                                        />
-                                                    </svg>
-                                                )}
+                                        <div key={i} className="space-y-1.5">
+                                            <div className="flex items-center gap-2.5">
+                                                <div className="flex h-4 w-4 shrink-0 items-center justify-center">
+                                                    {step.status === "running" ? (
+                                                        <ZephyreAuroraOrb size={14} />
+                                                    ) : (
+                                                        <svg
+                                                            className="h-3.5 w-3.5 text-white/30"
+                                                            viewBox="0 0 12 12"
+                                                            fill="none"
+                                                        >
+                                                            <path
+                                                                d="M2 6l3 3 5-5"
+                                                                stroke="currentColor"
+                                                                strokeWidth="1.5"
+                                                                strokeLinecap="round"
+                                                                strokeLinejoin="round"
+                                                            />
+                                                        </svg>
+                                                    )}
+                                                </div>
+                                                <span
+                                                    className={cn(
+                                                        "text-[13px] sm:text-sm transition-colors duration-300 truncate",
+                                                        step.status === "running"
+                                                            ? "text-white/90 font-medium"
+                                                            : "text-white/40"
+                                                    )}
+                                                >
+                                                    {step.label}
+                                                </span>
+                                                {step.kind === "file" && step.meta?.lineCount ? (
+                                                    <span className="ml-auto shrink-0 rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-white/50">
+                                                        {step.meta.lineCount}L
+                                                    </span>
+                                                ) : null}
                                             </div>
-                                            <span
-                                                className={cn(
-                                                    "text-[13px] sm:text-sm transition-colors duration-300",
-                                                    step.status === "running"
-                                                        ? "text-white/85"
-                                                        : "text-white/30"
-                                                )}
-                                            >
-                                                {step.label}
-                                            </span>
+
+                                            {/* Live Design Architecture Swatches */}
+                                            {step.meta?.design && (
+                                                <div className="ml-6.5 flex flex-wrap items-center gap-2 text-[11px] text-white/55">
+                                                    <span className="inline-flex items-center gap-1">
+                                                        {step.meta.design.palette.map((hex, idx) => (
+                                                            <span
+                                                                key={idx}
+                                                                className="h-2.5 w-2.5 rounded-full border border-white/20"
+                                                                style={{ backgroundColor: hex }}
+                                                                title={hex}
+                                                            />
+                                                        ))}
+                                                    </span>
+                                                    <span className="truncate">
+                                                        {step.meta.design.fonts.join(" + ")}
+                                                    </span>
+                                                </div>
+                                            )}
+
+                                            {/* Live Tavily Search Queries & Fetched Sources */}
+                                            {((step.meta?.queries?.length ?? 0) > 0 ||
+                                                (step.meta?.sources?.length ?? 0) > 0) && (
+                                                <div className="ml-6.5 flex flex-wrap gap-1">
+                                                    {step.meta?.queries?.map((q, qIdx) => (
+                                                        <span
+                                                            key={qIdx}
+                                                            className="inline-flex items-center rounded bg-white/8 px-1.5 py-0.5 text-[10.5px] text-white/65 truncate max-w-52"
+                                                        >
+                                                            Search: {q}
+                                                        </span>
+                                                    ))}
+                                                    {step.meta?.sources?.slice(0, 4).map((src, sIdx) => (
+                                                        <a
+                                                            key={sIdx}
+                                                            href={src.url}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="inline-flex items-center gap-1 rounded bg-white/8 px-1.5 py-0.5 text-[10.5px] text-orange-300/85 hover:text-orange-200 truncate max-w-44"
+                                                        >
+                                                            {src.title || src.url}
+                                                        </a>
+                                                    ))}
+                                                </div>
+                                            )}
+
+                                            {/* Live Collapsible Thinking Reasoning */}
+                                            {step.meta?.detail && (
+                                                <p
+                                                    className={cn(
+                                                        "ml-6.5 text-[11.5px] leading-relaxed text-white/50 wrap-break-word whitespace-pre-wrap",
+                                                        step.status === "running"
+                                                            ? "line-clamp-3"
+                                                            : "line-clamp-1 opacity-70"
+                                                    )}
+                                                >
+                                                    {step.meta.detail}
+                                                </p>
+                                            )}
                                         </div>
                                     ))}
                                 </div>
@@ -1186,20 +1252,20 @@ export function ChatPanel({
                                         </DropdownMenuTrigger>
                                         <DropdownMenuContent align="start" side="top" className="w-56 bg-[#141417] border-white/10 text-white">
                                             <DropdownMenuLabel className="text-[11px] text-white/50">
-                                                Deep Research Mode
+                                                Tavily Web Research
                                             </DropdownMenuLabel>
                                             <DropdownMenuItem
                                                 onClick={() => setResearchDepth("standard")}
                                                 className="text-xs flex items-center justify-between cursor-pointer"
                                             >
-                                                <span>Standard (Fast Preview)</span>
+                                                <span>Standard (Fast Search)</span>
                                                 {researchDepth === "standard" && <Check className="h-3.5 w-3.5 text-amber-400" />}
                                             </DropdownMenuItem>
                                             <DropdownMenuItem
                                                 onClick={() => setResearchDepth("max")}
                                                 className="text-xs flex items-center justify-between cursor-pointer"
                                             >
-                                                <span>Max (Exhaustive 1M Spec)</span>
+                                                <span>Max (Deep Extract)</span>
                                                 {researchDepth === "max" && <Check className="h-3.5 w-3.5 text-amber-400" />}
                                             </DropdownMenuItem>
                                             <DropdownMenuSeparator className="bg-white/10" />

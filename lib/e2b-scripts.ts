@@ -98,6 +98,7 @@ export function mergeStandardPackageJson(
         userDeps: Record<string, string>;
         hasServerJs: boolean;
         isCjsBackend?: boolean;
+        hasScssFiles?: boolean;
         ensureTailwindDevDeps?: boolean;
         preserveMalformed?: boolean;
     }
@@ -205,11 +206,15 @@ export function mergeStandardPackageJson(
               vite: "^6.0.0",
               ...currentDevDeps,
           };
+    if (opts.hasScssFiles && !nextDevDeps.sass) {
+        nextDevDeps.sass = "^1.86.0";
+    }
 
     const depsChanged = Object.keys(nextDeps).some((k) => currentDeps[k] !== nextDeps[k]);
     const devDepsChanged = Boolean(
-        opts.ensureTailwindDevDeps &&
-            (!currentDevDeps["tailwindcss"] || !currentDevDeps["@tailwindcss/vite"])
+        (opts.ensureTailwindDevDeps &&
+            (!currentDevDeps["tailwindcss"] || !currentDevDeps["@tailwindcss/vite"])) ||
+            (opts.hasScssFiles && !currentDevDeps["sass"])
     );
     const scriptsObj =
         parsed.scripts && typeof parsed.scripts === "object" ? parsed.scripts : {};

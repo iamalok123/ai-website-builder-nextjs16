@@ -14,6 +14,7 @@ const BUILTIN_SAFE_PACKAGES = new Set([
     "vite",
     "tailwindcss",
     "@tailwindcss/vite",
+    "sass",
     "express",
     "cors",
 ]);
