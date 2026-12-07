@@ -866,11 +866,14 @@ export async function runGeminiImproveAgent(
                             },
                         });
 
+                        let turnAssistantText = "";
                         for await (const chunk of stream) {
                             const parts = chunk.candidates?.[0]?.content?.parts ?? [];
                             for (const part of parts) {
                                 if (part.text) {
-                                    lastAssistantText += part.text;
+                                    if (!part.thought) {
+                                        turnAssistantText += part.text;
+                                    }
                                     onThinkingText?.(part.text);
                                 }
                                 if (part.functionCall?.name) {
@@ -883,6 +886,9 @@ export async function runGeminiImproveAgent(
                                     });
                                 }
                             }
+                        }
+                        if (turnAssistantText.trim()) {
+                            lastAssistantText = turnAssistantText.trim();
                         }
                     } finally {
                         clearTimeout(turnTimer);

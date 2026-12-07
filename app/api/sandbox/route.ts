@@ -20,6 +20,7 @@ import {
     buildViteSupervisorCommand,
     buildPythonSupervisorCommand,
 } from "@/lib/e2b";
+import { buildSyncNpmInstallCommand } from "@/lib/e2b-scripts";
 import { db } from "@/lib/prisma";
 import { sanitizeSandboxPath } from "@/lib/security";
 import { toSandboxRelativePath } from "@/lib/workspace-paths";
@@ -412,10 +413,9 @@ export async function POST(req: NextRequest) {
             }
 
             if (hasPackageJsonChange) {
-                sandbox.commands.run(
-                    `cd ${baseDir} && (npm install --silent --no-audit --no-fund --legacy-peer-deps || true)`,
-                    { background: true }
-                ).catch((err) => console.warn("[E2B Sandbox Sync] Background npm install warning:", err));
+                await sandbox.commands
+                    .run(buildSyncNpmInstallCommand(baseDir), { timeoutMs: 65_000 })
+                    .catch((err) => console.warn("[E2B Sandbox Sync] npm install warning:", err));
             }
 
             if (hasServerJsChange) {

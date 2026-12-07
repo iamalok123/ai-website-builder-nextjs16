@@ -433,6 +433,73 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     }
   });
 
+  it("persists displayContent instead of internal Visual QA brief in /api/improve", async () => {
+    const { POST: improvePost } = await import("@/app/api/improve/route");
+
+    mockAuth.mockResolvedValue({
+      userId: "clerk_user_a",
+      has: ({ plan }: { plan: string }) => plan === "pro",
+    });
+    mockUserFindUnique
+      .mockResolvedValueOnce({ id: "db_user_a", credits: 15, plan: "pro" })
+      .mockResolvedValueOnce({ credits: 14 });
+    mockWorkspaceFindUnique.mockResolvedValue({
+      id: "ws_polish_1",
+      version: 2,
+      messages: [],
+      fileData: {
+        title: "Editorial App",
+        dependencies: { react: "^19.0.0" },
+        files: {
+          "/src/App.jsx": { code: "export default function App() { return <main>Hi</main>; }" },
+          "/src/main.jsx": { code: "import App from './App.jsx';" },
+          "/index.html": { code: '<!DOCTYPE html><html><head><script id="zephyre-error-bridge"></script></head><body><div id="root"></div></body></html>' },
+          "/vite.config.js": { code: "export default { server: { allowedHosts: true } };" },
+          "/src/lib/utils.js": { code: "export const cn = (...a) => a.join(' ');" },
+          "/README.md": { code: "# Editorial" },
+          "/package.json": { code: JSON.stringify({ name: "app", dependencies: { react: "^19.0.0" } }) },
+        },
+      },
+    });
+    mockWorkspaceUpdate.mockResolvedValue({ id: "ws_polish_1" });
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    mockRunImproveAgent.mockResolvedValueOnce({
+      summary: "Fixed mobile overflow cleanly.",
+      updatedFiles: {
+        "/src/App.jsx": { code: "export default function App() { return <main className='overflow-x-hidden'>Hi</main>; }" },
+      },
+      modelUsed: "gemini-4-hydrogen",
+    });
+
+    const req = new NextRequest("http://localhost/api/improve", {
+      method: "POST",
+      body: JSON.stringify({
+        workspaceId: "ws_polish_1",
+        userId: "db_user_a",
+        userRequest: "VISUAL QA POLISH BRIEF: fix 375px mobile overflow in Header",
+        displayContent: "✨ Polish UI — Fix 1 layout issue",
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    const res = await improvePost(req);
+    expect(res.status).toBe(200);
+    await res.text();
+
+    const updateCall = mockWorkspaceUpdate.mock.calls[0][0] as {
+      data: { messages: Array<{ role: string; content: string }> };
+    };
+    expect(updateCall.data.messages[0]).toEqual({
+      role: "user",
+      content: "✨ Polish UI — Fix 1 layout issue",
+    });
+    expect(mockRunImproveAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        initialPrompt: expect.stringContaining("VISUAL QA POLISH BRIEF: fix 375px mobile overflow in Header"),
+      })
+    );
+  });
+
   it("maps Arcjet sensitive info / prompt injection to 400 and rate limit to 429 cleanly, failing open on errors", async () => {
     const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
     const prevKey = process.env.ARCJET_KEY;

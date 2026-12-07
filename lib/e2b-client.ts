@@ -15,6 +15,7 @@ import {
     buildBackendSupervisorCommand,
     buildPythonSupervisorCommand,
     buildViteSupervisorCommand,
+    NODE_MODULES_READY_CHECK_CMD,
     mergeStandardPackageJson,
     normalizeClientApiUrls,
     normalizeCssForTailwindV4,
@@ -363,7 +364,7 @@ export async function writeFilesToSandbox(
     <title>${fileData.title || "Zephyre App"}</title>
     ${ZEPHYRE_ERROR_BRIDGE_SCRIPT}
   </head>
-  <body class="bg-black text-white">
+  <body>
     <div id="root">
       ${ZEPHYRE_INITIAL_LOADER}
     </div>
@@ -536,7 +537,7 @@ export async function startSandboxApp(
     } else {
         const needsExtraInstall = options?.needsNpmInstall !== false;
         const installCmd = needsExtraInstall
-            ? `cd ${baseDir} && if [ -d /opt/zephyre-base/node_modules ] && [ ! -d ${baseDir}/node_modules ]; then (cp -al /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || cp -a /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || true); fi && (npm install --prefer-offline --no-audit --no-fund --legacy-peer-deps > /tmp/npm-install.log 2>&1 || npm install --no-audit --no-fund --force >> /tmp/npm-install.log 2>&1 || echo "NPM_INSTALL_FAILED")`
+            ? `cd ${baseDir} && if [ -d /opt/zephyre-base/node_modules ] && [ ! -d ${baseDir}/node_modules ]; then (cp -al /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || cp -a /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || true); fi && (${NODE_MODULES_READY_CHECK_CMD} 2>/dev/null || npm install --prefer-offline --no-audit --no-fund --legacy-peer-deps > /tmp/npm-install.log 2>&1 || npm install --no-audit --no-fund --force >> /tmp/npm-install.log 2>&1 || echo "NPM_INSTALL_FAILED")`
             : `cd ${baseDir} && if [ -d /opt/zephyre-base/node_modules ]; then rm -rf ${baseDir}/node_modules && (cp -al /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || cp -a /opt/zephyre-base/node_modules ${baseDir}/node_modules); else (npm install --no-audit --no-fund --legacy-peer-deps > /tmp/npm-install.log 2>&1 || npm install --no-audit --no-fund --force >> /tmp/npm-install.log 2>&1 || echo "NPM_INSTALL_FAILED"); fi`;
 
         const installResult = await sandbox.commands.run(installCmd, { timeoutMs: 120_000 });

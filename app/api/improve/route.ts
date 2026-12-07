@@ -96,6 +96,7 @@ export async function POST(request: NextRequest) {
         userId,
         workspaceId,
         userRequest,
+        displayContent,
         requestId,
         fileData: bodyFileData,
         useWebSearch = false,
@@ -336,7 +337,7 @@ export async function POST(request: NextRequest) {
                     priorMessageCount,
                     authoritativeMessages: [
                         ...existingMessages,
-                        { role: "user", content: userRequest.trim() },
+                        { role: "user", content: displayContent?.trim() || userRequest.trim() },
                     ],
                     assistantMessage: summaryText,
                     newFileData,

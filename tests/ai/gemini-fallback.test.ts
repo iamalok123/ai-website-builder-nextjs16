@@ -493,4 +493,62 @@ describe("Gemini Client Resilience & Failover", () => {
         expect(result.updatedFiles["/src/components/PricingBadge.jsx"]?.code).toContain("PricingBadge");
         expect(result.summary).toContain("Added PricingBadge component.");
     });
+
+    it("excludes internal part.thought reasoning from fallback summary when done_improving tool is omitted", async () => {
+        const thoughts: string[] = [];
+        let turnCount = 0;
+        const mockChats = {
+            create: () => ({
+                sendMessageStream: vi.fn(async () => {
+                    turnCount++;
+                    if (turnCount === 1) {
+                        return yieldChunks([
+                            {
+                                candidates: [
+                                    {
+                                        content: {
+                                            role: "model",
+                                            parts: [
+                                                { text: "Analyzing hero spacing first.", thought: true },
+                                                {
+                                                    functionCall: {
+                                                        id: "fc_hero",
+                                                        name: "update_file",
+                                                        args: {
+                                                            path: "/src/App.jsx",
+                                                            code: "export default function App() { return <section>Hero</section>; }",
+                                                            reason: "Refine hero",
+                                                        },
+                                                    },
+                                                },
+                                            ],
+                                        },
+                                    },
+                                ],
+                            } as unknown as GenerateContentResponse,
+                        ]);
+                    }
+                    return yieldChunks([
+                        makeChunk("Internal chain-of-thought step 2.", { thought: true }),
+                        makeChunk("Updated the hero layout cleanly."),
+                    ]);
+                }),
+            }),
+        };
+
+        const result = await runGeminiImproveAgent({
+            chats: mockChats,
+            systemInstruction: "System prompt",
+            initialPrompt: "Refine hero layout",
+            files: { "/src/App.jsx": { code: "export default function App() { return <div />; }" } },
+            onFilePatch: () => {},
+            onThinkingText: (t) => thoughts.push(t),
+            retryDelayMs: 0,
+        });
+
+        expect(thoughts).toContain("Internal chain-of-thought step 2.");
+        expect(result.summary).toBe("Updated the hero layout cleanly.");
+        expect(result.summary).not.toContain("Internal chain-of-thought");
+        expect(result.summary).not.toContain("Analyzing hero spacing first");
+    });
 });

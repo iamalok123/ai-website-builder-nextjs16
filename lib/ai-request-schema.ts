@@ -64,6 +64,7 @@ export const ImproveRequestSchema = z.object({
     userId: z.string().trim().min(1, "Missing required request fields").max(128),
     workspaceId: z.string().trim().min(1, "Missing required request fields").max(128),
     userRequest: z.string().trim().min(1, "Missing required request fields").max(MAX_IMPROVE_PROMPT_CHARS),
+    displayContent: z.string().trim().max(1000).optional(),
     requestId: z.string().trim().max(128).optional(),
     fileData: LooseFileDataSchema.optional(),
     useWebSearch: z.boolean().optional(),

@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
+import { MIN_CREDITS_TO_GENERATE } from "@/lib/constants";
 import type { FileData, StatusStep, WorkspaceSnapshotSummary } from "@/types/workspace";
 import { getFileIcon } from "@/components/ui/file-icons";
 import {
@@ -74,12 +75,13 @@ interface CodePanelProps {
     onVisualCodeVisibilityChange?: (isVisible: boolean) => void;
     isGenerating: boolean;
     statusLog: StatusStep[];
-    onImprove: (userRequest: string) => Promise<void>;
+    onImprove: (userRequest: string, options?: { displayContent?: string }) => Promise<void>;
     onFixError: (error: string, displayMessage?: string) => Promise<void>;
     onFilePatch: (patches: FileData, options?: { replaceFiles?: boolean }) => void;
     appTitle: string | null;
     isImproving: boolean;
     isProUser: boolean;
+    credits?: number;
     onToggleView: () => void;
     isChatOpen?: boolean;
     onToggleChat?: () => void;
@@ -106,6 +108,7 @@ export function CodePanel({
     appTitle,
     isImproving,
     isProUser,
+    credits,
     onToggleView,
     isChatOpen,
     onToggleChat,
@@ -485,6 +488,10 @@ export function CodePanel({
         if (!sandboxId || !workspaceId || !previewUrl || isPolishingUi || isGenerating || isImproving) {
             return;
         }
+        if (typeof credits === "number" && credits < MIN_CREDITS_TO_GENERATE) {
+            toast.error("You're out of credits. Upgrade or wait for credits to polish UI.");
+            return;
+        }
         setIsPolishingUi(true);
         const toastId = toast.loading("Auditing live desktop & mobile layouts…");
         try {
@@ -505,18 +512,34 @@ export function CodePanel({
                 return;
             }
             const issueCount = Array.isArray(data.issues) ? data.issues.length : 1;
+            const displaySummary = `✨ Polish UI — Fix ${issueCount} layout issue${issueCount > 1 ? "s" : ""}`;
             toast.info(
                 `Found ${issueCount} visual fix${issueCount > 1 ? "es" : ""} — polishing UI…`,
                 { id: toastId }
             );
-            await onImprove(data.surgicalFixPrompt);
+            if (isProUser) {
+                await onImprove(data.surgicalFixPrompt, { displayContent: displaySummary });
+            } else {
+                await onFixError(data.surgicalFixPrompt, displaySummary);
+            }
         } catch (err) {
             console.error("[CodePanel] Visual audit failed:", err);
             toast.error("Visual audit failed. Please try again.", { id: toastId });
         } finally {
             setIsPolishingUi(false);
         }
-    }, [sandboxId, workspaceId, previewUrl, isPolishingUi, isGenerating, isImproving, onImprove]);
+    }, [
+        sandboxId,
+        workspaceId,
+        previewUrl,
+        isPolishingUi,
+        isGenerating,
+        isImproving,
+        credits,
+        isProUser,
+        onImprove,
+        onFixError,
+    ]);
 
     return (
         <div className="flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0d0d12] text-white">

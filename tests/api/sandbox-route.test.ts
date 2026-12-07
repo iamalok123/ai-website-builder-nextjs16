@@ -234,4 +234,36 @@ describe("Real /api/sandbox & /api/sandbox/proxy Handlers", () => {
     expect(mockCreateE2bSandbox).toHaveBeenCalledTimes(1);
     expect(mockConnectE2bSandbox).toHaveBeenCalledWith("sb_warm_99");
   });
+
+  it("awaits synchronous dependency install when /package.json changes during sync", async () => {
+    const { POST } = await import("@/app/api/sandbox/route");
+    const commandsRun = vi.fn().mockResolvedValue({ stdout: "", stderr: "", exitCode: 0 });
+    mockConnectE2bSandbox.mockResolvedValueOnce({
+      sandboxId: "sb_sync_pkg",
+      setTimeout: vi.fn().mockResolvedValue(undefined),
+      files: { write: vi.fn().mockResolvedValue(undefined) },
+      commands: { run: commandsRun },
+    });
+    mockWriteFilesToSandbox.mockResolvedValueOnce({ stack: "react-node", needsNpmInstall: true });
+
+    const syncRes = await POST(
+      new NextRequest("http://localhost/api/sandbox", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "sync",
+          sandboxId: "sb_sync_pkg",
+          changedFiles: {
+            "/package.json": { code: '{"dependencies":{"react":"^19.0.0","recharts":"^2.15.0"}}' },
+          },
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    expect(syncRes.status).toBe(200);
+    expect(commandsRun).toHaveBeenCalledWith(
+      expect.stringContaining("fs.existsSync('node_modules/'+d)"),
+      expect.objectContaining({ timeoutMs: 65_000 })
+    );
+  });
 });

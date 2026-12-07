@@ -121,7 +121,19 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
 
     const ensured = ensureStandardFiles(files, dependencies, title);
     let fullFiles = validateAndHydrateDesignFiles(ensured.files, designSpec);
-    let fullDeps = ensured.dependencies;
+    let fullDeps = { ...ensured.dependencies };
+    if (fullFiles["/package.json"]) {
+        try {
+            const pkg = JSON.parse(fullFiles["/package.json"].code) as {
+                dependencies?: Record<string, string>;
+            };
+            if (pkg.dependencies && typeof pkg.dependencies === "object") {
+                fullDeps = { ...fullDeps, ...pkg.dependencies };
+            }
+        } catch {
+            // Invalid JSON handled by validateProjectSyntax right below
+        }
+    }
 
     if (onRepairedFile) {
         for (const [hydratedPath, hydratedFile] of Object.entries(fullFiles)) {

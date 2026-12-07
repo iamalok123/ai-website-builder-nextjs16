@@ -301,12 +301,15 @@ export function WorkspaceClient({
                 });
 
                 if (res.status === 402) {
+                    toast.error("You're out of credits. Upgrade your plan to continue generating.");
+                    cancelRun(preGenerateFileData);
                     setMessages((prev) => prev.slice(0, -1));
                     return;
                 }
                 if (res.status === 429) {
                     const errData = await res.json().catch(() => null);
                     toast.error(errData?.message || "Too many requests. Please slow down.");
+                    cancelRun(preGenerateFileData);
                     setMessages((prev) => prev.slice(0, -1));
                     return;
                 }
@@ -462,7 +465,7 @@ export function WorkspaceClient({
     );
 
     const handleImprove = useCallback(
-        async (userRequest: string) => {
+        async (userRequest: string, options?: { displayContent?: string }) => {
             if (isGenerating || isImproving) return;
             if (credits < MIN_CREDITS_TO_GENERATE) {
                 toast.error("You're out of credits. Upgrade your plan to use Improve.");
@@ -477,9 +480,10 @@ export function WorkspaceClient({
             setIsImproving(true);
             beginRun(currentFileData);
 
+            const cleanDisplay = options?.displayContent?.trim();
             setMessages((prev) => [
                 ...prev,
-                { role: "user", content: userRequest },
+                { role: "user", content: cleanDisplay || userRequest },
                 { role: "assistant", content: "" }, // placeholder, updated live
             ]);
 
@@ -515,6 +519,7 @@ export function WorkspaceClient({
                         workspaceId: workspaceIdRef.current,
                         requestId,
                         userRequest,
+                        ...(cleanDisplay ? { displayContent: cleanDisplay } : {}),
                     }),
                 });
 
@@ -525,17 +530,20 @@ export function WorkspaceClient({
                             ? errData.message
                             : "Upgrade to Pro to use Improve with Zephyre Agent.";
                     toast.error(message);
+                    cancelRun(currentFileData);
                     setMessages((prev) => prev.slice(0, -2));
                     return;
                 }
                 if (res.status === 429) {
                     const errData = await res.json().catch(() => null);
                     toast.error(errData?.message || "Too many requests. Please slow down.");
+                    cancelRun(currentFileData);
                     setMessages((prev) => prev.slice(0, -2));
                     return;
                 }
                 if (res.status === 402) {
                     toast.error("Not enough credits.");
+                    cancelRun(currentFileData);
                     setMessages((prev) => prev.slice(0, -2));
                     return;
                 }
@@ -808,7 +816,8 @@ export function WorkspaceClient({
                         onImprove={handleImprove}
                         onFixError={(error, displayMessage) => {
                             const currentFiles = fileDataRef.current || fileData || { files: {}, dependencies: {} };
-                            const isPreformatted = error.startsWith("🚨");
+                            const isPreformatted =
+                                error.startsWith("🚨") || Boolean(displayMessage?.startsWith("✨ Polish UI"));
                             const prompt = isPreformatted
                                 ? error
                                 : buildErrorFixPrompt(error, currentFiles);
@@ -823,6 +832,7 @@ export function WorkspaceClient({
                         appTitle={fileData?.title ?? workspace?.title ?? null}
                         isImproving={isImproving}
                         isProUser={plan === "pro"}
+                        credits={credits}
                         onToggleView={toggleMobileView}
                         isChatOpen={isChatOpen}
                         onToggleChat={() => setIsChatOpen(true)}

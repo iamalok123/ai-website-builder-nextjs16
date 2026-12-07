@@ -833,3 +833,26 @@ export function buildViteSupervisorCommand(baseDir = "/home/user/app"): string {
 export function buildPythonSupervisorCommand(baseDir = "/home/user/app"): string {
     return `cd ${baseDir} && touch /tmp/app.log; [ -f /tmp/zephyre-py-sup.pid ] && kill "$(cat /tmp/zephyre-py-sup.pid)" 2>/dev/null || true; rm -f /tmp/zephyre-py-sup.pid; (fuser -k 3000/tcp 2>/dev/null || true); pkill -f "python3 (main|app)\\.py" 2>/dev/null || true; if [ -f main.py ]; then (nohup bash -c 'echo $$ > /tmp/zephyre-py-sup.pid; while true; do python3 main.py >> /tmp/app.log 2>&1; sleep 1; done' > /dev/null 2>&1 &); elif [ -f app.py ]; then (nohup bash -c 'echo $$ > /tmp/zephyre-py-sup.pid; while true; do python3 app.py >> /tmp/app.log 2>&1; sleep 1; done' > /dev/null 2>&1 &); fi`;
 }
+
+/**
+ * Shell check returning exit 0 only when every dependency in `package.json`
+ * already exists under `node_modules/<pkg>`.
+ */
+export const NODE_MODULES_READY_CHECK_CMD =
+    `node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('package.json','utf8'));const deps=[...Object.keys(p.dependencies||{}),...Object.keys(p.devDependencies||{})];if(deps.some(d=>!fs.existsSync('node_modules/'+d)))process.exit(1);"`;
+
+/**
+ * Builds a fast synchronous install command for sandbox file syncs: skips npm
+ * completely if every declared package already exists in `node_modules`.
+ */
+export function buildSyncNpmInstallCommand(
+    baseDir = "/home/user/app",
+    logFile = "/tmp/zephyre-npm-sync.log"
+): string {
+    return (
+        `cd ${baseDir} && (${NODE_MODULES_READY_CHECK_CMD} 2>/dev/null` +
+        ` || npm install --prefer-offline --no-audit --no-fund --legacy-peer-deps > ${logFile} 2>&1` +
+        ` || npm install --no-audit --no-fund --force >> ${logFile} 2>&1` +
+        ` || true)`
+    );
+}

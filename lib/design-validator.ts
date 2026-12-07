@@ -1,7 +1,7 @@
 import type { DesignSpec } from "@/lib/design-architect";
 import { buildGoogleFontsStylesheetUrl } from "@/lib/design-architect";
 import { findRegistryComponentByImportPath } from "@/lib/design-registry";
-import { normalizeCssForTailwindV4, stripTailwindCdnScript } from "@/lib/e2b-scripts";
+import { PREWARMED_V2_UI_DEPENDENCIES, normalizeCssForTailwindV4, stripTailwindCdnScript } from "@/lib/e2b-scripts";
 
 const STATIC_IMPORT_REGEX =
     /^\s*import\s+(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']\s*;?/gm;
@@ -154,14 +154,20 @@ export function validateAndHydrateDesignFiles(
         }
     }
 
-    const sourcePaths = Object.keys(out).filter((p) =>
+    const processedPaths = new Set<string>();
+    const fileQueue = Object.keys(out).filter((p) =>
         /\.(jsx|js|tsx|ts)$/i.test(p)
     );
+    const detectedUiPackages = new Set<string>();
 
-    for (const filePath of sourcePaths) {
+    while (fileQueue.length > 0) {
+        const filePath = fileQueue.shift()!;
+        if (processedPaths.has(filePath) || !out[filePath]) continue;
+        processedPaths.add(filePath);
+
         const originalCode = out[filePath].code;
         let updatedCode = originalCode;
-        const specifiersToRewrite: Array<{ from: string; to: string }> = [];
+        const specifiersToRewrite = new Map<string, string>();
 
         let match: RegExpExecArray | null;
         STATIC_IMPORT_REGEX.lastIndex = 0;
@@ -171,35 +177,71 @@ export function validateAndHydrateDesignFiles(
             if (registryEntry) {
                 if (!out[registryEntry.filePath]) {
                     out[registryEntry.filePath] = { code: registryEntry.code };
+                    fileQueue.push(registryEntry.filePath);
                 }
                 if (specifier.startsWith("@/")) {
                     const relPath = computeRelativeImportPath(
                         filePath,
                         registryEntry.filePath
                     );
-                    specifiersToRewrite.push({ from: specifier, to: relPath });
+                    specifiersToRewrite.set(specifier, relPath);
                 }
                 continue;
             }
 
             if (specifier === "@/lib/utils" || specifier === "@/lib/utils.js") {
                 const relUtils = computeRelativeImportPath(filePath, "/src/lib/utils.js");
-                specifiersToRewrite.push({ from: specifier, to: relUtils });
-            } else if (specifier.startsWith("@/")) {
+                specifiersToRewrite.set(specifier, relUtils);
+                continue;
+            }
+            if (specifier.startsWith("@/")) {
                 const guessedTarget = `/src/${specifier.slice(2)}`;
                 const relTarget = computeRelativeImportPath(filePath, guessedTarget);
-                specifiersToRewrite.push({ from: specifier, to: relTarget });
+                specifiersToRewrite.set(specifier, relTarget);
+                continue;
+            }
+
+            // Ensure any imported v2 UI package (e.g. "motion/react", "@radix-ui/react-dialog") is declared in package.json
+            const pkgName = specifier.startsWith("@")
+                ? specifier.split("/").slice(0, 2).join("/")
+                : specifier.split("/")[0];
+            if (pkgName && pkgName in PREWARMED_V2_UI_DEPENDENCIES) {
+                detectedUiPackages.add(pkgName);
             }
         }
 
-        for (const rewrite of specifiersToRewrite) {
+        for (const [fromSpec, toSpec] of specifiersToRewrite.entries()) {
             updatedCode = updatedCode
-                .replaceAll(`"${rewrite.from}"`, `"${rewrite.to}"`)
-                .replaceAll(`'${rewrite.from}'`, `'${rewrite.to}'`);
+                .replaceAll(`"${fromSpec}"`, `"${toSpec}"`)
+                .replaceAll(`'${fromSpec}'`, `'${toSpec}'`);
         }
 
         if (updatedCode !== originalCode) {
             out[filePath] = { code: updatedCode };
+        }
+    }
+
+    if (detectedUiPackages.size > 0 && out["/package.json"]) {
+        try {
+            const pkg = JSON.parse(out["/package.json"].code) as {
+                dependencies?: Record<string, string>;
+                [key: string]: unknown;
+            };
+            const deps = { ...(pkg.dependencies ?? {}) };
+            let changed = false;
+            for (const pkgName of detectedUiPackages) {
+                if (!deps[pkgName] && PREWARMED_V2_UI_DEPENDENCIES[pkgName]) {
+                    deps[pkgName] = PREWARMED_V2_UI_DEPENDENCIES[pkgName];
+                    changed = true;
+                }
+            }
+            if (changed) {
+                out["/package.json"] = {
+                    code: JSON.stringify({ ...pkg, dependencies: deps }, null, 2),
+                };
+            }
+        } catch {
+            // Leave malformed package.json to Babel/JSON repair
         }
     }
 

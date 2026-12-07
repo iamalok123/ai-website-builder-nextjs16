@@ -287,6 +287,7 @@ export function ChatPanel({
     const [planFeedback, setPlanFeedback] = useState("");
     const researchInteractionIdRef = useRef<string | null>(null);
     const researchCancelledRef = useRef(false);
+    const researchAbortRef = useRef<AbortController | null>(null);
 
     const hasAutoSubmittedRef = useRef(false);
     const hasShownNoCreditsToastRef = useRef(false);
@@ -373,8 +374,18 @@ export function ChatPanel({
     useEffect(() => {
         return () => {
             researchCancelledRef.current = true;
+            researchAbortRef.current?.abort();
+            researchAbortRef.current = null;
+            const activeId = researchInteractionIdRef.current;
+            researchInteractionIdRef.current = null;
+            if (activeId) {
+                fetch(
+                    `/api/research?id=${encodeURIComponent(activeId)}&userId=${encodeURIComponent(userId)}`,
+                    { method: "DELETE", keepalive: true }
+                ).catch(() => {});
+            }
         };
-    }, []);
+    }, [userId]);
 
     const executeDeepResearchRequest = async (opts: {
         rawTopic: string;
@@ -388,6 +399,9 @@ export function ChatPanel({
         if (!cleanTopic || isGenerating || isImproving || !isProUser) return;
 
         researchCancelledRef.current = false;
+        researchAbortRef.current?.abort();
+        const researchController = new AbortController();
+        researchAbortRef.current = researchController;
         setResearchPlanPending(null);
         setIsResearching(true);
         setResearchProgress({
@@ -409,6 +423,7 @@ export function ChatPanel({
             const startRes = await fetch("/api/research", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                signal: researchController.signal,
                 body: JSON.stringify({
                     userId,
                     workspaceId: workspaceId ?? undefined,
@@ -457,17 +472,28 @@ export function ChatPanel({
             let pollCount = 0;
             while (
                 !researchCancelledRef.current &&
+                !researchController.signal.aborted &&
                 current.interactionId &&
                 pollCount < 180 &&
                 (current.status === "in_progress" ||
                     (!opts.collaborativePlanning && current.status === "requires_action"))
             ) {
                 pollCount++;
-                await new Promise((r) => setTimeout(r, 2500));
-                if (researchCancelledRef.current) return;
+                await new Promise<void>((resolve) => {
+                    const timer = setTimeout(resolve, 2500);
+                    researchController.signal.addEventListener(
+                        "abort",
+                        () => {
+                            clearTimeout(timer);
+                            resolve();
+                        },
+                        { once: true }
+                    );
+                });
+                if (researchCancelledRef.current || researchController.signal.aborted) return;
                 const pollRes = await fetch(
                     `/api/research?id=${encodeURIComponent(current.interactionId)}&userId=${encodeURIComponent(userId)}`,
-                    { cache: "no-store" }
+                    { cache: "no-store", signal: researchController.signal }
                 );
                 if (!pollRes.ok) {
                     pollErrors++;
@@ -513,11 +539,14 @@ export function ChatPanel({
                     "Research did not complete cleanly. Try refining your topic."
                 );
             }
-        } catch {
-            if (!researchCancelledRef.current) {
+        } catch (err) {
+            if (!researchCancelledRef.current && !(err instanceof DOMException && err.name === "AbortError")) {
                 toast.error("Unable to run deep research right now.");
             }
         } finally {
+            if (researchAbortRef.current === researchController) {
+                researchAbortRef.current = null;
+            }
             researchInteractionIdRef.current = null;
             setIsResearching(false);
             setResearchProgress(null);
@@ -527,6 +556,8 @@ export function ChatPanel({
     const handleDeepResearch = async () => {
         if (isResearching) {
             researchCancelledRef.current = true;
+            researchAbortRef.current?.abort();
+            researchAbortRef.current = null;
             const activeId = researchInteractionIdRef.current;
             researchInteractionIdRef.current = null;
             setIsResearching(false);

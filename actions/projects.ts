@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/prisma";
 import { checkUser } from "@/lib/checkUser";
+import { killE2bSandbox } from "@/lib/e2b";
 import type { ProjectSummary } from "@/types/project";
 import { createClient } from "@supabase/supabase-js";
 
@@ -135,6 +136,7 @@ export async function deleteProject(workspaceId: string): Promise<{ success: boo
             where: { id: workspaceId, userId: user.id },
             select: {
                 id: true,
+                sandboxId: true,
                 messages: true,
                 messageRecords: {
                     select: {
@@ -152,6 +154,12 @@ export async function deleteProject(workspaceId: string): Promise<{ success: boo
 
         if (deleteOp.count === 0) {
             return { success: false, error: "Project not found or already deleted" };
+        }
+
+        if (workspace?.sandboxId) {
+            await killE2bSandbox(workspace.sandboxId).catch((err) =>
+                console.warn("[deleteProject] Failed to terminate sandbox:", err)
+            );
         }
 
         if (workspace) {

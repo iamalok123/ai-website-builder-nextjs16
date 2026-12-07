@@ -260,5 +260,28 @@ describe("E2B Sandbox Configuration & Stack Detection", () => {
       );
       expect(runMock).toHaveBeenCalledTimes(2); // 1 audit run + 1 cleanup
     });
+
+    it("checks existing node_modules dependencies before running npm install when needsNpmInstall is true", async () => {
+      const commandsRun: string[] = [];
+      const fakeSandbox = {
+        sandboxId: "sb_v2_deps",
+        trafficAccessToken: undefined,
+        getHost: () => "3000-sb_v2_deps.e2b.app",
+        commands: {
+          run: vi.fn(async (cmd: string) => {
+            commandsRun.push(cmd);
+            return { stdout: "OK", stderr: "", exitCode: 0 };
+          }),
+        },
+      } as unknown as Sandbox;
+
+      await startSandboxApp(fakeSandbox, "react-node", "/home/user/app", {
+        needsNpmInstall: true,
+      });
+
+      const installCmd = commandsRun.find((c) => c.includes("/opt/zephyre-base/node_modules"));
+      expect(installCmd).toContain("fs.existsSync('node_modules/'+d)");
+      expect(installCmd).toContain("npm install --prefer-offline");
+    });
   });
 });

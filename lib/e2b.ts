@@ -19,6 +19,8 @@ export {
     buildBackendSupervisorCommand,
     buildViteSupervisorCommand,
     buildPythonSupervisorCommand,
+    NODE_MODULES_READY_CHECK_CMD,
+    buildSyncNpmInstallCommand,
 } from "@/lib/e2b-scripts";
 export {
     E2B_SANDBOX_TIMEOUT_MS,

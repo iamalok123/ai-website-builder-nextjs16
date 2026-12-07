@@ -266,4 +266,43 @@ export default function App() {
         expect(resultClean.clean).toBe(true);
         expect(resultClean.issues).toHaveLength(0);
     });
+
+    it("hydrates registry components cleanly, deduplicates @/ rewrites, and declares imported UI packages in package.json", () => {
+        const files = {
+            "/package.json": {
+                code: JSON.stringify({
+                    name: "zephyre-app",
+                    type: "module",
+                    dependencies: { react: "^19.0.0", "react-dom": "^19.0.0" },
+                }),
+            },
+            "/src/App.jsx": {
+                code: `
+import { motion } from "motion/react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { BentoGrid } from "@/components/motion/bento-grid";
+import { cn } from "@/lib/utils";
+import { cn as cnDup } from "@/lib/utils";
+
+export default function App() {
+    return (
+        <DialogPrimitive.Root>
+            <motion.div><BentoGrid className={cn("p-4", cnDup("rounded"))} /></motion.div>
+        </DialogPrimitive.Root>
+    );
+}
+                `.trim(),
+            },
+        };
+
+        const hydrated = validateAndHydrateDesignFiles(files, SAMPLE_LIGHT_SPEC);
+        expect(hydrated["/src/components/motion/bento-grid.jsx"]?.code).toContain("export function BentoGrid");
+        expect(hydrated["/src/App.jsx"].code).toContain("./components/motion/bento-grid.jsx");
+        expect(hydrated["/src/App.jsx"].code).not.toContain('"././');
+        expect(hydrated["/src/App.jsx"].code).not.toContain("@/lib/utils");
+
+        const updatedPkg = JSON.parse(hydrated["/package.json"].code);
+        expect(updatedPkg.dependencies.motion).toBeDefined();
+        expect(updatedPkg.dependencies["@radix-ui/react-dialog"]).toBeDefined();
+    });
 });

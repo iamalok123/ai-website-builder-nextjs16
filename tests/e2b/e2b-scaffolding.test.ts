@@ -302,11 +302,17 @@ describe("E2B Scaffolding & Configuration Generator", () => {
     expect(cmd).toContain("delay=$((delay < 16 ? delay * 2 : 16))");
   });
 
-  it("generates a pre-warmed Node 22 E2B template Dockerfile with /opt/zephyre-base marker", () => {
+  it("generates a pre-warmed Node 22 E2B template Dockerfile with /opt/zephyre-base marker", async () => {
+    const { buildZephyreTemplateDefinition } = await import("@/lib/e2b-template-core.mjs");
     const dockerfile = Template.toDockerfile(buildZephyreE2bTemplate());
+    const sharedDockerfile = Template.toDockerfile(buildZephyreTemplateDefinition(Template));
+    expect(dockerfile).toBe(sharedDockerfile);
     expect(dockerfile).toContain("FROM e2bdev/base");
     expect(dockerfile).toContain("latest-v22.x");
     expect(dockerfile).toContain("/opt/zephyre-base");
     expect(dockerfile).toContain(".zephyre-template-v1");
+    expect(dockerfile).toContain(".zephyre-template-v2");
+    expect(dockerfile).toContain("/opt/ms-playwright");
+    expect(dockerfile).toContain("fastapi");
   });
 });
