@@ -15,60 +15,49 @@ export interface ProcessLoaderState {
     kind: ProcessLoaderKind;
     /** Single concise word centered inside the circular ring (guaranteed <= 11 chars). */
     ringLabel: string;
-    /** Crisp single-line status heading rendered cleanly below the ring. */
-    heading: string;
-    /** Bounded secondary detail shown below the heading (clamped at UI layer). */
-    detail: string;
+    /** Single clean step line rendered below the orb describing what is happening now. */
+    step: string;
 }
 
 export const PROCESS_LOADER_PRESETS: Record<
     ProcessLoaderKind,
-    { ringLabel: string; heading: string; defaultDetail: string }
+    { ringLabel: string; defaultStep: string }
 > = {
     thinking: {
         ringLabel: "Thinking",
-        heading: "Thinking",
-        defaultDetail: "Planning architecture, layout hierarchy, and design tokens…",
+        defaultStep: "Planning layout architecture and component structure…",
     },
     generating: {
         ringLabel: "Generating",
-        heading: "Generating Application",
-        defaultDetail: "Constructing workspace files and styling components…",
+        defaultStep: "Writing application files and styling components…",
     },
     improving: {
         ringLabel: "Improving",
-        heading: "Applying Improvements",
-        defaultDetail: "Analyzing workspace structure and applying targeted edits…",
+        defaultStep: "Analyzing workspace codebase and applying edits…",
     },
     fixing: {
         ringLabel: "Fixing",
-        heading: "Repairing Diagnostics",
-        defaultDetail: "Diagnosing reported errors and patching source files…",
+        defaultStep: "Diagnosing runtime errors and patching source files…",
     },
     auditing: {
         ringLabel: "Auditing",
-        heading: "Auditing Live UI",
-        defaultDetail: "Inspecting desktop and mobile viewports for layout polish…",
+        defaultStep: "Inspecting live desktop and mobile layouts…",
     },
     restoring: {
         ringLabel: "Restoring",
-        heading: "Restoring Checkpoint",
-        defaultDetail: "Rolling back workspace files and synchronizing preview…",
+        defaultStep: "Reverting workspace files to selected checkpoint…",
     },
     booting: {
         ringLabel: "Booting",
-        heading: "Booting Sandbox",
-        defaultDetail: "Preparing live cloud container and development server…",
+        defaultStep: "Starting live cloud container and development server…",
     },
     loading: {
         ringLabel: "Loading",
-        heading: "Loading Workspace",
-        defaultDetail: "Fetching project files and initializing preview…",
+        defaultStep: "Fetching project files and workspace history…",
     },
     researching: {
         ringLabel: "Processing",
-        heading: "Deep Research",
-        defaultDetail: "Gathering verified references and technical context…",
+        defaultStep: "Gathering verified references and technical context…",
     },
 };
 
@@ -93,8 +82,36 @@ function formatCompactFileName(filePath?: string | null): string | null {
 }
 
 /**
+ * Prevents the step line beneath the orb from merely repeating the orb's own label
+ * (e.g. "Thinking" inside the orb with "Thinking…" immediately below it).
+ */
+function resolveDistinctStep(
+    candidateStep: string | undefined,
+    ringLabel: string,
+    fallbackStep: string
+): string {
+    const trimmed = candidateStep?.trim();
+    if (!trimmed) return fallbackStep;
+    const normalizedCandidate = trimmed.replace(/[.…]+$/g, "").trim().toLowerCase();
+    const normalizedRing = ringLabel.trim().toLowerCase();
+    if (!normalizedCandidate || normalizedCandidate === normalizedRing) {
+        return fallbackStep;
+    }
+    return trimmed;
+}
+
+const POST_STREAM_GENERATION_STEP_REGEX =
+    /\b(validat|verif|repair|install|compil|bundl|saving|persisting|finaliz|writing|updating|streaming)/i;
+
+/**
  * Resolves the single authoritative loader phase for Preview and Code Panel surfaces
- * so every active AI, visual QA, recovery, and sandbox boot flow stays synchronized.
+ * strictly in execution order:
+ * 1) Restoring checkpoint
+ * 2) Fixing runtime/compile diagnostics
+ * 3) Auditing live desktop & mobile UI
+ * 4) Improving existing codebase (Pro agent)
+ * 5) Generating new/updated app (Thinking -> Streaming/Validating -> Done)
+ * 6) Booting cloud sandbox & dev server
  */
 export function resolveWorkspaceLoaderState(
     flags: WorkspaceProcessFlags
@@ -110,8 +127,7 @@ export function resolveWorkspaceLoaderState(
         return {
             kind: "restoring",
             ringLabel: preset.ringLabel,
-            heading: preset.heading,
-            detail: preset.defaultDetail,
+            step: preset.defaultStep,
         };
     }
 
@@ -120,10 +136,9 @@ export function resolveWorkspaceLoaderState(
         return {
             kind: "fixing",
             ringLabel: preset.ringLabel,
-            heading: preset.heading,
-            detail: activeFile
+            step: activeFile
                 ? `Patching ${activeFile}…`
-                : latestStepLabel || preset.defaultDetail,
+                : resolveDistinctStep(latestStepLabel, preset.ringLabel, preset.defaultStep),
         };
     }
 
@@ -132,8 +147,7 @@ export function resolveWorkspaceLoaderState(
         return {
             kind: "auditing",
             ringLabel: preset.ringLabel,
-            heading: preset.heading,
-            detail: preset.defaultDetail,
+            step: preset.defaultStep,
         };
     }
 
@@ -142,52 +156,56 @@ export function resolveWorkspaceLoaderState(
         return {
             kind: "improving",
             ringLabel: preset.ringLabel,
-            heading: preset.heading,
-            detail: activeFile
+            step: activeFile
                 ? `Streaming updates to ${activeFile}…`
-                : preset.defaultDetail,
+                : resolveDistinctStep(latestStepLabel, preset.ringLabel, preset.defaultStep),
         };
     }
 
     if (flags.isGenerating) {
-        const looksLikeThinkingStep =
-            Boolean(latestStepLabel) &&
-            /think|plan|design|research|architect|search|analy[sz]/i.test(latestStepLabel);
-        const isThinking =
-            !flags.hasStreamingActivity && (looksLikeThinkingStep || !flags.hasFiles);
+        const isPostStreamStep =
+            Boolean(latestStepLabel) && POST_STREAM_GENERATION_STEP_REGEX.test(latestStepLabel);
 
-        if (isThinking) {
+        // Stay in Thinking until code files actually begin streaming or post-stream checks run
+        if (!flags.hasStreamingActivity && !isPostStreamStep) {
             const preset = PROCESS_LOADER_PRESETS.thinking;
             return {
                 kind: "thinking",
                 ringLabel: preset.ringLabel,
-                heading: preset.heading,
-                detail: latestStepLabel || preset.defaultDetail,
+                step: resolveDistinctStep(
+                    latestStepLabel,
+                    preset.ringLabel,
+                    flags.hasFiles
+                        ? "Planning requested changes across your workspace…"
+                        : preset.defaultStep
+                ),
             };
         }
 
         const preset = PROCESS_LOADER_PRESETS.generating;
+        const fallbackStep = flags.hasPreviewUrl
+            ? "Applying updated files to your application…"
+            : preset.defaultStep;
         return {
             kind: "generating",
             ringLabel: preset.ringLabel,
-            heading: flags.hasPreviewUrl ? "Updating Application" : preset.heading,
-            detail: activeFile
+            step: activeFile
                 ? `Streaming ${activeFile}…`
-                : latestStepLabel || preset.defaultDetail,
+                : resolveDistinctStep(latestStepLabel, preset.ringLabel, fallbackStep),
         };
     }
 
     if (flags.isStartingSandbox) {
         const preset = PROCESS_LOADER_PRESETS.booting;
+        const step = flags.hasPreviewUrl
+            ? "Rebooting live cloud container and dev server…"
+            : flags.hasFiles
+            ? "Connecting workspace files and starting dev server…"
+            : preset.defaultStep;
         return {
             kind: "booting",
             ringLabel: preset.ringLabel,
-            heading: flags.hasPreviewUrl
-                ? "Rebooting Sandbox"
-                : flags.hasFiles
-                ? "Starting Preview"
-                : preset.heading,
-            detail: preset.defaultDetail,
+            step,
         };
     }
 

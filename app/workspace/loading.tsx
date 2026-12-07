@@ -116,8 +116,7 @@ export default function WorkspaceLoading() {
                 <div className="flex-1 flex flex-col items-center justify-center bg-[#0a0a0a] text-center p-6">
                     <ZephyreProcessLoader
                         kind="loading"
-                        heading="Loading Workspace"
-                        detail="Fetching project files and preparing preview…"
+                        step="Fetching project files and workspace history…"
                         size={168}
                     />
                 </div>

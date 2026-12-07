@@ -208,14 +208,12 @@ export function OrbitalRingLoader({
 }
 
 export interface ZephyreProcessLoaderProps {
-    /** Semantic workflow state driving default word, heading, and description. */
+    /** Semantic workflow state driving default word inside the orb and default step text. */
     kind?: ProcessLoaderKind;
     /** Optional short single-word override inside the circle (capped cleanly for zero overflow). */
     label?: string;
-    /** Optional heading below the sphere. */
-    heading?: string;
-    /** Optional bounded status detail text rendered below the heading. */
-    detail?: string | null;
+    /** Single concise step description shown below the orb (no duplicate heading above it). */
+    step?: string | null;
     /** Outer circle diameter in px (defaults to 180px matching the Aurora ring). */
     size?: number;
     /** Visual layout: centered hero sphere or compact horizontal pill. */
@@ -224,14 +222,13 @@ export interface ZephyreProcessLoaderProps {
 }
 
 /**
- * Rotating multi-layer Aurora Ring Loader with staggered wavy letter animation inside
- * the sphere and overflow-guarded status typography below.
+ * Rotating multi-layer Aurora Ring Loader displaying the singular active phase
+ * inside the orb and a single live step description beneath it.
  */
 export function ZephyreProcessLoader({
     kind = "generating",
     label,
-    heading,
-    detail,
+    step,
     size = 180,
     layout = "hero",
     className,
@@ -240,8 +237,7 @@ export function ZephyreProcessLoader({
     const rawWord = (label ?? preset.ringLabel).trim() || preset.ringLabel;
     // Cap inner word to 11 characters so letters remain comfortably centered inside the sphere
     const safeWord = rawWord.length > 11 ? rawWord.slice(0, 11) : rawWord;
-    const resolvedHeading = heading ?? preset.heading;
-    const resolvedDetail = detail !== undefined ? detail : preset.defaultDetail;
+    const resolvedStep = step !== undefined ? step : preset.defaultStep;
 
     if (layout === "compact") {
         return (
@@ -257,9 +253,9 @@ export function ZephyreProcessLoader({
                 >
                     <ZephyreAuroraOrb size={18} />
                     <span className="font-medium text-zinc-100 shrink-0">{safeWord}</span>
-                    {resolvedDetail && (
+                    {resolvedStep && (
                         <span className="truncate text-[11px] text-zinc-400 max-w-52">
-                            {resolvedDetail}
+                            {resolvedStep}
                         </span>
                     )}
                 </div>
@@ -318,19 +314,12 @@ export function ZephyreProcessLoader({
                     </span>
                 </div>
 
-                {/* Bounded Status Copy Below Circle */}
-                {(resolvedHeading || resolvedDetail) && (
-                    <div className="mt-6 flex w-full max-w-xs sm:max-w-sm flex-col items-center gap-1 min-w-0">
-                        {resolvedHeading && (
-                            <p className="w-full truncate text-sm font-medium text-zinc-100">
-                                {resolvedHeading}
-                            </p>
-                        )}
-                        {resolvedDetail && (
-                            <p className="w-full line-clamp-2 wrap-break-word text-xs leading-relaxed text-zinc-400">
-                                {resolvedDetail}
-                            </p>
-                        )}
+                {/* Single Live Step Line Below Orb (No duplicate heading) */}
+                {resolvedStep && (
+                    <div className="mt-5 flex w-full max-w-xs sm:max-w-sm flex-col items-center min-w-0">
+                        <p className="w-full line-clamp-2 wrap-break-word text-xs font-normal leading-relaxed text-zinc-300">
+                            {resolvedStep}
+                        </p>
                     </div>
                 )}
             </div>

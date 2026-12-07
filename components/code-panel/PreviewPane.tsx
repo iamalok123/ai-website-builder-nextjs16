@@ -105,8 +105,7 @@ export function PreviewPane({
                             <ZephyreProcessLoader
                                 kind={processState.kind}
                                 label={processState.ringLabel}
-                                heading={processState.heading}
-                                detail={processState.detail}
+                                step={processState.step}
                                 size={172}
                             />
                         </div>
@@ -134,8 +133,7 @@ export function PreviewPane({
             ? {
                   kind: "booting" as const,
                   ringLabel: "Booting",
-                  heading: "Connecting Preview",
-                  detail: "Synchronizing workspace files with live sandbox…",
+                  step: "Connecting workspace files and starting dev server…",
               }
             : null);
 
@@ -145,8 +143,7 @@ export function PreviewPane({
                 <ZephyreProcessLoader
                     kind={fallbackState.kind}
                     label={fallbackState.ringLabel}
-                    heading={fallbackState.heading}
-                    detail={fallbackState.detail}
+                    step={fallbackState.step}
                     size={180}
                 />
             </div>

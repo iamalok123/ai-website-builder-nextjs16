@@ -184,7 +184,7 @@ export function CodeMirrorEditor({
                     <CodeBlockCopyButton
                         value={value}
                         size="icon-sm"
-                        className="size-7 rounded-md text-muted-foreground hover:text-foreground hover:bg-white/[0.06]"
+                        className="size-7 rounded-md text-muted-foreground hover:text-foreground hover:bg-white/6"
                         title="Copy file content"
                         onCopySuccess={() => toast.success("File content copied to clipboard!")}
                         onCopyError={() => toast.error("Failed to copy file content")}
@@ -221,8 +221,7 @@ export function CodeMirrorEditor({
                             <ZephyreProcessLoader
                                 kind={processState.kind}
                                 label={processState.ringLabel}
-                                heading={processState.heading}
-                                detail={processState.detail}
+                                step={processState.step}
                                 size={164}
                             />
                         </div>
@@ -240,7 +239,7 @@ export function CodeMirrorEditor({
                                 layout="compact"
                                 kind={processState.kind}
                                 label={processState.ringLabel}
-                                detail={processState.detail}
+                                step={processState.step}
                             />
                         </div>
                     )}

@@ -19,17 +19,29 @@ describe("Workspace Process Loader State Resolver & Components", () => {
         }
     });
 
-    it("resolves thinking vs generating phases cleanly across statusLog and streaming signals", () => {
-        const thinkingState = resolveWorkspaceLoaderState({
+    it("resolves ordered thinking -> generating -> validation phases without repeating the orb word below", () => {
+        const initialThinking = resolveWorkspaceLoaderState({
             isGenerating: true,
             hasFiles: false,
             hasStreamingActivity: false,
-            statusLog: [{ label: "Thinking through design hierarchy…", status: "running" }],
+            statusLog: [{ label: "Thinking…", status: "running" }],
         });
-        expect(thinkingState).toMatchObject({
+        expect(initialThinking).toEqual({
             kind: "thinking",
             ringLabel: "Thinking",
-            heading: "Thinking",
+            step: "Planning layout architecture and component structure…",
+        });
+
+        const followUpThinking = resolveWorkspaceLoaderState({
+            isGenerating: true,
+            hasFiles: true,
+            hasStreamingActivity: false,
+            statusLog: [{ label: "Structuring The Modules", status: "running" }],
+        });
+        expect(followUpThinking).toEqual({
+            kind: "thinking",
+            ringLabel: "Thinking",
+            step: "Structuring The Modules",
         });
 
         const generatingState = resolveWorkspaceLoaderState({
@@ -39,20 +51,24 @@ describe("Workspace Process Loader State Resolver & Components", () => {
             activeStreamingFile: "/src/components/Navbar.jsx",
             statusLog: [{ label: "Streaming components…", status: "running" }],
         });
-        expect(generatingState).toMatchObject({
+        expect(generatingState).toEqual({
             kind: "generating",
             ringLabel: "Generating",
-            heading: "Generating Application",
-            detail: "Streaming src/components/Navbar.jsx…",
+            step: "Streaming src/components/Navbar.jsx…",
         });
 
-        const updatingState = resolveWorkspaceLoaderState({
+        const validatingState = resolveWorkspaceLoaderState({
             isGenerating: true,
             hasPreviewUrl: true,
             hasFiles: true,
-            hasStreamingActivity: true,
+            hasStreamingActivity: false,
+            statusLog: [{ label: "Validating packages…", status: "running" }],
         });
-        expect(updatingState?.heading).toBe("Updating Application");
+        expect(validatingState).toEqual({
+            kind: "generating",
+            ringLabel: "Generating",
+            step: "Validating packages…",
+        });
     });
 
     it("prioritizes restore, fix, audit, improve, and sandbox boot phases accurately", () => {
@@ -65,10 +81,10 @@ describe("Workspace Process Loader State Resolver & Components", () => {
                 isFixingError: true,
                 activeStreamingFile: "/src/App.jsx",
             })
-        ).toMatchObject({
+        ).toEqual({
             kind: "fixing",
             ringLabel: "Fixing",
-            detail: "Patching src/App.jsx…",
+            step: "Patching src/App.jsx…",
         });
 
         expect(resolveWorkspaceLoaderState({ isPolishingUi: true })).toMatchObject({
@@ -81,35 +97,43 @@ describe("Workspace Process Loader State Resolver & Components", () => {
                 isImproving: true,
                 activeStreamingFile: "/src/data/mockData.js",
             })
-        ).toMatchObject({
+        ).toEqual({
             kind: "improving",
             ringLabel: "Improving",
-            detail: "Streaming updates to src/data/mockData.js…",
+            step: "Streaming updates to src/data/mockData.js…",
         });
 
         expect(
             resolveWorkspaceLoaderState({ isStartingSandbox: true, hasFiles: true })
-        ).toMatchObject({ kind: "booting", ringLabel: "Booting", heading: "Starting Preview" });
+        ).toEqual({
+            kind: "booting",
+            ringLabel: "Booting",
+            step: "Connecting workspace files and starting dev server…",
+        });
 
         expect(
             resolveWorkspaceLoaderState({ isStartingSandbox: true, hasFiles: false })
-        ).toMatchObject({ kind: "booting", ringLabel: "Booting", heading: "Booting Sandbox" });
+        ).toEqual({
+            kind: "booting",
+            ringLabel: "Booting",
+            step: "Starting live cloud container and development server…",
+        });
 
         expect(resolveWorkspaceLoaderState({})).toBeNull();
     });
 
-    it("renders hero, compact, and mini-orb loader elements without throwing and clamps long ring labels", () => {
+    it("renders hero, compact, and mini-orb loader elements without duplicate below-orb headings", () => {
         const heroEl = ZephyreProcessLoader({
             kind: "thinking",
             label: "ExtremelyLongLabelThatWouldOverflow",
-            detail: "Streaming long detail safely below the circle.",
+            step: "Structuring The Modules",
         });
         expect(React.isValidElement(heroEl)).toBe(true);
 
         const compactEl = ZephyreProcessLoader({
             layout: "compact",
             kind: "generating",
-            detail: "src/App.jsx",
+            step: "Streaming src/App.jsx…",
         });
         expect(React.isValidElement(compactEl)).toBe(true);
 
@@ -118,14 +142,14 @@ describe("Workspace Process Loader State Resolver & Components", () => {
 
         const html = renderToStaticMarkup(
             React.createElement(ZephyreProcessLoader, {
-                kind: "loading",
-                detail: "Preparing preview…",
+                kind: "thinking",
+                step: "Structuring The Modules",
             })
         );
         expect(html).toContain("zephyre-aurora-ring");
         expect(html).toContain("zephyre-aurora-rotate");
-        expect(html).toContain("Loading Workspace");
-        expect(html).toContain("Preparing preview…");
+        expect(html).toContain("Structuring The Modules");
+        expect(html).not.toContain("<p class=\"w-full truncate");
 
         const orbHtml = renderToStaticMarkup(React.createElement(ZephyreAuroraOrb, { size: 16 }));
         expect(orbHtml).toContain("zephyre-aurora-orb");
