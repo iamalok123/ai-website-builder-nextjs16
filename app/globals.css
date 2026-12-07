@@ -253,23 +253,23 @@ textarea {
   0% {
     transform: rotate(90deg);
     box-shadow:
-      inset 0 calc(var(--aurora-s, 1) * 10px) calc(var(--aurora-s, 1) * 20px) #fff,
-      inset 0 calc(var(--aurora-s, 1) * 20px) calc(var(--aurora-s, 1) * 30px) #ad5fff,
-      inset 0 calc(var(--aurora-s, 1) * 60px) calc(var(--aurora-s, 1) * 60px) #471eec;
+      inset 0 10px 20px #fff,
+      inset 0 20px 30px #ad5fff,
+      inset 0 60px 60px #471eec;
   }
   50% {
     transform: rotate(270deg);
     box-shadow:
-      inset 0 calc(var(--aurora-s, 1) * 10px) calc(var(--aurora-s, 1) * 20px) #fff,
-      inset 0 calc(var(--aurora-s, 1) * 20px) calc(var(--aurora-s, 1) * 10px) #d60a47,
-      inset 0 calc(var(--aurora-s, 1) * 40px) calc(var(--aurora-s, 1) * 60px) #311e80;
+      inset 0 10px 20px #fff,
+      inset 0 20px 10px #d60a47,
+      inset 0 40px 60px #311e80;
   }
   100% {
     transform: rotate(450deg);
     box-shadow:
-      inset 0 calc(var(--aurora-s, 1) * 10px) calc(var(--aurora-s, 1) * 20px) #fff,
-      inset 0 calc(var(--aurora-s, 1) * 20px) calc(var(--aurora-s, 1) * 30px) #ad5fff,
-      inset 0 calc(var(--aurora-s, 1) * 60px) calc(var(--aurora-s, 1) * 60px) #471eec;
+      inset 0 10px 20px #fff,
+      inset 0 20px 30px #ad5fff,
+      inset 0 60px 60px #471eec;
   }
 }
 
@@ -281,7 +281,7 @@ textarea {
   }
   20% {
     opacity: 1;
-    transform: scale(1.14);
+    transform: scale(1.15);
   }
   40% {
     opacity: 0.72;
@@ -290,10 +290,48 @@ textarea {
 }
 
 .zephyre-aurora-ring {
-  aspect-ratio: 1;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
   background-color: transparent;
   animation: 2s linear infinite zephyre-aurora-rotate;
+  will-change: transform;
+}
+
+@keyframes zephyre-aurora-orb-rotate {
+  0% {
+    transform: rotate(90deg);
+    box-shadow:
+      inset 0 2px 4px #fff,
+      inset 0 4px 7px #ad5fff,
+      inset 0 8px 12px #471eec;
+  }
+  50% {
+    transform: rotate(270deg);
+    box-shadow:
+      inset 0 2px 4px #fff,
+      inset 0 4px 6px #d60a47,
+      inset 0 8px 12px #311e80;
+  }
+  100% {
+    transform: rotate(450deg);
+    box-shadow:
+      inset 0 2px 4px #fff,
+      inset 0 4px 7px #ad5fff,
+      inset 0 8px 12px #471eec;
+  }
+}
+
+.zephyre-aurora-orb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background-color: rgba(49, 30, 128, 0.35);
+  animation: 1.6s linear infinite zephyre-aurora-orb-rotate;
   will-change: transform;
 }
 
@@ -307,6 +345,7 @@ textarea {
 @media (prefers-reduced-motion: reduce) {
   .zephyre-orbital-ring-spin,
   .zephyre-aurora-ring,
+  .zephyre-aurora-orb,
   .zephyre-aurora-letter {
     animation-duration: 6s;
   }

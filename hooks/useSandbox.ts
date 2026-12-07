@@ -162,7 +162,10 @@ export function useSandbox({
     }, []);
 
     const startSandbox = useCallback(async (data: FileData, previousId?: string | null) => {
-        if (!data.files || Object.keys(data.files).length === 0) return;
+        if (!data.files || Object.keys(data.files).length === 0) {
+            setIsStartingSandbox(false);
+            return;
+        }
         if (isStartingRef.current) return;
         isStartingRef.current = true;
         pendingFixSyncRef.current = false;

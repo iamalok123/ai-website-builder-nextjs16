@@ -8,6 +8,7 @@ import {
     ZephyreAuroraOrb,
     ZephyreProcessLoader,
 } from "@/components/OrbitalRingLoader";
+import { renderToStaticMarkup } from "react-dom/server";
 
 describe("Workspace Process Loader State Resolver & Components", () => {
     it("keeps every preset inner-ring word bounded so circular text never overflows", () => {
@@ -88,11 +89,11 @@ describe("Workspace Process Loader State Resolver & Components", () => {
 
         expect(
             resolveWorkspaceLoaderState({ isStartingSandbox: true, hasFiles: true })
-        ).toMatchObject({ kind: "loading", ringLabel: "Loading" });
+        ).toMatchObject({ kind: "booting", ringLabel: "Booting", heading: "Starting Preview" });
 
         expect(
             resolveWorkspaceLoaderState({ isStartingSandbox: true, hasFiles: false })
-        ).toMatchObject({ kind: "booting", ringLabel: "Booting" });
+        ).toMatchObject({ kind: "booting", ringLabel: "Booting", heading: "Booting Sandbox" });
 
         expect(resolveWorkspaceLoaderState({})).toBeNull();
     });
@@ -114,5 +115,20 @@ describe("Workspace Process Loader State Resolver & Components", () => {
 
         const orbEl = ZephyreAuroraOrb({ size: 16 });
         expect(React.isValidElement(orbEl)).toBe(true);
+
+        const html = renderToStaticMarkup(
+            React.createElement(ZephyreProcessLoader, {
+                kind: "loading",
+                detail: "Preparing preview…",
+            })
+        );
+        expect(html).toContain("zephyre-aurora-ring");
+        expect(html).toContain("zephyre-aurora-rotate");
+        expect(html).toContain("Loading Workspace");
+        expect(html).toContain("Preparing preview…");
+
+        const orbHtml = renderToStaticMarkup(React.createElement(ZephyreAuroraOrb, { size: 16 }));
+        expect(orbHtml).toContain("zephyre-aurora-orb");
+        expect(orbHtml).toContain("zephyre-aurora-orb-rotate");
     });
 });

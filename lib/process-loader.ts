@@ -178,13 +178,15 @@ export function resolveWorkspaceLoaderState(
     }
 
     if (flags.isStartingSandbox) {
-        const preset = flags.hasFiles
-            ? PROCESS_LOADER_PRESETS.loading
-            : PROCESS_LOADER_PRESETS.booting;
+        const preset = PROCESS_LOADER_PRESETS.booting;
         return {
-            kind: flags.hasFiles ? "loading" : "booting",
+            kind: "booting",
             ringLabel: preset.ringLabel,
-            heading: flags.hasPreviewUrl ? "Rebooting Sandbox" : preset.heading,
+            heading: flags.hasPreviewUrl
+                ? "Rebooting Sandbox"
+                : flags.hasFiles
+                ? "Starting Preview"
+                : preset.heading,
             detail: preset.defaultDetail,
         };
     }
