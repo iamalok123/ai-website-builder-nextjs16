@@ -8,182 +8,212 @@ import { json } from "@codemirror/lang-json";
 import { Extension } from "@codemirror/state";
 
 /**
- * Pure Black Editor Chrome Theme
- * High contrast, deep pure black background (#000000) with subtle borders,
- * glowing active line numbers, and clean selection indicators.
+ * shadcn Base-Vega Dark Code Theme for CodeMirror 6
+ * Matte neutral obsidian surface (#141416) with borderless gutter alignment,
+ * subtle neutral active-line band, and refined high-legibility syntax colors.
  */
-export const pureBlackTheme: Extension = EditorView.theme(
+export const shadcnCodeTheme: Extension = EditorView.theme(
     {
         "&": {
-            backgroundColor: "#000000 !important",
-            color: "#f8fafc",
+            backgroundColor: "#141416 !important",
+            color: "#e6edf3",
             height: "100%",
         },
         ".cm-scroller": {
             fontFamily:
-                'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace)',
             fontSize: "13px",
             lineHeight: "1.65",
             overflow: "auto",
+            scrollbarWidth: "thin",
+            scrollbarColor: "rgba(161, 161, 170, 0.28) transparent",
         },
         ".cm-content": {
-            caretColor: "#f97316",
-            padding: "10px 0",
+            caretColor: "#fafafa",
+            padding: "12px 0",
         },
         "&.cm-focused .cm-cursor": {
-            borderLeftColor: "#f97316",
-            borderLeftWidth: "2px",
+            borderLeftColor: "#fafafa",
+            borderLeftWidth: "1.5px",
         },
-        "&.cm-focused .cm-selectionBackground, ::selection, .cm-selectionMatch": {
-            backgroundColor: "rgba(249, 115, 22, 0.28) !important",
+        "&.cm-focused .cm-selectionBackground, ::selection": {
+            backgroundColor: "rgba(255, 255, 255, 0.14) !important",
+        },
+        ".cm-selectionMatch": {
+            backgroundColor: "rgba(255, 255, 255, 0.08) !important",
         },
         ".cm-gutters": {
-            backgroundColor: "#000000 !important",
-            color: "#52525b",
-            borderRight: "1px solid rgba(255, 255, 255, 0.08)",
-            paddingRight: "6px",
-            minWidth: "42px",
+            backgroundColor: "#141416 !important",
+            color: "#6e7681",
+            borderRight: "none",
+            paddingLeft: "6px",
+            paddingRight: "14px",
+            minWidth: "46px",
+            fontVariantNumeric: "tabular-nums",
+            userSelect: "none",
+        },
+        ".cm-gutterElement": {
+            textAlign: "right",
         },
         ".cm-activeLineGutter": {
-            backgroundColor: "rgba(255, 255, 255, 0.05)",
-            color: "#fb923c !important",
-            fontWeight: "bold",
+            backgroundColor: "rgba(255, 255, 255, 0.045) !important",
+            color: "#e4e4e7 !important",
+            fontWeight: "500",
         },
         ".cm-activeLine": {
-            backgroundColor: "rgba(255, 255, 255, 0.03) !important",
+            backgroundColor: "rgba(255, 255, 255, 0.045) !important",
         },
         ".cm-foldGutter": {
-            color: "#71717a",
+            color: "#52525b",
+            paddingLeft: "2px",
+        },
+        ".cm-foldGutter:hover": {
+            color: "#a1a1aa",
         },
         ".cm-foldPlaceholder": {
-            backgroundColor: "rgba(255, 255, 255, 0.1)",
-            border: "none",
+            backgroundColor: "rgba(255, 255, 255, 0.08)",
+            border: "1px solid rgba(255, 255, 255, 0.1)",
             color: "#a1a1aa",
-            padding: "0 4px",
+            padding: "0 5px",
             borderRadius: "4px",
         },
         ".cm-panels": {
-            backgroundColor: "#0e0e14",
-            color: "#ffffff",
-            borderTop: "1px solid rgba(255, 255, 255, 0.1)",
+            backgroundColor: "#18181b",
+            color: "#fafafa",
+            borderTop: "1px solid rgba(255, 255, 255, 0.08)",
         },
         ".cm-panels.cm-panels-top": {
-            borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+            borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
         },
         ".cm-search": {
-            backgroundColor: "#0e0e14 !important",
-            color: "#ffffff !important",
+            backgroundColor: "#18181b !important",
+            color: "#fafafa !important",
+            padding: "8px 12px !important",
+            gap: "6px",
         },
         ".cm-search input": {
-            backgroundColor: "#181824 !important",
-            border: "1px solid rgba(255, 255, 255, 0.15) !important",
-            color: "#ffffff !important",
-            borderRadius: "4px",
-            padding: "2px 6px",
+            backgroundColor: "#09090b !important",
+            border: "1px solid rgba(255, 255, 255, 0.14) !important",
+            color: "#fafafa !important",
+            borderRadius: "6px",
+            padding: "3px 8px",
         },
         ".cm-search button": {
             backgroundColor: "rgba(255, 255, 255, 0.08) !important",
-            color: "#ffffff !important",
-            borderRadius: "4px",
-            padding: "2px 8px",
+            border: "1px solid rgba(255, 255, 255, 0.08) !important",
+            color: "#e4e4e7 !important",
+            borderRadius: "6px",
+            padding: "3px 8px",
             cursor: "pointer",
         },
         ".cm-tooltip": {
-            backgroundColor: "#0e0e14 !important",
-            border: "1px solid rgba(255, 255, 255, 0.15) !important",
-            borderRadius: "6px",
-            color: "#ffffff !important",
+            backgroundColor: "#18181b !important",
+            border: "1px solid rgba(255, 255, 255, 0.12) !important",
+            borderRadius: "8px",
+            color: "#fafafa !important",
         },
     },
     { dark: true }
 );
 
 /**
- * Bright High-Contrast Syntax Highlighting
- * Rich neon/vivid color palette designed to pop against pure black.
+ * Backwards-compatible alias kept for existing callers and tests.
  */
-export const brightSyntaxHighlighting: Extension = syntaxHighlighting(
+export const pureBlackTheme = shadcnCodeTheme;
+
+/**
+ * Refined Dark Neutral Syntax Highlighting (matching shadcn CodeBlock dark aesthetics).
+ */
+export const shadcnSyntaxHighlighting: Extension = syntaxHighlighting(
     HighlightStyle.define([
-        // Keywords & Control: Hot Pink / Magenta (#ff79c6)
+        // Keywords & Control Flow: Soft Coral (#ff7b72)
         {
-            tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword],
-            color: "#ff79c6",
-            fontWeight: "bold",
+            tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.moduleKeyword],
+            color: "#ff7b72",
         },
-        // Functions & Methods: Bright Electric Cyan (#38bdf8)
+        // Functions & Methods: Soft Lavender (#d2a8ff)
         {
             tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
-            color: "#38bdf8",
-            fontWeight: "600",
+            color: "#d2a8ff",
+            fontWeight: "500",
         },
-        // JSX / HTML Tags: Radiant Sunset Orange (#fb923c)
+        // JSX / HTML Tag Names: Crisp Mint (#7ee787)
         {
             tag: [tags.tagName, tags.heading],
-            color: "#fb923c",
-            fontWeight: "bold",
+            color: "#7ee787",
         },
-        // JSX / HTML Attributes: Bright Amber / Yellow (#facc15)
+        // JSX / HTML Attributes: Soft Sky Blue (#79c0ff)
         {
-            tag: [tags.attributeName, tags.propertyName],
-            color: "#facc15",
+            tag: [tags.attributeName],
+            color: "#79c0ff",
         },
-        // Strings & Attribute Values: Vibrant Emerald Green (#4ade80)
+        // Object Properties & Fields: Clean Off-White (#e6edf3)
+        {
+            tag: [tags.propertyName],
+            color: "#e6edf3",
+        },
+        // Parameters & Local Definitions: Warm Peach (#ffa657)
+        {
+            tag: [tags.definition(tags.variableName)],
+            color: "#ffa657",
+        },
+        // Strings & Attribute Values: Ice Blue (#a5d6ff)
         {
             tag: [tags.string, tags.special(tags.string), tags.attributeValue],
-            color: "#4ade80",
+            color: "#a5d6ff",
         },
-        // Numbers, Booleans, Constants: Radiant Purple (#bd93f9)
+        // Numbers, Booleans, Constants: Crisp Azure (#79c0ff)
         {
             tag: [tags.number, tags.integer, tags.float, tags.bool, tags.atom, tags.null],
-            color: "#bd93f9",
-            fontWeight: "bold",
+            color: "#79c0ff",
         },
-        // Types & Classes: Warm Tangerine / Gold (#fcd34d)
+        // Types & Classes: Warm Amber (#ffa657)
         {
             tag: [tags.typeName, tags.className, tags.labelName],
-            color: "#fcd34d",
-            fontWeight: "600",
+            color: "#ffa657",
         },
-        // Operators & Punctuation: Neon Coral / Rose (#fb7185)
+        // Operators: Soft Coral / Slate (#e6edf3)
         {
             tag: [tags.operator, tags.derefOperator],
-            color: "#fb7185",
+            color: "#e6edf3",
         },
-        // Brackets & Braces: Crisp Slate Light (#e2e8f0)
+        // Brackets & Punctuation: Muted Zinc (#a1a1aa)
         {
             tag: [tags.brace, tags.bracket, tags.punctuation, tags.separator],
-            color: "#cbd5e1",
+            color: "#a1a1aa",
         },
-        // Variables & Defaults: Clean Ice White (#f8fafc)
+        // Variables & Identifiers: Clean Zinc Off-White (#e6edf3)
         {
             tag: [tags.variableName, tags.name, tags.character],
-            color: "#f8fafc",
+            color: "#e6edf3",
         },
-        // Comments: Elegant Zinc Muted (#71717a)
+        // Comments: Subtle Muted Gray (#6e7681)
         {
             tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment],
-            color: "#71717a",
+            color: "#6e7681",
             fontStyle: "italic",
         },
-        // Meta / Decorators: Sky Blue (#7dd3fc)
+        // Meta / Decorators: Lavender (#d2a8ff)
         {
             tag: [tags.meta, tags.annotation, tags.modifier],
-            color: "#7dd3fc",
+            color: "#d2a8ff",
         },
-        // Links: Underlined Cyan (#38bdf8)
+        // Links: Underlined Ice Blue (#a5d6ff)
         {
             tag: tags.link,
-            color: "#38bdf8",
+            color: "#a5d6ff",
             textDecoration: "underline",
         },
-        // Invalid syntax: Warning Red (#f43f5e)
+        // Invalid syntax: Warning Rose (#fda4af)
         {
             tag: tags.invalid,
-            color: "#f43f5e",
+            color: "#fda4af",
             textDecoration: "underline wavy",
         },
     ])
 );
+
+export const brightSyntaxHighlighting = shadcnSyntaxHighlighting;
 
 /**
  * Resolves CodeMirror 6 language parser extension from file extension

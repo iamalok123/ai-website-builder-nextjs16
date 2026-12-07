@@ -399,11 +399,57 @@ export function FolderIcon({
     folderName,
     isOpen = false,
     className = "h-3.5 w-3.5 shrink-0",
+    tone = "colored",
 }: {
     folderName: string;
     isOpen?: boolean;
     className?: string;
+    tone?: "colored" | "neutral";
 }) {
+    if (tone === "neutral") {
+        if (isOpen) {
+            return (
+                <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    className={className}
+                    aria-label="Folder Open"
+                >
+                    <path
+                        d="M3 7C3 5.89543 3.89543 5 5 5H9.17157C9.70201 5 10.2107 5.21071 10.5858 5.58579L12 7H19C20.1046 7 21 7.89543 21 9V10H5.5C4.56812 10 3.76545 10.6542 3.57545 11.5662L2.5 16.7279V7H3Z"
+                        fill="currentColor"
+                        fillOpacity="0.18"
+                    />
+                    <path
+                        d="M3 18.2V7C3 5.89543 3.89543 5 5 5H9.17157C9.70201 5 10.2107 5.21071 10.5858 5.58579L12 7H19C20.1046 7 21 7.89543 21 9V10M3.57545 11.5662L2.30954 17.6426C2.10443 18.6272 2.85595 19.55 3.86174 19.55H19.4383C20.3204 19.55 21.0879 18.9482 21.2981 18.0913L22.3694 13.7248C22.6478 12.59 21.7885 11.495 20.6203 11.495H4.53511C4.07257 11.495 3.66996 11.8165 3.57545 11.5662Z"
+                        stroke="currentColor"
+                        strokeWidth="1.65"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                </svg>
+            );
+        }
+        return (
+            <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                className={className}
+                aria-label="Folder Closed"
+            >
+                <path
+                    d="M3 7C3 5.89543 3.89543 5 5 5H9.17157C9.70201 5 10.2107 5.21071 10.5858 5.58579L12 7H19C20.1046 7 21 7.89543 21 9V17C21 18.1046 20.1046 19 19 19H5C3.89543 19 3 18.1046 3 17V7Z"
+                    fill="currentColor"
+                    fillOpacity="0.14"
+                    stroke="currentColor"
+                    strokeWidth="1.65"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                />
+            </svg>
+        );
+    }
+
     const lower = folderName.toLowerCase();
 
     // Folder color presets matching VS Code Material Theme

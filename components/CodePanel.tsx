@@ -542,14 +542,14 @@ export function CodePanel({
     ]);
 
     return (
-        <div className="flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#0d0d12] text-white">
+        <div className="flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
             <Tabs
                 value={activeTab}
                 onValueChange={handleTabChange}
-                className="flex h-full w-full flex-col overflow-hidden"
+                className="flex h-full w-full flex-col gap-0 overflow-hidden"
             >
                 {/* Header Toolbar */}
-                <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/5 bg-[#12121a] px-2 sm:px-4 gap-1.5 sm:gap-2">
+                <div className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-[#111113] px-2 sm:px-3.5 gap-1.5 sm:gap-2">
                     <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                         {onToggleChat && !isChatOpen && (
                             <Button
@@ -557,7 +557,7 @@ export function CodePanel({
                                 size="icon"
                                 onClick={onToggleChat}
                                 title="Open Chat"
-                                className="hidden md:flex h-8 w-8 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 shrink-0 transition-colors"
+                                className="hidden md:flex h-8 w-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0 transition-colors"
                             >
                                 <PanelLeftOpen className="h-4 w-4" />
                             </Button>
@@ -567,23 +567,23 @@ export function CodePanel({
                             variant="ghost"
                             size="sm"
                             onClick={onToggleView}
-                            className="h-8 gap-1 px-2 text-xs font-semibold text-zinc-400 hover:text-white md:hidden"
+                            className="h-8 gap-1 px-2 text-xs font-medium text-muted-foreground hover:text-foreground md:hidden"
                         >
                             <MessageSquare className="h-3.5 w-3.5" />
                             <span className="hidden xs:inline">Chat</span>
                         </Button>
 
-                        <TabsList className="h-8 bg-black/40 p-0.5 border border-white/5 rounded-lg">
+                        <TabsList className="h-8 bg-muted/50 p-0.5 border border-border/60 rounded-lg">
                             <TabsTrigger
                                 value="preview"
-                                className="h-7 gap-1.5 rounded-md px-2 sm:px-3 text-xs font-medium data-[state=active]:bg-orange-500/20 data-[state=active]:text-orange-300"
+                                className="h-7 gap-1.5 rounded-md px-2.5 sm:px-3 text-xs font-medium text-muted-foreground data-active:bg-background data-active:text-foreground data-active:border-border/80 data-active:shadow-xs"
                             >
                                 <Eye className="h-3.5 w-3.5" />
                                 <span>Preview</span>
                             </TabsTrigger>
                             <TabsTrigger
                                 value="code"
-                                className="h-7 gap-1.5 rounded-md px-2 sm:px-3 text-xs font-medium data-[state=active]:bg-orange-500/20 data-[state=active]:text-orange-300"
+                                className="h-7 gap-1.5 rounded-md px-2.5 sm:px-3 text-xs font-medium text-muted-foreground data-active:bg-background data-active:text-foreground data-active:border-border/80 data-active:shadow-xs"
                             >
                                 <Code2 className="h-3.5 w-3.5" />
                                 <span>Code</span>
@@ -594,14 +594,14 @@ export function CodePanel({
                     <div className="flex flex-1 items-center justify-center min-w-0 px-1 sm:px-2">
                         {activeTab === "preview" && previewUrl ? (
                             <div className="flex items-center gap-1 sm:gap-1.5 w-full max-w-lg justify-center min-w-0">
-                                <div className="hidden md:flex items-center gap-0.5 p-0.5 bg-black/40 border border-white/5 rounded-lg shrink-0">
+                                <div className="hidden md:flex items-center gap-0.5 p-0.5 bg-muted/50 border border-border/60 rounded-lg shrink-0">
                                     <button
                                         onClick={() => setViewport("desktop")}
                                         title="Desktop view"
-                                        className={`p-1.5 rounded-md transition-colors ${
+                                        className={`p-1.5 rounded-md transition-colors cursor-pointer ${
                                             viewport === "desktop"
-                                                ? "bg-white/10 text-white"
-                                                : "text-zinc-500 hover:text-zinc-300"
+                                                ? "bg-background text-foreground shadow-xs"
+                                                : "text-muted-foreground hover:text-foreground"
                                         }`}
                                     >
                                         <Monitor className="h-3.5 w-3.5" />
@@ -609,10 +609,10 @@ export function CodePanel({
                                     <button
                                         onClick={() => setViewport("tablet")}
                                         title="Tablet view (768px)"
-                                        className={`p-1.5 rounded-md transition-colors ${
+                                        className={`p-1.5 rounded-md transition-colors cursor-pointer ${
                                             viewport === "tablet"
-                                                ? "bg-white/10 text-white"
-                                                : "text-zinc-500 hover:text-zinc-300"
+                                                ? "bg-background text-foreground shadow-xs"
+                                                : "text-muted-foreground hover:text-foreground"
                                         }`}
                                     >
                                         <Tablet className="h-3.5 w-3.5" />
@@ -620,10 +620,10 @@ export function CodePanel({
                                     <button
                                         onClick={() => setViewport("mobile")}
                                         title="Mobile view (375px)"
-                                        className={`p-1.5 rounded-md transition-colors ${
+                                        className={`p-1.5 rounded-md transition-colors cursor-pointer ${
                                             viewport === "mobile"
-                                                ? "bg-white/10 text-white"
-                                                : "text-zinc-500 hover:text-zinc-300"
+                                                ? "bg-background text-foreground shadow-xs"
+                                                : "text-muted-foreground hover:text-foreground"
                                         }`}
                                     >
                                         <Smartphone className="h-3.5 w-3.5" />
@@ -638,22 +638,22 @@ export function CodePanel({
                                             : "Inspect element to target in prompt"
                                     }
                                     className={cn(
-                                        "p-1.5 rounded-lg border transition-all shrink-0 cursor-pointer flex items-center gap-1",
+                                        "p-1.5 rounded-md border transition-all shrink-0 cursor-pointer flex items-center gap-1",
                                         isInspectorActive
-                                            ? "border-orange-500/60 bg-orange-500/20 text-orange-400 shadow-sm shadow-orange-500/30"
-                                            : "border-white/5 bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10"
+                                            ? "border-amber-500/50 bg-amber-500/15 text-amber-300 shadow-xs"
+                                            : "border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted"
                                     )}
                                 >
                                     <Crosshair
-                                        className={`h-3.5 w-3.5 ${isInspectorActive ? "animate-spin text-orange-400" : ""}`}
+                                        className={`h-3.5 w-3.5 ${isInspectorActive ? "animate-spin text-amber-300" : ""}`}
                                     />
                                     <span className="hidden xl:inline text-[10px] font-mono font-medium">
                                         Inspect
                                     </span>
                                 </button>
 
-                                <div className="hidden sm:flex items-center gap-2 px-3 py-1 bg-black/60 border border-white/10 rounded-full text-xs font-mono text-zinc-300 min-w-0 flex-1 max-w-xs sm:max-w-sm shadow-inner">
-                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                                <div className="hidden sm:flex items-center gap-2 px-3 py-1 bg-background/70 border border-border/70 rounded-md text-xs font-mono text-zinc-300 min-w-0 flex-1 max-w-xs sm:max-w-sm">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                                     <span className="truncate select-all text-[11px] text-zinc-300">
                                         {previewUrl}
                                     </span>
@@ -664,14 +664,10 @@ export function CodePanel({
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     title="Open in new tab"
-                                    className="p-1.5 rounded-lg border border-white/5 bg-white/5 text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
+                                    className="p-1.5 rounded-md border border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0 cursor-pointer"
                                 >
                                     <ExternalLink className="h-3.5 w-3.5" />
                                 </a>
-                            </div>
-                        ) : activeTab === "code" && activeFile ? (
-                            <div className="hidden sm:flex items-center gap-2 px-3 py-1 bg-black/40 border border-white/5 rounded-full text-xs font-mono text-zinc-400">
-                                <span className="text-zinc-300 truncate max-w-xs">{activeFile}</span>
                             </div>
                         ) : null}
                     </div>
@@ -692,12 +688,12 @@ export function CodePanel({
                                                 isStartingSandbox
                                         )}
                                         title="Run AI Visual QA & Polish UI across desktop and mobile viewports"
-                                        className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs font-medium text-amber-300/90 hover:text-amber-200 hover:bg-amber-500/15 disabled:opacity-50 cursor-pointer"
+                                        className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs font-medium text-zinc-300 hover:text-foreground hover:bg-muted/60 disabled:opacity-50 cursor-pointer"
                                     >
                                         {isPolishingUi ? (
                                             <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
                                         ) : (
-                                            <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                                            <Sparkles className="h-3.5 w-3.5 text-amber-300/90" />
                                         )}
                                         <span className="hidden lg:inline">
                                             {isPolishingUi ? "Auditing…" : "Polish UI"}
@@ -710,7 +706,7 @@ export function CodePanel({
                                     size="sm"
                                     onClick={() => realFileData && startSandbox(realFileData, sandboxId)}
                                     title="Restart cloud sandbox container"
-                                    className="hidden md:inline-flex h-8 gap-1.5 px-2 text-xs text-zinc-400 hover:text-orange-300 hover:bg-orange-500/10 cursor-pointer"
+                                    className="hidden md:inline-flex h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer"
                                 >
                                     <RefreshCw className="h-3.5 w-3.5" />
                                     <span className="hidden lg:inline">Restart</span>
@@ -721,12 +717,12 @@ export function CodePanel({
                                     size="sm"
                                     onClick={handleCopyUrl}
                                     title="Share live URL"
-                                    className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs font-semibold bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20 hover:text-emerald-300 cursor-pointer"
+                                    className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs font-medium border-border/80 bg-background/60 text-zinc-200 hover:bg-muted hover:text-white cursor-pointer"
                                 >
                                     {copied ? (
-                                        <Check className="h-3.5 w-3.5 text-emerald-300" />
+                                        <Check className="h-3.5 w-3.5 text-emerald-400" />
                                     ) : (
-                                        <Copy className="h-3.5 w-3.5" />
+                                        <Copy className="h-3.5 w-3.5 text-muted-foreground" />
                                     )}
                                     <span className="hidden sm:inline">Share URL</span>
                                 </Button>
@@ -738,10 +734,10 @@ export function CodePanel({
                                 <DropdownMenuTrigger
                                     disabled={Boolean(isGenerating || isImproving || isRevertingSnapshot)}
                                     title="Restore a previous AI checkpoint"
-                                    className="inline-flex items-center justify-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-md text-xs font-medium text-zinc-400 hover:text-white hover:bg-white/5 disabled:opacity-50 disabled:pointer-events-none cursor-pointer transition-colors"
+                                    className="inline-flex items-center justify-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-md text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 disabled:opacity-50 disabled:pointer-events-none cursor-pointer transition-colors"
                                 >
                                     {isRevertingSnapshot ? (
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-orange-400" />
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-foreground" />
                                     ) : (
                                         <History className="h-3.5 w-3.5" />
                                     )}
@@ -749,14 +745,14 @@ export function CodePanel({
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent
                                     align="end"
-                                    className="w-72 border border-white/10 bg-[#12121a] text-zinc-200 shadow-2xl"
+                                    className="w-72 border-border bg-popover text-popover-foreground shadow-xl"
                                 >
                                     <DropdownMenuGroup>
-                                        <DropdownMenuLabel className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                                        <DropdownMenuLabel className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                                             <span>Saved Checkpoints</span>
                                             <span className="text-[10px] font-mono text-zinc-500">Latest 5</span>
                                         </DropdownMenuLabel>
-                                        <DropdownMenuSeparator className="bg-white/10" />
+                                        <DropdownMenuSeparator />
                                         {snapshots.map((snap) => {
                                             const ts = new Date(snap.createdAt);
                                             const timeLabel = Number.isNaN(ts.getTime())
@@ -766,19 +762,19 @@ export function CodePanel({
                                                 <DropdownMenuItem
                                                     key={snap.id}
                                                     onClick={() => onRevertSnapshot(snap.id)}
-                                                    className="flex flex-col items-start gap-1 py-2 px-2.5 cursor-pointer hover:bg-white/5 focus:bg-white/10 focus:text-white"
+                                                    className="flex flex-col items-start gap-1 py-2 px-2.5 cursor-pointer"
                                                 >
                                                     <div className="flex w-full items-center justify-between gap-2">
-                                                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-white">
-                                                            <RotateCcw className="h-3 w-3 text-orange-400" />
+                                                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                                                            <RotateCcw className="h-3 w-3 text-muted-foreground" />
                                                             v{snap.version} · {snap.source}
                                                         </span>
-                                                        <span className="text-[10px] font-mono text-zinc-500">
+                                                        <span className="text-[10px] font-mono text-muted-foreground">
                                                             {timeLabel}
                                                         </span>
                                                     </div>
                                                     {snap.summary && (
-                                                        <span className="line-clamp-1 w-full text-[11px] text-zinc-400">
+                                                        <span className="line-clamp-1 w-full text-[11px] text-muted-foreground">
                                                             {snap.summary}
                                                         </span>
                                                     )}
@@ -796,7 +792,7 @@ export function CodePanel({
                             onClick={handleExportZip}
                             disabled={isExporting || fileList.length === 0}
                             title="Export ZIP"
-                            className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs text-zinc-400 hover:text-white hover:bg-white/5 cursor-pointer"
+                            className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer"
                         >
                             {isExporting ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -845,7 +841,7 @@ export function CodePanel({
                     value="code"
                     keepMounted
                     className={cn(
-                        "flex-1 min-h-0 min-w-0 m-0 p-0 flex flex-row overflow-hidden bg-[#09090e]",
+                        "flex-1 min-h-0 min-w-0 m-0 p-2 sm:p-2.5 flex flex-row gap-2 sm:gap-2.5 overflow-hidden bg-background",
                         activeTab !== "code" && "hidden!"
                     )}
                 >

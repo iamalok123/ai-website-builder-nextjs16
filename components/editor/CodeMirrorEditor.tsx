@@ -2,12 +2,20 @@
 
 import React, { useMemo, useState, useCallback, useRef, useEffect } from "react";
 import CodeMirror, { ViewUpdate, EditorView } from "@uiw/react-codemirror";
-import { Copy, Check } from "lucide-react";
 import { FileIcon } from "@/components/ui/file-icons";
+import {
+    CodeBlock,
+    CodeBlockHeader,
+    CodeBlockTitle,
+    CodeBlockActions,
+    CodeBlockCopyButton,
+    CodeBlockFooter,
+} from "@/components/ui/code-block";
+import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
 import {
-    pureBlackTheme,
-    brightSyntaxHighlighting,
+    shadcnCodeTheme,
+    shadcnSyntaxHighlighting,
     getLanguageExtension,
     getLanguageName,
     formatBytes,
@@ -47,7 +55,7 @@ const basicSetupConfig = {
 };
 
 function defaultGetFileIcon(filename: string) {
-    return <FileIcon filename={filename} className="h-3.5 w-3.5 shrink-0" />;
+    return <FileIcon filename={filename} className="size-3.5 shrink-0" />;
 }
 
 export function CodeMirrorEditor({
@@ -59,9 +67,7 @@ export function CodeMirrorEditor({
     isStreamingFile = false,
     getFileIcon = defaultGetFileIcon,
 }: CodeMirrorEditorProps) {
-    const [copied, setCopied] = useState(false);
     const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
-    const copyTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const editorContainerRef = useRef<HTMLDivElement | null>(null);
     const userScrolledUpRef = useRef(false);
 
@@ -92,34 +98,12 @@ export function CodeMirrorEditor({
         scroller.scrollTop = scroller.scrollHeight;
     }, [value, isStreamingFile]);
 
-    useEffect(() => {
-        return () => {
-            if (copyTimeoutRef.current) {
-                clearTimeout(copyTimeoutRef.current);
-            }
-        };
-    }, []);
-
-    // Copy current file content
-    const handleCopyFile = async () => {
-        if (!value) return;
-        try {
-            await navigator.clipboard.writeText(value);
-            setCopied(true);
-            toast.success("File content copied to clipboard!");
-            if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
-            copyTimeoutRef.current = setTimeout(() => setCopied(false), 2000);
-        } catch {
-            toast.error("Failed to copy file content");
-        }
-    };
-
     // Calculate language and extensions dynamically based on active file
     const extensions = useMemo(() => {
         const langExt = getLanguageExtension(filePath);
         return [
-            pureBlackTheme,
-            brightSyntaxHighlighting,
+            shadcnCodeTheme,
+            shadcnSyntaxHighlighting,
             ...langExt,
             EditorView.lineWrapping,
         ];
@@ -154,56 +138,55 @@ export function CodeMirrorEditor({
         const parts = filePath.split("/").filter(Boolean);
         return parts[parts.length - 1] || filePath;
     }, [filePath]);
+    const displayPath = useMemo(
+        () => (filePath.startsWith("/") ? filePath.slice(1) : filePath),
+        [filePath]
+    );
 
     return (
-        <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-black select-none">
-            {/* ── Editor Breadcrumbs & File Header Bar ── */}
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/5 bg-[#0a0a0f] px-3 text-xs font-mono text-zinc-400">
-                <div className="flex items-center gap-2 min-w-0">
-                    <span className="shrink-0">{getFileIcon(fileNameOnly)}</span>
-                    <span className="text-zinc-200 font-medium truncate max-w-xs sm:max-w-md">
-                        {filePath}
-                    </span>
-                </div>
+        <CodeBlock className="flex-1 h-full rounded-lg border border-border bg-[#141416] dark:bg-[#141416] shadow-xs select-none">
+            {/* ── shadcn CodeBlock Header Bar ── */}
+            <CodeBlockHeader className="h-10 px-3.5 py-0 border-b border-border/60 bg-muted/15 justify-between">
+                <CodeBlockTitle className="gap-2 font-sans text-xs sm:text-[13px] font-medium text-zinc-200">
+                    <span className="shrink-0 flex items-center">{getFileIcon(fileNameOnly)}</span>
+                    <span className="truncate font-mono text-xs text-zinc-200">{displayPath}</span>
+                </CodeBlockTitle>
 
-                <div className="flex items-center gap-3 shrink-0">
-                    {/* Live Streaming / E2B Sandbox Sync Status Pill */}
+                <CodeBlockActions className="gap-2.5">
+                    {/* Live Streaming / E2B Sandbox Sync Indicator */}
                     {isStreamingFile ? (
-                        <div className="flex items-center gap-1.5 text-[10px] text-amber-300 font-medium">
-                            <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
+                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-[11px] font-medium text-zinc-200">
+                            <span className="size-1.5 rounded-full bg-emerald-400 animate-ping shrink-0" />
                             <span>Streaming code…</span>
                         </div>
                     ) : isSyncing ? (
-                        <div className="flex items-center gap-1.5 text-[10px] text-amber-400 font-medium">
-                            <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-ping" />
-                            <span>Syncing...</span>
+                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
+                            <span className="size-1.5 rounded-full bg-amber-400 animate-ping shrink-0" />
+                            <span>Syncing…</span>
                         </div>
                     ) : (
-                        <div className="flex items-center gap-1.5 text-[10px] text-zinc-400 font-normal">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+                        <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground font-normal">
+                            <span className="size-1.5 rounded-full bg-emerald-400/90 shrink-0" />
                             <span className="hidden sm:inline">Synced to Sandbox</span>
                         </div>
                     )}
 
                     {/* Copy File Content Button */}
-                    <button
-                        onClick={handleCopyFile}
+                    <CodeBlockCopyButton
+                        value={value}
+                        size="icon-sm"
+                        className="size-7 rounded-md text-muted-foreground hover:text-foreground hover:bg-white/[0.06]"
                         title="Copy file content"
-                        className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
-                    >
-                        {copied ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                        )}
-                    </button>
-                </div>
-            </div>
+                        onCopySuccess={() => toast.success("File content copied to clipboard!")}
+                        onCopyError={() => toast.error("Failed to copy file content")}
+                    />
+                </CodeBlockActions>
+            </CodeBlockHeader>
 
-            {/* ── CodeMirror 6 Pure Black Editor Container ── */}
+            {/* ── CodeMirror 6 Matte Neutral Editor Container ── */}
             <div
                 ref={editorContainerRef}
-                className="flex-1 relative min-h-0 min-w-0 bg-black overflow-hidden select-text"
+                className="flex-1 relative min-h-0 min-w-0 bg-[#141416] overflow-hidden select-text"
             >
                 <CodeMirror
                     value={value}
@@ -219,24 +202,28 @@ export function CodeMirrorEditor({
                 />
             </div>
 
-            {/* ── Editor Status Bar Footer ── */}
-            <div className="flex h-6 shrink-0 items-center justify-between border-t border-white/5 bg-[#050508] px-3 text-[11px] font-mono text-zinc-500">
-                <div className="flex items-center gap-3">
+            {/* ── shadcn CodeBlock Footer Status Bar ── */}
+            <CodeBlockFooter className="h-7 px-3.5 py-0 border-t border-border/60 bg-[#111113] text-[11px] font-mono text-muted-foreground">
+                <div className="flex items-center gap-2.5 tabular-nums">
                     <span>
                         Ln {cursorPos.line}, Col {cursorPos.col}
                     </span>
+                    <Separator orientation="vertical" className="hidden sm:block h-3 self-center bg-border/60" />
                     <span className="hidden sm:inline">
                         {lineCount} line{lineCount !== 1 ? "s" : ""}
                     </span>
+                    <Separator orientation="vertical" className="hidden md:block h-3 self-center bg-border/60" />
                     <span className="hidden md:inline">{formatBytes(byteSize)}</span>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5">
                     <span className="hidden sm:inline">Spaces: 2</span>
+                    <Separator orientation="vertical" className="hidden sm:block h-3 self-center bg-border/60" />
                     <span>UTF-8</span>
-                    <span className="text-zinc-400 font-semibold">{languageName}</span>
+                    <Separator orientation="vertical" className="h-3 self-center bg-border/60" />
+                    <span className="text-zinc-300 font-medium">{languageName}</span>
                 </div>
-            </div>
-        </div>
+            </CodeBlockFooter>
+        </CodeBlock>
     );
 }

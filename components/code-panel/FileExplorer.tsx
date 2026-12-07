@@ -1,8 +1,12 @@
 "use client";
 
 import { useMemo } from "react";
-import { ChevronDown, ChevronRight, Search, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderTree, Search, X } from "lucide-react";
 import { FolderIcon, getFileIcon } from "@/components/ui/file-icons";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { cn } from "@/lib/utils";
 
 export interface FileTreeNode {
     name: string;
@@ -73,7 +77,6 @@ export function buildFileTree(paths: string[]): FileTreeNode[] {
 
 function FileTreeNodeItem({
     node,
-    depth,
     selectedFile,
     onSelectFile,
     collapsedFolders,
@@ -83,7 +86,6 @@ function FileTreeNodeItem({
     activeStreamingFile,
 }: {
     node: FileTreeNode;
-    depth: number;
     selectedFile: string;
     onSelectFile: (path: string) => void;
     collapsedFolders: Set<string>;
@@ -97,29 +99,29 @@ function FileTreeNodeItem({
         return (
             <div>
                 <button
+                    type="button"
                     onClick={() => onToggleFolder(node.path)}
-                    style={{ paddingLeft: `${depth * 14 + 8}px` }}
-                    className="w-full flex items-center gap-1.5 py-1.5 pr-2 rounded-md text-xs font-mono text-zinc-300 hover:text-white hover:bg-white/5 transition-colors text-left"
+                    className="group/row w-full flex items-center gap-1.5 h-7 px-2 rounded-md text-xs font-sans font-medium text-zinc-300 hover:text-zinc-50 hover:bg-white/4 transition-colors text-left cursor-pointer"
                 >
                     {isCollapsed ? (
-                        <ChevronRight className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+                        <ChevronRight className="size-3.5 text-zinc-500 group-hover/row:text-zinc-300 shrink-0 transition-colors" />
                     ) : (
-                        <ChevronDown className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
+                        <ChevronDown className="size-3.5 text-zinc-500 group-hover/row:text-zinc-300 shrink-0 transition-colors" />
                     )}
                     <FolderIcon
                         folderName={node.name}
                         isOpen={!isCollapsed}
-                        className="h-3.5 w-3.5 shrink-0"
+                        tone="neutral"
+                        className="size-3.5 text-zinc-400 group-hover/row:text-zinc-200 shrink-0 transition-colors"
                     />
-                    <span className="truncate font-medium">{node.name}</span>
+                    <span className="truncate">{node.name}</span>
                 </button>
-                {!isCollapsed && node.children && (
-                    <div className="space-y-0.5">
+                {!isCollapsed && node.children && node.children.length > 0 && (
+                    <div className="ml-3 pl-2 mt-0.5 border-l border-white/[0.07] space-y-0.5">
                         {node.children.map((child) => (
                             <FileTreeNodeItem
                                 key={child.path}
                                 node={child}
-                                depth={depth + 1}
                                 selectedFile={selectedFile}
                                 onSelectFile={onSelectFile}
                                 collapsedFolders={collapsedFolders}
@@ -154,18 +156,20 @@ function FileTreeNodeItem({
 
     return (
         <button
+            type="button"
             onClick={() => onSelectFile(node.path)}
-            style={{ paddingLeft: `${depth * 14 + 16}px` }}
-            className={`w-full flex items-center justify-between gap-2 py-1.5 pr-2.5 rounded-md text-xs font-mono transition-colors text-left truncate ${
+            aria-current={isSelected ? "page" : undefined}
+            className={cn(
+                "w-full flex items-center justify-between gap-2 h-7 px-2 rounded-md text-xs font-sans transition-all text-left truncate cursor-pointer",
                 isSelected
-                    ? "bg-orange-500/20 text-orange-300 font-medium border-l-2 border-orange-500"
+                    ? "bg-white/8 text-zinc-50 font-medium shadow-xs ring-1 ring-inset ring-white/8"
                     : isStreaming
-                      ? "text-amber-200/90 hover:bg-white/5"
-                      : "text-zinc-400 hover:text-zinc-200 hover:bg-white/5"
-            }`}
+                      ? "text-zinc-200 hover:bg-white/4"
+                      : "text-zinc-400 hover:text-zinc-100 hover:bg-white/4"
+            )}
         >
             <span className="flex items-center gap-2 min-w-0">
-                {getFileIcon(node.name)}
+                {getFileIcon(node.name, "size-3.5 shrink-0")}
                 <span className="truncate">{node.name}</span>
             </span>
             {isStreaming && (
@@ -174,12 +178,13 @@ function FileTreeNodeItem({
                     title={isActivelyTyping ? "Streaming code…" : "Queued to stream"}
                 >
                     {isActivelyTyping && (
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                     )}
                     <span
-                        className={`relative inline-flex h-2 w-2 rounded-full ${
-                            isActivelyTyping ? "bg-amber-400" : "bg-amber-400/50"
-                        }`}
+                        className={cn(
+                            "relative inline-flex h-2 w-2 rounded-full",
+                            isActivelyTyping ? "bg-emerald-400" : "bg-emerald-400/50"
+                        )}
                     />
                 </span>
             )}
@@ -213,56 +218,71 @@ export function FileExplorer({
     const fileTree = useMemo(() => buildFileTree(filteredFileList), [filteredFileList]);
 
     return (
-        <div className="w-64 shrink-0 border-r border-white/5 bg-[#0e0e14] flex flex-col overflow-hidden">
-            <div className="p-2 border-b border-white/5">
+        <aside className="w-48 sm:w-56 lg:w-64 shrink-0 rounded-lg border border-border bg-[#111113] flex flex-col overflow-hidden">
+            {/* Explorer Header */}
+            <div className="h-10 shrink-0 px-3 border-b border-border/60 bg-muted/15 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                    <FolderTree className="size-3.5 text-muted-foreground shrink-0" />
+                    <span className="text-xs font-medium text-foreground tracking-tight truncate">
+                        Explorer
+                    </span>
+                </div>
+                <Badge
+                    variant="secondary"
+                    className="h-5 rounded-md px-1.5 font-mono text-[10px] font-medium text-muted-foreground bg-muted/60 border border-border/50 tabular-nums"
+                >
+                    {filteredFileList.length} {filteredFileList.length === 1 ? "file" : "files"}
+                </Badge>
+            </div>
+
+            {/* File Filter Search */}
+            <div className="p-2 border-b border-border/50">
                 <div className="relative flex items-center">
-                    <Search className="absolute left-2.5 h-3.5 w-3.5 text-zinc-500 pointer-events-none" />
-                    <input
+                    <Search className="absolute left-2.5 size-3.5 text-muted-foreground pointer-events-none" />
+                    <Input
                         type="text"
                         value={searchQuery}
                         onChange={(e) => onSearchChange(e.target.value)}
                         placeholder="Search code"
-                        className="w-full h-8 pl-8 pr-7 rounded-lg bg-black/40 border border-white/8 text-xs font-mono text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-orange-500/50 transition-colors"
+                        aria-label="Filter files"
+                        className="h-8 pl-8 pr-7 text-xs font-sans bg-background/60 border-border/70 text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
                     />
                     {searchQuery && (
                         <button
+                            type="button"
                             onClick={() => onSearchChange("")}
-                            className="absolute right-2 p-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/10"
+                            aria-label="Clear search"
+                            className="absolute right-1.5 p-1 rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
                         >
-                            <X className="h-3 w-3" />
+                            <X className="size-3" />
                         </button>
                     )}
                 </div>
             </div>
 
-            <div className="h-8 shrink-0 px-3 border-b border-white/5 flex items-center justify-between text-[11px] font-semibold text-zinc-400 tracking-wider uppercase">
-                <span>Explorer</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-zinc-400 font-normal">
-                    {filteredFileList.length} {filteredFileList.length === 1 ? "file" : "files"}
-                </span>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
-                {fileTree.map((node) => (
-                    <FileTreeNodeItem
-                        key={node.path}
-                        node={node}
-                        depth={0}
-                        selectedFile={activeFile}
-                        onSelectFile={onSelectFile}
-                        collapsedFolders={collapsedFolders}
-                        onToggleFolder={onToggleFolder}
-                        isSearching={Boolean(searchQuery.trim())}
-                        streamingPaths={streamingPaths}
-                        activeStreamingFile={activeStreamingFile}
-                    />
-                ))}
-                {filteredFileList.length === 0 && (
-                    <div className="p-4 text-center text-xs text-zinc-500">
-                        No files matching &quot;{searchQuery}&quot;
-                    </div>
-                )}
-            </div>
-        </div>
+            {/* File Tree */}
+            <ScrollArea className="flex-1 min-h-0">
+                <div className="p-2 space-y-0.5">
+                    {fileTree.map((node) => (
+                        <FileTreeNodeItem
+                            key={node.path}
+                            node={node}
+                            selectedFile={activeFile}
+                            onSelectFile={onSelectFile}
+                            collapsedFolders={collapsedFolders}
+                            onToggleFolder={onToggleFolder}
+                            isSearching={Boolean(searchQuery.trim())}
+                            streamingPaths={streamingPaths}
+                            activeStreamingFile={activeStreamingFile}
+                        />
+                    ))}
+                    {filteredFileList.length === 0 && (
+                        <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+                            No files matching &quot;{searchQuery}&quot;
+                        </div>
+                    )}
+                </div>
+            </ScrollArea>
+        </aside>
     );
 }

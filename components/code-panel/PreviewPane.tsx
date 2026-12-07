@@ -65,7 +65,7 @@ export function PreviewPane({
                         : "max-w-93.75 border-x border-white/10 shadow-2xl"
                 }`}
             >
-                <div className="relative flex-1 w-full min-h-0 bg-[#0e0e14]">
+                <div className="relative flex-1 w-full min-h-0 bg-background">
                     {isIframeLoading && (
                         <div className="absolute top-0 left-0 right-0 h-0.5 bg-linear-to-r from-orange-500 via-amber-400 to-emerald-400 animate-pulse z-10" />
                     )}

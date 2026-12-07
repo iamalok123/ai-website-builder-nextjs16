@@ -2,6 +2,7 @@
 
 import { ArrowUp, Bot, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 interface ImproveDrawerProps {
     showImproveInput: boolean;
@@ -23,22 +24,22 @@ export function ImproveDrawer({
     isImproving,
 }: ImproveDrawerProps) {
     return (
-        <div className="border-t border-white/5 bg-[#12121a] px-4 py-2.5">
+        <div className="border-t border-border bg-[#111113] px-3.5 py-2">
             {showImproveInput ? (
                 <div className="flex items-center gap-2">
-                    <input
+                    <Input
                         type="text"
                         value={improveInput}
                         onChange={(e) => onChangeInput(e.target.value)}
                         onKeyDown={(e) => e.key === "Enter" && onSubmit()}
                         placeholder="Describe what you want AI to improve (e.g. 'Add dark mode toggle')..."
-                        className="flex-1 rounded-xl border border-white/10 bg-black/60 px-3.5 py-2 text-xs text-white placeholder-zinc-500 outline-none focus:border-orange-500/50"
+                        className="h-8 flex-1 rounded-md border-border/80 bg-background/70 px-3 text-xs text-foreground placeholder:text-muted-foreground"
                     />
                     <Button
                         size="sm"
                         onClick={onSubmit}
                         disabled={isImproving || !improveInput.trim()}
-                        className="h-8 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-semibold text-xs px-3"
+                        className="h-8 rounded-md px-2.5 text-xs font-medium cursor-pointer"
                     >
                         {isImproving ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -50,18 +51,19 @@ export function ImproveDrawer({
                         size="sm"
                         variant="ghost"
                         onClick={onClose}
-                        className="h-8 text-xs text-zinc-500 hover:text-white"
+                        className="h-8 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
                     >
                         Cancel
                     </Button>
                 </div>
             ) : (
                 <button
+                    type="button"
                     onClick={onOpen}
-                    className="flex items-center gap-2 text-xs font-medium text-orange-400 hover:text-orange-300 transition-colors cursor-pointer"
+                    className="flex items-center gap-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                 >
                     <Bot className="h-3.5 w-3.5" />
-                    Ask AI to improve this project...
+                    <span>Ask AI to improve this project...</span>
                 </button>
             )}
         </div>

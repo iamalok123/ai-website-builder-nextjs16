@@ -5,7 +5,19 @@ import {
     formatBytes,
     pureBlackTheme,
     brightSyntaxHighlighting,
+    shadcnCodeTheme,
+    shadcnSyntaxHighlighting,
 } from "@/components/editor/editor-theme";
+import {
+    CodeBlock,
+    CodeBlockHeader,
+    CodeBlockTitle,
+    CodeBlockActions,
+    CodeBlockCopyButton,
+    CodeBlockContent,
+    CodeBlockLine,
+    CodeBlockFooter,
+} from "@/components/ui/code-block";
 
 describe("CodeMirror Editor Theme & Language Resolution", () => {
     it("should resolve correct human-readable language names from file extensions", () => {
@@ -42,5 +54,18 @@ describe("CodeMirror Editor Theme & Language Resolution", () => {
     it("should expose valid CodeMirror 6 theme and syntax extensions", () => {
         expect(pureBlackTheme).toBeDefined();
         expect(brightSyntaxHighlighting).toBeDefined();
+        expect(shadcnCodeTheme).toBe(pureBlackTheme);
+        expect(shadcnSyntaxHighlighting).toBe(brightSyntaxHighlighting);
+    });
+
+    it("should expose shadcn base-vega CodeBlock UI composition primitives", () => {
+        expect(CodeBlock).toBeDefined();
+        expect(CodeBlockHeader).toBeDefined();
+        expect(CodeBlockTitle).toBeDefined();
+        expect(CodeBlockActions).toBeDefined();
+        expect(CodeBlockCopyButton).toBeDefined();
+        expect(CodeBlockContent).toBeDefined();
+        expect(CodeBlockLine).toBeDefined();
+        expect(CodeBlockFooter).toBeDefined();
     });
 });
