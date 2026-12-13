@@ -311,12 +311,10 @@ export function AgentProcessCard({
 
                       {step.meta?.detail?.trim() ? (
                         <div
-                          title={
-                            step.meta.detail.length > 260
-                              ? step.meta.detail.slice(0, 260) + "…"
-                              : step.meta.detail
-                          }
-                          className="max-h-56 overflow-y-auto rounded-lg border border-white/6 bg-black/30 px-2.5 py-2 text-[11.5px] leading-relaxed text-white/70 whitespace-pre-wrap wrap-break-word"
+                          className={cn(
+                            "max-h-40 overflow-y-auto rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 text-[11.5px] leading-[1.6] text-white/75 whitespace-pre-wrap wrap-break-word",
+                            "[scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.16)_transparent]"
+                          )}
                         >
                           {step.meta.detail.trim()}
                         </div>
@@ -335,7 +333,12 @@ export function AgentProcessCard({
                 status={isStreaming ? "active" : "complete"}
                 defaultDetailOpen={isStreaming}
               >
-                <div className="max-h-60 overflow-y-auto rounded-lg border border-white/6 bg-black/30 px-2.5 py-2 text-[11.5px] leading-relaxed text-white/75 whitespace-pre-wrap wrap-break-word">
+                <div
+                  className={cn(
+                    "max-h-48 overflow-y-auto rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 text-[11.5px] leading-[1.6] text-white/75 whitespace-pre-wrap wrap-break-word",
+                    "[scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.16)_transparent]"
+                  )}
+                >
                   {processData.reasoningText.trim()}
                 </div>
               </ChainOfThoughtStep>

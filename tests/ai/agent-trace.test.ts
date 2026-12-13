@@ -3,6 +3,7 @@ import type { GenerateContentResponse } from "@google/genai";
 import {
     AgentTraceCollector,
     createInitialAgentPlan,
+    extractThoughtSectionDetail,
     finalizeAgentPlan,
     updateAgentPlanStep,
 } from "@/lib/agent-trace";
@@ -377,5 +378,43 @@ describe("Agent Plan & Trace System", () => {
             thoughtsTokenCount: 30,
             responseTokenCount: 25,
         });
+    });
+
+    it("isolates per-section thought prose cleanly without duplicating earlier sections or raw bold syntax", () => {
+        const fullReasoning = [
+            "**Crafting Authentic Notion Theme**",
+            "",
+            "I am designing a complete Notion clone with **warm paper** tones.",
+            "",
+            "**Implementing Interactive Notion Workspace**",
+            "",
+            "I am building the block editor and database views.",
+        ].join("\n");
+
+        const sec1 = extractThoughtSectionDetail(fullReasoning, "Crafting Authentic Notion Theme");
+        expect(sec1).toBe("I am designing a complete Notion clone with warm paper tones.");
+        expect(sec1).not.toContain("Crafting Authentic Notion Theme");
+        expect(sec1).not.toContain("Implementing Interactive Notion Workspace");
+        expect(sec1).not.toContain("**");
+
+        const sec2 = extractThoughtSectionDetail(
+            fullReasoning,
+            "Implementing Interactive Notion Workspace"
+        );
+        expect(sec2).toBe("I am building the block editor and database views.");
+        expect(sec2).not.toContain("Crafting Authentic Notion Theme");
+
+        const collector = new AgentTraceCollector("generate", createInitialAgentPlan({ mode: "generate" }));
+        collector.setReasoning(fullReasoning, "Crafting Authentic Notion Theme");
+        collector.setReasoning(fullReasoning, "Implementing Interactive Notion Workspace");
+        const finalized = collector.finalize();
+
+        expect(finalized.steps[0]?.meta?.detail).toBe(
+            "I am designing a complete Notion clone with warm paper tones."
+        );
+        expect(finalized.steps[1]?.meta?.detail).toBe(
+            "I am building the block editor and database views."
+        );
+        expect(finalized.reasoningText).toContain("**Crafting Authentic Notion Theme**");
     });
 });

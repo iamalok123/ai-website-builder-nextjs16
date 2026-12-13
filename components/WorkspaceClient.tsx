@@ -15,6 +15,7 @@ const CodePanel = dynamic(() => import("./CodePanel").then((mod) => mod.CodePane
 
 import { MIN_CREDITS_TO_GENERATE } from "@/lib/constants";
 import { toast } from "sonner";
+import { extractThoughtSectionDetail } from "@/lib/agent-trace";
 import type {
     AgentEventKind,
     AgentPlanData,
@@ -272,22 +273,26 @@ export function WorkspaceClient({
                 const last = prev[lastIdx];
                 if (last.status !== "running") return prev;
                 if (heading && last.label !== heading && last.kind === "thought") {
+                    const sectionDetail = extractThoughtSectionDetail(cleanText, heading);
                     return [
                         ...prev.map((s, i) => (i === lastIdx ? { ...s, status: "done" as const } : s)),
                         {
                             label: heading,
                             status: "running" as const,
                             kind: "thought" as const,
-                            meta: { detail: cleanText },
+                            ...(sectionDetail ? { meta: { detail: sectionDetail } } : {}),
                         },
                     ];
                 }
+                const targetHeading = heading || last.label;
+                const sectionDetail = extractThoughtSectionDetail(cleanText, targetHeading);
+                if (!sectionDetail) return prev;
                 return prev.map((s, i) =>
                     i === lastIdx
                         ? {
                               ...s,
                               kind: s.kind ?? "thought",
-                              meta: { ...s.meta, detail: cleanText },
+                              meta: { ...s.meta, detail: sectionDetail },
                           }
                         : s
                 );

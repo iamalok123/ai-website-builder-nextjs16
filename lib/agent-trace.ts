@@ -135,6 +135,57 @@ export function finalizeAgentPlan(
 }
 
 /**
+ * Strips raw markdown heading/bold noise and extracts only the prose body
+ * belonging to a specific thought section heading so consecutive ChainOfThought
+ * steps never duplicate earlier accumulated reasoning text.
+ */
+export function extractThoughtSectionDetail(
+    fullThoughtText: string,
+    heading?: string | null
+): string {
+    const clean = fullThoughtText.trim();
+    if (!clean) return "";
+
+    const sanitizeBody = (raw: string) =>
+        raw
+            .replace(/^\s*(?:#{1,4}\s+[^\n]+|\*\*[^\n*]+\*\*)\s*\n+/, "")
+            .replace(/\*\*([^*]+)\*\*/g, "$1")
+            .replace(/\n{3,}/g, "\n\n")
+            .trim();
+
+    if (!heading?.trim()) {
+        return sanitizeBody(clean);
+    }
+
+    const escaped = heading.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const headingRegex = new RegExp(
+        `(?:^|\\n)\\s*(?:\\*\\*${escaped}:?\\*\\*|#{1,4}\\s+${escaped}:?)\\s*(?:\\n|$)`,
+        "gi"
+    );
+
+    let lastMatchEnd = -1;
+    let match: RegExpExecArray | null;
+    while ((match = headingRegex.exec(clean)) !== null) {
+        lastMatchEnd = match.index + match[0].length;
+    }
+
+    if (lastMatchEnd === -1) {
+        return sanitizeBody(clean);
+    }
+
+    const afterHeading = clean.slice(lastMatchEnd);
+    const nextHeadingMatch = afterHeading.match(/\n\s*(?:\*\*[^*\n]{3,80}\*\*|#{1,4}\s+[^\n]{3,80})\s*\n/);
+    const sectionOnly = nextHeadingMatch?.index !== undefined
+        ? afterHeading.slice(0, nextHeadingMatch.index)
+        : afterHeading;
+
+    return sectionOnly
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
+/**
  * Helper to accumulate deterministic `AgentProcessData` on the server so the
  * full trace & reasoning persist cleanly into PostgreSQL alongside the reply.
  */
@@ -216,12 +267,16 @@ export class AgentTraceCollector {
         this.reasoningText = clean;
 
         if (heading) {
-            this.pushStep(heading, "thought", { detail: clean });
+            const sectionDetail = extractThoughtSectionDetail(clean, heading);
+            this.pushStep(heading, "thought", sectionDetail ? { detail: sectionDetail } : undefined);
             return;
         }
         const lastThought = [...this.steps].reverse().find((s) => s.kind === "thought");
         if (lastThought) {
-            lastThought.meta = { ...lastThought.meta, detail: clean };
+            const sectionDetail = extractThoughtSectionDetail(clean, lastThought.label);
+            if (sectionDetail) {
+                lastThought.meta = { ...lastThought.meta, detail: sectionDetail };
+            }
         }
     }
 
