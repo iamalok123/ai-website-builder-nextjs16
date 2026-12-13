@@ -319,17 +319,20 @@ export interface StreamWithFallbackOptions {
     retryDelayMs?: number;
 }
 
+export interface GeminiUsageSummary {
+    promptTokenCount?: number;
+    thoughtsTokenCount?: number;
+    responseTokenCount?: number;
+}
+
 export interface StreamWithFallbackResult {
     text: string;
     modelUsed: string;
     finishReason?: string;
     recoveredPartial: boolean;
     groundingSources?: GroundingSource[];
-    usage?: {
-        promptTokenCount?: number;
-        thoughtsTokenCount?: number;
-        responseTokenCount?: number;
-    };
+    reasoningText?: string;
+    usage?: GeminiUsageSummary;
 }
 
 /**
@@ -400,8 +403,10 @@ export async function streamGeminiWithFallback(
             let lastFinishReason: string | undefined;
             const collectedSources = new Map<string, GroundingSource>();
             let completedValidationFailed = false;
-            let lastUsage: StreamWithFallbackResult["usage"];
+            let lastUsage: GeminiUsageSummary | undefined;
             let lastThoughtDetailTime = 0;
+            let accumulatedThoughtText = "";
+            let lastThoughtHeading: string | null = null;
 
             try {
                 const attemptConfig = buildAttemptConfig(useThinking, useTools, config);
@@ -443,18 +448,24 @@ export async function streamGeminiWithFallback(
                         if (!part.text) continue;
                         if (part.thought) {
                             const now = Date.now();
+                            accumulatedThoughtText += part.text;
                             const label = extractThoughtLabel(part.text);
-                            if (onThoughtLabel && now - lastEmitTime > 600) {
-                                if (label) {
-                                    onThoughtLabel(label);
-                                    lastEmitTime = now;
-                                }
+                            if (label) {
+                                lastThoughtHeading = label;
                             }
-                            if (onThoughtDetail && now - lastThoughtDetailTime > 400) {
-                                onThoughtDetail(label, part.text);
+                            if (onThoughtLabel && label && now - lastEmitTime > 500) {
+                                onThoughtLabel(label);
+                                lastEmitTime = now;
+                            }
+                            if (onThoughtDetail && now - lastThoughtDetailTime > 280) {
+                                onThoughtDetail(lastThoughtHeading, accumulatedThoughtText);
                                 lastThoughtDetailTime = now;
                             }
                         } else {
+                            if (onThoughtDetail && accumulatedThoughtText && lastThoughtDetailTime >= 0) {
+                                onThoughtDetail(lastThoughtHeading, accumulatedThoughtText);
+                                lastThoughtDetailTime = -1;
+                            }
                             accumulated += part.text;
                             onTextChunk?.(accumulated);
                         }
@@ -470,6 +481,10 @@ export async function streamGeminiWithFallback(
                     throw new Error(`Incomplete application output from model ${model}`);
                 }
 
+                if (onThoughtDetail && accumulatedThoughtText.trim()) {
+                    onThoughtDetail(lastThoughtHeading, accumulatedThoughtText);
+                }
+
                 const groundingSources = Array.from(collectedSources.values());
                 return {
                     text: accumulated,
@@ -477,6 +492,9 @@ export async function streamGeminiWithFallback(
                     finishReason: lastFinishReason,
                     recoveredPartial: false,
                     ...(groundingSources.length > 0 ? { groundingSources } : {}),
+                    ...(accumulatedThoughtText.trim()
+                        ? { reasoningText: accumulatedThoughtText.trim() }
+                        : {}),
                     ...(lastUsage ? { usage: lastUsage } : {}),
                 };
             } catch (err: unknown) {
@@ -784,6 +802,13 @@ const IMPROVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
     },
 ];
 
+export interface ImproveAgentToolEvent {
+    tool: "read_file" | "search_files" | "patch_file" | "update_file" | "done_improving";
+    target?: string;
+    reason?: string;
+    status: "done" | "error";
+}
+
 export interface RunGeminiImproveAgentOptions {
     chats: GeminiChatsClientLike;
     preferredImproveModel?: string | null;
@@ -792,6 +817,8 @@ export interface RunGeminiImproveAgentOptions {
     initialPrompt: string;
     files: Record<string, { code: string }>;
     onThinkingText?: (text: string) => void;
+    onThoughtDelta?: (heading: string | null, accumulatedThought: string) => void;
+    onToolAction?: (action: ImproveAgentToolEvent) => void;
     onStatus?: (message: string) => void;
     onFilePatch: (path: string, code: string, reason: string) => void;
     externalSignal?: AbortSignal;
@@ -804,6 +831,8 @@ export interface RunGeminiImproveAgentResult {
     summary: string;
     updatedFiles: Record<string, { code: string }>;
     modelUsed: string;
+    reasoningText?: string;
+    usage?: GeminiUsageSummary;
 }
 
 /**
@@ -822,6 +851,8 @@ export async function runGeminiImproveAgent(
         initialPrompt,
         files,
         onThinkingText,
+        onThoughtDelta,
+        onToolAction,
         onStatus,
         onFilePatch,
         externalSignal,
@@ -876,6 +907,9 @@ export async function runGeminiImproveAgent(
                 let finalSummary = "";
                 let doneCalled = false;
                 let lastAssistantText = "";
+                let accumulatedThoughts = "";
+                let lastAgentUsage: GeminiUsageSummary | undefined;
+                let lastAgentThoughtHeading: string | null = null;
 
                 for (let turn = 0; turn < maxTurns; turn++) {
                     if (externalSignal?.aborted) {
@@ -905,10 +939,22 @@ export async function runGeminiImproveAgent(
 
                         let turnAssistantText = "";
                         for await (const chunk of stream) {
+                            if (chunk.usageMetadata) {
+                                lastAgentUsage = {
+                                    promptTokenCount: chunk.usageMetadata.promptTokenCount,
+                                    thoughtsTokenCount: chunk.usageMetadata.thoughtsTokenCount,
+                                    responseTokenCount: chunk.usageMetadata.candidatesTokenCount,
+                                };
+                            }
                             const parts = chunk.candidates?.[0]?.content?.parts ?? [];
                             for (const part of parts) {
                                 if (part.text) {
-                                    if (!part.thought) {
+                                    if (part.thought) {
+                                        accumulatedThoughts += part.text;
+                                        const heading = extractThoughtLabel(part.text);
+                                        if (heading) lastAgentThoughtHeading = heading;
+                                        onThoughtDelta?.(lastAgentThoughtHeading, accumulatedThoughts);
+                                    } else {
                                         turnAssistantText += part.text;
                                     }
                                     onThinkingText?.(part.text);
@@ -944,6 +990,10 @@ export async function runGeminiImproveAgent(
                                     "Updated workspace files.",
                                 updatedFiles: agentUpdatedFiles,
                                 modelUsed: model,
+                                ...(accumulatedThoughts.trim()
+                                    ? { reasoningText: accumulatedThoughts.trim() }
+                                    : {}),
+                                ...(lastAgentUsage ? { usage: lastAgentUsage } : {}),
                             };
                         }
                         if (turn === 0) {
@@ -970,6 +1020,11 @@ export async function runGeminiImproveAgent(
                                       exists: false,
                                       error: `File ${rawPath} not found. Available files: ${Object.keys(workingFiles).join(", ")}`,
                                   };
+                            onToolAction?.({
+                                tool: "read_file",
+                                target: resolvedPath,
+                                status: found ? "done" : "error",
+                            });
                         } else if (fc.name === "search_files") {
                             const query = String(fc.args.query ?? "").trim().toLowerCase();
                             const matches: Array<{ path: string; line: number; text: string }> = [];
@@ -990,6 +1045,12 @@ export async function runGeminiImproveAgent(
                                 }
                             }
                             toolOutput = { matches };
+                            onToolAction?.({
+                                tool: "search_files",
+                                target: query || "workspace",
+                                reason: `${matches.length} match${matches.length === 1 ? "" : "es"}`,
+                                status: "done",
+                            });
                         } else if (fc.name === "patch_file") {
                             const rawPath = String(fc.args.path ?? "");
                             const search = String(fc.args.search ?? "");
@@ -1004,6 +1065,11 @@ export async function runGeminiImproveAgent(
                                     applied: false,
                                     error: `Cannot patch missing file ${normalizedPath}. Call update_file to create it or read_file first.`,
                                 };
+                                onToolAction?.({
+                                    tool: "patch_file",
+                                    target: normalizedPath,
+                                    status: "error",
+                                });
                             } else {
                                 const patchRes = applyPatch(existing.code, { search, replace });
                                 if (!patchRes.success) {
@@ -1011,6 +1077,11 @@ export async function runGeminiImproveAgent(
                                         applied: false,
                                         error: `Exact search block not found in ${normalizedPath}. Call read_file to inspect exact lines or use update_file.`,
                                     };
+                                    onToolAction?.({
+                                        tool: "patch_file",
+                                        target: normalizedPath,
+                                        status: "error",
+                                    });
                                 } else {
                                     hasAppliedPatches = true;
                                     const patchedNormalized = normalizeFilePaths({
@@ -1026,6 +1097,12 @@ export async function runGeminiImproveAgent(
                                     onThinkingText?.(`\n\nUpdating \`${finalPath}\`…`);
                                     onFilePatch(finalPath, finalFile.code, reason);
                                     toolOutput = { applied: true, path: finalPath, reason };
+                                    onToolAction?.({
+                                        tool: "patch_file",
+                                        target: finalPath,
+                                        reason,
+                                        status: "done",
+                                    });
                                 }
                             }
                         } else if (fc.name === "update_file") {
@@ -1041,11 +1118,22 @@ export async function runGeminiImproveAgent(
                             onThinkingText?.(`\n\nUpdating \`${normalizedPath}\`…`);
                             onFilePatch(normalizedPath, normalizedFile.code, reason);
                             toolOutput = { updated: true, path: normalizedPath, reason };
+                            onToolAction?.({
+                                tool: "update_file",
+                                target: normalizedPath,
+                                reason,
+                                status: "done",
+                            });
                         } else if (fc.name === "done_improving") {
                             finalSummary = String(fc.args.summary ?? "Updated workspace files.");
                             doneCalled = true;
                             onThinkingText?.("\n\nFinalizing improvements…");
                             toolOutput = { done: true };
+                            onToolAction?.({
+                                tool: "done_improving",
+                                reason: finalSummary,
+                                status: "done",
+                            });
                         } else {
                             toolOutput = { error: `Unknown tool: ${fc.name}` };
                         }
@@ -1064,6 +1152,10 @@ export async function runGeminiImproveAgent(
                             summary: finalSummary || "Updated workspace files.",
                             updatedFiles: agentUpdatedFiles,
                             modelUsed: model,
+                            ...(accumulatedThoughts.trim()
+                                ? { reasoningText: accumulatedThoughts.trim() }
+                                : {}),
+                            ...(lastAgentUsage ? { usage: lastAgentUsage } : {}),
                         };
                     }
 
@@ -1074,6 +1166,10 @@ export async function runGeminiImproveAgent(
                     summary: finalSummary || lastAssistantText.trim() || "Updated workspace files.",
                     updatedFiles: agentUpdatedFiles,
                     modelUsed: model,
+                    ...(accumulatedThoughts.trim()
+                        ? { reasoningText: accumulatedThoughts.trim() }
+                        : {}),
+                    ...(lastAgentUsage ? { usage: lastAgentUsage } : {}),
                 };
             } catch (err: unknown) {
                 lastError = err;

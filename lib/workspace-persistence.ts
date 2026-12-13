@@ -48,15 +48,30 @@ export function hydrateWorkspaceMessages(
     messageRecords?: StoredWorkspaceMessageRow[] | null
 ): Message[] {
     if (Array.isArray(messageRecords) && messageRecords.length > 0) {
-        return messageRecords.map((rec) => ({
-            role: rec.role === "assistant" ? "assistant" : "user",
-            content: rec.content,
-            ...(rec.displayContent ? { displayContent: rec.displayContent } : {}),
-            ...(rec.imageUrl ? { imageUrl: rec.imageUrl } : {}),
-            ...(Array.isArray(rec.attachedFiles) && rec.attachedFiles.length > 0
-                ? { attachedFiles: rec.attachedFiles as AttachedFile[] }
-                : {}),
-        }));
+        const legacyArr = Array.isArray(legacyMessages)
+            ? (legacyMessages as Array<Partial<Message> | null | undefined>)
+            : [];
+        return messageRecords.map((rec, idx) => {
+            const legacyMatch = legacyArr[idx];
+            const role: "user" | "assistant" = rec.role === "assistant" ? "assistant" : "user";
+            const legacyProcess =
+                legacyMatch &&
+                typeof legacyMatch === "object" &&
+                legacyMatch.role === role &&
+                legacyMatch.agentProcess
+                    ? legacyMatch.agentProcess
+                    : undefined;
+            return {
+                role,
+                content: rec.content,
+                ...(rec.displayContent ? { displayContent: rec.displayContent } : {}),
+                ...(rec.imageUrl ? { imageUrl: rec.imageUrl } : {}),
+                ...(Array.isArray(rec.attachedFiles) && rec.attachedFiles.length > 0
+                    ? { attachedFiles: rec.attachedFiles as AttachedFile[] }
+                    : {}),
+                ...(legacyProcess ? { agentProcess: legacyProcess } : {}),
+            };
+        });
     }
 
     if (!Array.isArray(legacyMessages)) return [];

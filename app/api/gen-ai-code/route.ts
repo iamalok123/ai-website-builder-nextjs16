@@ -40,6 +40,7 @@ import {
     commitWorkspaceTurn,
     verifyAndSelfHealWorkspaceFiles,
 } from "@/lib/generation-pipeline";
+import { AgentTraceCollector, createInitialAgentPlan } from "@/lib/agent-trace";
 import {
     healBrokenUnsplashUrls,
     fetchSafeExternalBinary,
@@ -405,16 +406,47 @@ export async function POST(req: NextRequest) {
                 const isPythonIntent = hasExistingWorkspaceFiles
                     ? detectWorkspaceStack(effectiveFileData?.files) === "python"
                     : isPythonPromptIntent(lastUserMessage);
+                const promptUrls = !isFixRequest
+                    ? extractSafePromptUrls(lastUserMessage)
+                    : [];
+                const runMode = isFixRequest
+                    ? "fix"
+                    : hasExistingWorkspaceFiles
+                    ? "followup"
+                    : "generate";
+                const traceCollector = new AgentTraceCollector(
+                    runMode,
+                    createInitialAgentPlan({
+                        mode: runMode,
+                        hasWebResearch: Boolean(!isFixRequest && (useWebSearch || promptUrls.length > 0)),
+                    }),
+                    generationStartedAt
+                );
+                enqueue(sseEvent("plan", { plan: traceCollector.getPlan() }));
+
+                const emitStep = (
+                    message: string,
+                    kind?: "thought" | "design" | "search" | "read_url" | "file" | "verify" | "repair" | "status",
+                    meta?: Record<string, unknown>
+                ) => {
+                    traceCollector.pushStep(message, kind, meta as never);
+                    enqueue(sseEvent("status", { message, kind, ...(meta ? { meta } : {}) }));
+                };
+                const emitPlanUpdate = (
+                    stepId: string,
+                    status: "pending" | "running" | "done" | "error",
+                    description?: string
+                ) => {
+                    const updatedPlan = traceCollector.advancePlan(stepId, status, description);
+                    enqueue(sseEvent("plan", { plan: updatedPlan }));
+                };
+
                 const preferredModel = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
                 let designSpec: DesignSpec | null = null;
                 let designGuidance: string | undefined;
                 if (!isFixRequest && !hasExistingWorkspaceFiles && !isPythonIntent) {
-                    enqueue(
-                        sseEvent("status", {
-                            message: "Designing palette, typography & layout…",
-                        })
-                    );
+                    emitStep("Designing palette, typography & layout…", "design");
                     designSpec = await generateDesignSpec({
                         client: ai.models,
                         prompt: lastUserMessage,
@@ -422,35 +454,41 @@ export async function POST(req: NextRequest) {
                     });
                     if (designSpec) {
                         designGuidance = formatDesignSpecForPrompt(designSpec);
-                        enqueue(
-                            sseEvent("status", {
-                                message: `Architected ${designSpec.aestheticDirection}`,
-                                kind: "design",
-                                meta: {
-                                    design: {
-                                        themeMode: designSpec.themeMode,
-                                        aestheticDirection: designSpec.aestheticDirection,
-                                        palette: [
-                                            designSpec.palette.bg,
-                                            designSpec.palette.surface,
-                                            designSpec.palette.ink,
-                                            designSpec.palette.accent,
-                                        ],
-                                        fonts: [
-                                            designSpec.typography.displayFont,
-                                            designSpec.typography.bodyFont,
-                                        ],
-                                        sections: designSpec.sectionStructure,
-                                    },
-                                },
-                            })
+                        emitStep(`Architected ${designSpec.aestheticDirection}`, "design", {
+                            design: {
+                                themeMode: designSpec.themeMode,
+                                aestheticDirection: designSpec.aestheticDirection,
+                                palette: [
+                                    designSpec.palette.bg,
+                                    designSpec.palette.surface,
+                                    designSpec.palette.ink,
+                                    designSpec.palette.accent,
+                                ],
+                                fonts: [
+                                    designSpec.typography.displayFont,
+                                    designSpec.typography.bodyFont,
+                                ],
+                                sections: designSpec.sectionStructure,
+                            },
+                        });
+                        emitPlanUpdate(
+                            "design",
+                            "done",
+                            `${designSpec.aestheticDirection} · ${designSpec.themeMode} mode`
                         );
+                    } else {
+                        emitPlanUpdate("design", "done");
                     }
+                } else {
+                    emitStep(
+                        isFixRequest
+                            ? "Auditing compiler & runtime diagnostics…"
+                            : "Reviewing existing workspace modules…",
+                        "design"
+                    );
+                    emitPlanUpdate("design", "done");
                 }
 
-                const promptUrls = !isFixRequest
-                    ? extractSafePromptUrls(lastUserMessage)
-                    : [];
                 let tavilySources: TavilySourceItem[] = [];
                 let tavilyContextBlock = "";
 
@@ -465,28 +503,27 @@ export async function POST(req: NextRequest) {
                             );
                             return;
                         }
+                        emitPlanUpdate("search", "done");
                     } else {
+                        emitPlanUpdate("search", "running");
                         const cleanQuery = lastUserMessage
                             .replace(/https?:\/\/\S+/g, "")
                             .trim()
                             .slice(0, 400);
                         const searchQueries = useWebSearch && cleanQuery ? [cleanQuery] : [];
-                        enqueue(
-                            sseEvent("status", {
-                                message:
-                                    promptUrls.length > 0 && searchQueries.length > 0
-                                        ? "Searching web & reading URLs via Tavily…"
-                                        : promptUrls.length > 0
-                                        ? "Reading referenced URLs via Tavily…"
-                                        : "Searching live web context via Tavily…",
-                                kind: promptUrls.length > 0 && searchQueries.length === 0 ? "read_url" : "search",
-                                meta: {
-                                    ...(searchQueries.length > 0 ? { queries: searchQueries } : {}),
-                                    ...(promptUrls.length > 0
-                                        ? { sources: promptUrls.map((url) => ({ url })) }
-                                        : {}),
-                                },
-                            })
+                        emitStep(
+                            promptUrls.length > 0 && searchQueries.length > 0
+                                ? "Searching web & reading URLs via Tavily…"
+                                : promptUrls.length > 0
+                                ? "Reading referenced URLs via Tavily…"
+                                : "Searching live web context via Tavily…",
+                            promptUrls.length > 0 && searchQueries.length === 0 ? "read_url" : "search",
+                            {
+                                ...(searchQueries.length > 0 ? { queries: searchQueries } : {}),
+                                ...(promptUrls.length > 0
+                                    ? { sources: promptUrls.map((url) => ({ url })) }
+                                    : {}),
+                            }
                         );
 
                         const tavilyRes = await runTavilyResearchBundle({
@@ -500,23 +537,23 @@ export async function POST(req: NextRequest) {
                         tavilyContextBlock = tavilyRes.evidenceContext;
 
                         if (tavilySources.length > 0) {
-                            enqueue(
-                                sseEvent("status", {
-                                    message: `Read ${tavilySources.length} verified web source${tavilySources.length === 1 ? "" : "s"}`,
-                                    kind: "read_url",
-                                    meta: {
-                                        sources: tavilySources.slice(0, 6).map((s) => ({
-                                            title: s.title,
-                                            url: s.url,
-                                            favicon: s.favicon,
-                                        })),
-                                    },
-                                })
+                            emitStep(
+                                `Read ${tavilySources.length} verified web source${tavilySources.length === 1 ? "" : "s"}`,
+                                "read_url",
+                                {
+                                    sources: tavilySources.slice(0, 6).map((s) => ({
+                                        title: s.title,
+                                        url: s.url,
+                                        favicon: s.favicon,
+                                    })),
+                                }
                             );
                         }
+                        emitPlanUpdate("search", "done");
                     }
                 }
 
+                emitPlanUpdate("generate", "running");
                 const contents = await buildContents(
                     authoritativeMessages,
                     effectiveFileData
@@ -549,15 +586,20 @@ export async function POST(req: NextRequest) {
                         },
                     },
                     externalSignal: req.signal,
-                    onThoughtLabel: (label) =>
-                        enqueue(sseEvent("status", { message: label, kind: "thought" })),
-                    onThoughtDetail: (heading, text) =>
-                        enqueue(sseEvent("thought", { heading, text })),
-                    onStatus: (statusMsg) =>
-                        enqueue(sseEvent("status", { message: statusMsg, kind: "status" })),
+                    onThoughtLabel: (label) => emitStep(label, "thought"),
+                    onThoughtDetail: (heading, text) => {
+                        traceCollector.setReasoning(text, heading);
+                        enqueue(sseEvent("thought", { heading, text }));
+                    },
+                    onStatus: (statusMsg) => emitStep(statusMsg, "status"),
                     onTextChunk: (accumulatedText) => {
                         const newlyCompleted = fileExtractor.push(accumulatedText);
                         for (const streamedFile of newlyCompleted) {
+                            traceCollector.recordFile(
+                                streamedFile.path,
+                                streamedFile.code.split("\n").length,
+                                isFixRequest ? "repaired" : hasExistingWorkspaceFiles ? "edited" : "created"
+                            );
                             enqueue(sseEvent("file", streamedFile));
                         }
                     },
@@ -633,7 +675,9 @@ export async function POST(req: NextRequest) {
                     return;
                 }
 
-                enqueue(sseEvent("status", { message: "Validating packages…" }));
+                emitPlanUpdate("generate", "done");
+                emitPlanUpdate("verify", "running");
+                emitStep("Validating packages…", "verify");
                 const validatedDeps = await validateDependencies(dependencies ?? {});
 
                 const mergedFiles = applyFileChanges(
@@ -661,7 +705,17 @@ export async function POST(req: NextRequest) {
                     externalSignal: req.signal,
                     contextLabel: "gen-ai-code",
                     onStatus: (statusMsg) =>
-                        enqueue(sseEvent("status", { message: statusMsg })),
+                        emitStep(
+                            statusMsg,
+                            statusMsg.toLowerCase().includes("repair") ? "repair" : "verify"
+                        ),
+                    onRepairedFile: (repairedPath, repairedCode) => {
+                        traceCollector.recordFile(
+                            repairedPath,
+                            repairedCode.split("\n").length,
+                            "repaired"
+                        );
+                    },
                 });
 
                 const missingPythonEntry =
@@ -718,7 +772,26 @@ export async function POST(req: NextRequest) {
                     return;
                 }
 
-                enqueue(sseEvent("status", { message: "Saving…" }));
+                emitPlanUpdate("verify", "done");
+                emitPlanUpdate("save", "running");
+                emitStep("Saving…", "status");
+
+                for (const [fPath, fObj] of Object.entries(fullFiles)) {
+                    if (files[fPath] || fPath === "/src/App.jsx") {
+                        traceCollector.recordFile(
+                            fPath,
+                            fObj.code.split("\n").length,
+                            isFixRequest ? "repaired" : hasExistingWorkspaceFiles ? "edited" : "created"
+                        );
+                    }
+                }
+
+                const agentProcess = traceCollector.finalize({
+                    modelUsed: activeModel,
+                    thoughtsTokenCount: generationResult.usage?.thoughtsTokenCount,
+                    outputTokenCount: generationResult.usage?.responseTokenCount,
+                    reasoningText: generationResult.reasoningText,
+                });
 
                 const committed = await commitWorkspaceTurn({
                     workspaceId,
@@ -727,6 +800,7 @@ export async function POST(req: NextRequest) {
                     priorMessageCount,
                     authoritativeMessages,
                     assistantMessage,
+                    assistantAgentProcess: agentProcess,
                     newFileData,
                     title: finalTitle,
                     source: "generate",
@@ -741,10 +815,11 @@ export async function POST(req: NextRequest) {
                         version: committed.version,
                         snapshots: committed.snapshots,
                         assistantMessage,
+                        agentProcess,
                         fileData: newFileData,
                         creditsRemaining: committed.creditsRemaining,
                         meta: {
-                            durationMs: Date.now() - generationStartedAt,
+                            durationMs: agentProcess.durationMs,
                             modelUsed: activeModel,
                             thoughtsTokenCount: generationResult.usage?.thoughtsTokenCount,
                             outputTokenCount: generationResult.usage?.responseTokenCount,

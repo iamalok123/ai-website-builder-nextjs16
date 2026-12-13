@@ -20,6 +20,7 @@ import {
     Check,
 } from "lucide-react";
 import { ZephyreAuroraOrb } from "@/components/OrbitalRingLoader";
+import { AgentProcessCard } from "@/components/ai-elements/agent-process-card";
 import { isDiagnosticPrompt } from "@/lib/error-fixer";
 import { cn } from "@/lib/utils";
 import ReactMarkdown from "react-markdown";
@@ -29,11 +30,16 @@ import {
     DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuLabel,
-    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { PricingModal } from "@/components/PricingModal";
-import type { Message, StatusStep, AttachedFile } from "@/types/workspace";
+import type {
+    AgentPlanData,
+    AgentRunMode,
+    Message,
+    StatusStep,
+    AttachedFile,
+} from "@/types/workspace";
 import {
     processFileAttachment,
     validateAttachment,
@@ -211,6 +217,9 @@ interface ChatPanelProps {
     isGenerating: boolean;
     isImproving: boolean;
     statusLog: StatusStep[];
+    livePlan?: AgentPlanData | null;
+    liveReasoning?: string;
+    liveRunMode?: AgentRunMode;
     credits: number;
     initialPrompt: string | null;
     onGenerate: (
@@ -243,17 +252,14 @@ interface ResearchSourceItem {
     url: string;
 }
 
-interface ResearchPlanPendingState {
-    interactionId: string;
-    topic: string;
-    planText: string;
-}
-
 export function ChatPanel({
     messages,
     isGenerating,
     isImproving,
     statusLog,
+    livePlan = null,
+    liveReasoning = "",
+    liveRunMode = "generate",
     credits,
     initialPrompt,
     onGenerate,
@@ -278,14 +284,8 @@ export function ChatPanel({
     const [webSearchEnabled, setWebSearchEnabled] = useState(false);
     const [isResearching, setIsResearching] = useState(false);
     const [researchDepth, setResearchDepth] = useState<"standard" | "max">("standard");
-    const [collaborativePlanMode, setCollaborativePlanMode] = useState(false);
-    const [followUpFromPrior, setFollowUpFromPrior] = useState(true);
-    const [lastResearchInteractionId, setLastResearchInteractionId] = useState<string | null>(null);
     const [researchProgress, setResearchProgress] = useState<ResearchProgressState | null>(null);
     const [researchSources, setResearchSources] = useState<ResearchSourceItem[]>([]);
-    const [researchPlanPending, setResearchPlanPending] = useState<ResearchPlanPendingState | null>(null);
-    const [planFeedback, setPlanFeedback] = useState("");
-    const researchInteractionIdRef = useRef<string | null>(null);
     const researchCancelledRef = useRef(false);
     const researchAbortRef = useRef<AbortController | null>(null);
 
@@ -376,23 +376,13 @@ export function ChatPanel({
             researchCancelledRef.current = true;
             researchAbortRef.current?.abort();
             researchAbortRef.current = null;
-            const activeId = researchInteractionIdRef.current;
-            researchInteractionIdRef.current = null;
-            if (activeId) {
-                fetch(
-                    `/api/research?id=${encodeURIComponent(activeId)}&userId=${encodeURIComponent(userId)}`,
-                    { method: "DELETE", keepalive: true }
-                ).catch(() => {});
-            }
         };
-    }, [userId]);
+    }, []);
 
     const executeDeepResearchRequest = async (opts: {
         rawTopic: string;
         displayTopic?: string;
         depth: "standard" | "max";
-        collaborativePlanning: boolean;
-        previousInteractionId?: string;
     }) => {
         const cleanTopic = opts.rawTopic.split("\n\n=== Research Brief ===")[0].trim();
         const preservedTopic = (opts.displayTopic || cleanTopic).trim();
@@ -402,21 +392,15 @@ export function ChatPanel({
         researchAbortRef.current?.abort();
         const researchController = new AbortController();
         researchAbortRef.current = researchController;
-        setResearchPlanPending(null);
         setIsResearching(true);
         setResearchProgress({
-            latestThought: opts.previousInteractionId
-                ? opts.collaborativePlanning
-                    ? "Continuing prior research…"
-                    : "Executing approved research plan…"
-                : opts.collaborativePlanning
-                    ? "Drafting structured research plan…"
-                    : opts.depth === "max"
-                        ? "Launching exhaustive multi-source investigation…"
-                        : "Starting multi-source research…",
-            searchQueries: [],
+            latestThought:
+                opts.depth === "max"
+                    ? "Running deep Tavily web search & page extraction…"
+                    : "Searching live web sources via Tavily…",
+            searchQueries: [cleanTopic.slice(0, 120)],
             fetchedUrls: [],
-            stepCount: 0,
+            stepCount: 1,
         });
 
         try {
@@ -429,20 +413,16 @@ export function ChatPanel({
                     workspaceId: workspaceId ?? undefined,
                     topic: cleanTopic,
                     depth: opts.depth,
-                    collaborativePlanning: opts.collaborativePlanning,
-                    ...(opts.previousInteractionId
-                        ? { previousInteractionId: opts.previousInteractionId }
-                        : {}),
-                    ...(!opts.previousInteractionId && pendingFiles.length > 0
+                    ...(pendingFiles.length > 0
                         ? { attachedFiles: pendingFiles.slice(0, 5) }
                         : {}),
                     ...(workspaceFilePaths && workspaceFilePaths.length > 0
                         ? {
-                            workspaceContext: {
-                                title: appTitle ?? undefined,
-                                filePaths: workspaceFilePaths,
-                            },
-                        }
+                              workspaceContext: {
+                                  title: appTitle ?? undefined,
+                                  filePaths: workspaceFilePaths,
+                              },
+                          }
                         : {}),
                 }),
             });
@@ -451,92 +431,32 @@ export function ChatPanel({
                 toast.error(err?.message || "Research request failed");
                 return;
             }
-            let current = (await startRes.json()) as {
-                interactionId?: string | null;
+            const current = (await startRes.json()) as {
                 status?: string;
                 brief?: string | null;
                 progress?: ResearchProgressState;
                 sources?: ResearchSourceItem[];
-                visualizationsCount?: number;
                 errorMessage?: string;
             };
-            researchInteractionIdRef.current = current.interactionId ?? null;
-            if (current.interactionId) {
-                setLastResearchInteractionId(current.interactionId);
-            }
             if (current.progress) {
                 setResearchProgress(current.progress);
             }
 
-            let pollErrors = 0;
-            let pollCount = 0;
-            while (
-                !researchCancelledRef.current &&
-                !researchController.signal.aborted &&
-                current.interactionId &&
-                pollCount < 180 &&
-                (current.status === "in_progress" ||
-                    (!opts.collaborativePlanning && current.status === "requires_action"))
-            ) {
-                pollCount++;
-                await new Promise<void>((resolve) => {
-                    const timer = setTimeout(resolve, 2500);
-                    researchController.signal.addEventListener(
-                        "abort",
-                        () => {
-                            clearTimeout(timer);
-                            resolve();
-                        },
-                        { once: true }
-                    );
-                });
-                if (researchCancelledRef.current || researchController.signal.aborted) return;
-                const pollRes = await fetch(
-                    `/api/research?id=${encodeURIComponent(current.interactionId)}&userId=${encodeURIComponent(userId)}`,
-                    { cache: "no-store", signal: researchController.signal }
-                );
-                if (!pollRes.ok) {
-                    pollErrors++;
-                    if (pollErrors >= 3) break;
-                    continue;
-                }
-                pollErrors = 0;
-                current = await pollRes.json();
-                if (current.progress) {
-                    setResearchProgress(current.progress);
-                }
-            }
-
             if (researchCancelledRef.current) return;
-
-            if (
-                opts.collaborativePlanning &&
-                current.interactionId &&
-                (current.status === "requires_action" || current.status === "completed") &&
-                current.brief?.trim()
-            ) {
-                setResearchPlanPending({
-                    interactionId: current.interactionId,
-                    topic: cleanTopic,
-                    planText: current.brief.trim(),
-                });
-                toast.success("Research plan ready — review and approve to start full synthesis.");
-                return;
-            }
 
             if (current.status === "completed" && current.brief?.trim()) {
                 const nextSources = Array.isArray(current.sources) ? current.sources : [];
                 setResearchSources(nextSources);
-                setPlanFeedback("");
                 setInput(`${preservedTopic}\n\n=== Research Brief ===\n${current.brief.trim()}`);
                 toast.success(
-                    `Research brief added${nextSources.length > 0 ? ` (${nextSources.length} cited sources)` : ""
+                    `Research brief added${
+                        nextSources.length > 0 ? ` (${nextSources.length} cited sources)` : ""
                     } — review or press Enter to build.`
                 );
             } else {
                 toast.error(
                     current.errorMessage ||
-                    "Research did not complete cleanly. Try refining your topic."
+                        "Research did not complete cleanly. Try refining your topic."
                 );
             }
         } catch (err) {
@@ -547,7 +467,6 @@ export function ChatPanel({
             if (researchAbortRef.current === researchController) {
                 researchAbortRef.current = null;
             }
-            researchInteractionIdRef.current = null;
             setIsResearching(false);
             setResearchProgress(null);
         }
@@ -558,16 +477,8 @@ export function ChatPanel({
             researchCancelledRef.current = true;
             researchAbortRef.current?.abort();
             researchAbortRef.current = null;
-            const activeId = researchInteractionIdRef.current;
-            researchInteractionIdRef.current = null;
             setIsResearching(false);
             setResearchProgress(null);
-            if (activeId) {
-                fetch(
-                    `/api/research?id=${encodeURIComponent(activeId)}&userId=${encodeURIComponent(userId)}`,
-                    { method: "DELETE" }
-                ).catch(() => { });
-            }
             return;
         }
 
@@ -577,26 +488,6 @@ export function ChatPanel({
         await executeDeepResearchRequest({
             rawTopic: topic,
             depth: researchDepth,
-            collaborativePlanning: collaborativePlanMode,
-            previousInteractionId:
-                followUpFromPrior && lastResearchInteractionId && !collaborativePlanMode
-                    ? lastResearchInteractionId
-                    : undefined,
-        });
-    };
-
-    const handleApproveResearchPlan = async () => {
-        if (!researchPlanPending || isResearching) return;
-        const refinement = planFeedback.trim();
-        const approvalPrompt = refinement
-            ? `Proceed with the research plan, incorporating this refinement: ${refinement}`
-            : `Proceed and execute the full research plan for: ${researchPlanPending.topic}`;
-        await executeDeepResearchRequest({
-            rawTopic: approvalPrompt,
-            displayTopic: researchPlanPending.topic,
-            depth: researchDepth,
-            collaborativePlanning: false,
-            previousInteractionId: researchPlanPending.interactionId,
         });
     };
 
@@ -812,35 +703,36 @@ export function ChatPanel({
                                                 height={28}
                                                 className="mt-0.5 h-7 w-7 sm:h-7.5 sm:w-7.5 shrink-0 rounded-md"
                                             />
-                                            <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-white/5 px-4 py-3 sm:px-4 sm:py-3">
-                                                {isLiveStream && !msg.content ? (
-                                                    // Empty placeholder — show Zephyre thinking indicator
-                                                    <div className="flex items-center gap-2.5">
-                                                        <ZephyreAuroraOrb size={16} />
-                                                        <span className="text-[13px] sm:text-sm text-white/75 animate-pulse">
-                                                            Zephyre is thinking…
-                                                        </span>
-                                                    </div>
-                                                ) : isLiveStream && msg.content ? (
-                                                    // Streaming thinking text — show raw (not markdown)
-                                                    // with a blinking cursor at the end
-                                                    <div>
-                                                        <div className="mb-2 flex items-center gap-2">
-                                                            <ZephyreAuroraOrb size={15} />
-                                                            <span className="text-[11px] sm:text-xs font-medium uppercase tracking-wider text-white/65">
-                                                                Agent reasoning
-                                                            </span>
-                                                        </div>
-                                                        <p className="text-[13px] sm:text-sm leading-relaxed text-white/60 wrap-break-word whitespace-pre-wrap">
-                                                            {msg.content}
-                                                            <span className="ml-0.5 inline-block h-3.5 w-0.5 animate-[blink_1s_ease-in-out_infinite] bg-white/70 align-middle" />
-                                                        </p>
+                                            <div className="min-w-0 flex-1 space-y-2.5 rounded-2xl rounded-tl-sm bg-white/5 px-4 py-3 sm:px-4 sm:py-3">
+                                                {isLiveStream ? (
+                                                    <div className="space-y-2.5">
+                                                        <AgentProcessCard
+                                                            isStreaming
+                                                            processData={{
+                                                                mode: "improve",
+                                                                ...(livePlan ? { plan: livePlan } : {}),
+                                                                steps: statusLog,
+                                                                ...(liveReasoning ? { reasoningText: liveReasoning } : {}),
+                                                            }}
+                                                        />
+                                                        {msg.content ? (
+                                                            <p className="text-[13px] sm:text-sm leading-relaxed text-white/60 wrap-break-word whitespace-pre-wrap">
+                                                                {msg.content}
+                                                                <span className="ml-0.5 inline-block h-3.5 w-0.5 animate-[blink_1s_ease-in-out_infinite] bg-white/70 align-middle" />
+                                                            </p>
+                                                        ) : null}
                                                     </div>
                                                 ) : (
-                                                    // Normal completed assistant message
-                                                    <div className="prose prose-sm prose-invert max-w-none wrap-break-word text-[14px] sm:text-[15px] leading-relaxed text-white/95 [&_code]:rounded [&_code]:bg-white/10 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-white [&_code]:text-[13px] [&_code]:break-all [&_li]:my-1 [&_p]:my-1.5 [&_pre]:overflow-x-auto! [&_pre]:whitespace-pre-wrap! [&_ul]:my-1.5">
-                                                        <ReactMarkdown>{msg.content}</ReactMarkdown>
-                                                    </div>
+                                                    <>
+                                                        {msg.agentProcess ? (
+                                                            <AgentProcessCard
+                                                                processData={msg.agentProcess}
+                                                            />
+                                                        ) : null}
+                                                        <div className="prose prose-sm prose-invert max-w-none wrap-break-word text-[14px] sm:text-[15px] leading-relaxed text-white/95 [&_code]:rounded [&_code]:bg-white/10 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-white [&_code]:text-[13px] [&_code]:break-all [&_li]:my-1 [&_p]:my-1.5 [&_pre]:overflow-x-auto! [&_pre]:whitespace-pre-wrap! [&_ul]:my-1.5">
+                                                            <ReactMarkdown>{msg.content}</ReactMarkdown>
+                                                        </div>
+                                                    </>
                                                 )}
                                             </div>
                                         </div>
@@ -849,7 +741,7 @@ export function ChatPanel({
                         );
                     })}
 
-                    {/* Live status steps — Codex / Claude Code / Gemini style agent trace */}
+                    {/* Live Plan & Chain of Thought — shown during /api/gen-ai-code runs */}
                     {isGenerating && (
                         <div className="flex items-start gap-2.5">
                             <Image
@@ -859,108 +751,16 @@ export function ChatPanel({
                                 height={28}
                                 className="mt-0.5 h-7 w-7 sm:h-7.5 sm:w-7.5 shrink-0 rounded-md"
                             />
-                            <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-white/5 px-4 py-3.5 sm:px-4 sm:py-3.5">
-                                <div className="space-y-2.5">
-                                    {statusLog.map((step, i) => (
-                                        <div key={i} className="space-y-1.5">
-                                            <div className="flex items-center gap-2.5">
-                                                <div className="flex h-4 w-4 shrink-0 items-center justify-center">
-                                                    {step.status === "running" ? (
-                                                        <ZephyreAuroraOrb size={14} />
-                                                    ) : (
-                                                        <svg
-                                                            className="h-3.5 w-3.5 text-white/30"
-                                                            viewBox="0 0 12 12"
-                                                            fill="none"
-                                                        >
-                                                            <path
-                                                                d="M2 6l3 3 5-5"
-                                                                stroke="currentColor"
-                                                                strokeWidth="1.5"
-                                                                strokeLinecap="round"
-                                                                strokeLinejoin="round"
-                                                            />
-                                                        </svg>
-                                                    )}
-                                                </div>
-                                                <span
-                                                    className={cn(
-                                                        "text-[13px] sm:text-sm transition-colors duration-300 truncate",
-                                                        step.status === "running"
-                                                            ? "text-white/90 font-medium"
-                                                            : "text-white/40"
-                                                    )}
-                                                >
-                                                    {step.label}
-                                                </span>
-                                                {step.kind === "file" && step.meta?.lineCount ? (
-                                                    <span className="ml-auto shrink-0 rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-white/50">
-                                                        {step.meta.lineCount}L
-                                                    </span>
-                                                ) : null}
-                                            </div>
-
-                                            {/* Live Design Architecture Swatches */}
-                                            {step.meta?.design && (
-                                                <div className="ml-6.5 flex flex-wrap items-center gap-2 text-[11px] text-white/55">
-                                                    <span className="inline-flex items-center gap-1">
-                                                        {step.meta.design.palette.map((hex, idx) => (
-                                                            <span
-                                                                key={idx}
-                                                                className="h-2.5 w-2.5 rounded-full border border-white/20"
-                                                                style={{ backgroundColor: hex }}
-                                                                title={hex}
-                                                            />
-                                                        ))}
-                                                    </span>
-                                                    <span className="truncate">
-                                                        {step.meta.design.fonts.join(" + ")}
-                                                    </span>
-                                                </div>
-                                            )}
-
-                                            {/* Live Tavily Search Queries & Fetched Sources */}
-                                            {((step.meta?.queries?.length ?? 0) > 0 ||
-                                                (step.meta?.sources?.length ?? 0) > 0) && (
-                                                <div className="ml-6.5 flex flex-wrap gap-1">
-                                                    {step.meta?.queries?.map((q, qIdx) => (
-                                                        <span
-                                                            key={qIdx}
-                                                            className="inline-flex items-center rounded bg-white/8 px-1.5 py-0.5 text-[10.5px] text-white/65 truncate max-w-52"
-                                                        >
-                                                            Search: {q}
-                                                        </span>
-                                                    ))}
-                                                    {step.meta?.sources?.slice(0, 4).map((src, sIdx) => (
-                                                        <a
-                                                            key={sIdx}
-                                                            href={src.url}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            className="inline-flex items-center gap-1 rounded bg-white/8 px-1.5 py-0.5 text-[10.5px] text-orange-300/85 hover:text-orange-200 truncate max-w-44"
-                                                        >
-                                                            {src.title || src.url}
-                                                        </a>
-                                                    ))}
-                                                </div>
-                                            )}
-
-                                            {/* Live Collapsible Thinking Reasoning */}
-                                            {step.meta?.detail && (
-                                                <p
-                                                    className={cn(
-                                                        "ml-6.5 text-[11.5px] leading-relaxed text-white/50 wrap-break-word whitespace-pre-wrap",
-                                                        step.status === "running"
-                                                            ? "line-clamp-3"
-                                                            : "line-clamp-1 opacity-70"
-                                                    )}
-                                                >
-                                                    {step.meta.detail}
-                                                </p>
-                                            )}
-                                        </div>
-                                    ))}
-                                </div>
+                            <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-white/5 px-3.5 py-3 sm:px-4 sm:py-3.5">
+                                <AgentProcessCard
+                                    isStreaming
+                                    processData={{
+                                        mode: liveRunMode,
+                                        ...(livePlan ? { plan: livePlan } : {}),
+                                        steps: statusLog,
+                                        ...(liveReasoning ? { reasoningText: liveReasoning } : {}),
+                                    }}
+                                />
                             </div>
                         </div>
                     )}
@@ -1089,45 +889,6 @@ export function ChatPanel({
                     </div>
                 )}
 
-                {/* Collaborative Planning Review Card */}
-                {researchPlanPending && !isResearching && (
-                    <div className="mb-2.5 rounded-xl border border-amber-500/30 bg-[#14120e] p-3 text-xs space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-amber-200">
-                                Review Research Plan
-                            </span>
-                            <button
-                                type="button"
-                                onClick={() => setResearchPlanPending(null)}
-                                className="text-white/45 hover:text-white cursor-pointer"
-                                title="Dismiss plan"
-                            >
-                                <X className="h-3.5 w-3.5" />
-                            </button>
-                        </div>
-                        <div className="prose prose-xs prose-invert max-h-36 overflow-y-auto text-[11.5px] leading-relaxed text-white/80 pr-1">
-                            <ReactMarkdown>{researchPlanPending.planText}</ReactMarkdown>
-                        </div>
-                        <div className="flex items-center gap-1.5 pt-1">
-                            <input
-                                type="text"
-                                value={planFeedback}
-                                onChange={(e) => setPlanFeedback(e.target.value)}
-                                placeholder="Optional adjustment (or click Approve)…"
-                                className="flex-1 min-w-0 rounded-lg border border-white/10 bg-black/40 px-2.5 py-1.5 text-[11px] text-white placeholder:text-white/35 focus:outline-none focus:border-amber-500/40"
-                            />
-                            <Button
-                                type="button"
-                                size="sm"
-                                onClick={handleApproveResearchPlan}
-                                className="h-7 px-2.5 text-[11px] bg-amber-500 text-black hover:bg-amber-400 font-semibold shrink-0"
-                            >
-                                Approve &amp; Run
-                            </Button>
-                        </div>
-                    </div>
-                )}
-
                 {/* Grounded Research Citations Indicator */}
                 {researchSources.length > 0 && !isResearching && (
                     <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-white/4 px-2.5 py-1.5 text-[11px] text-white/65">
@@ -1213,8 +974,8 @@ export function ChatPanel({
                                         disabled={(!input.trim() && !isResearching) || isGenerating || isImproving || noCredits}
                                         title={
                                             isResearching
-                                                ? "Cancel background research"
-                                                : `Pro: ${researchDepth === "max" ? "Max exhaustive" : "Standard"} Deep Research${collaborativePlanMode ? " (Plan First)" : ""}`
+                                                ? "Cancel Tavily research"
+                                                : `Pro: ${researchDepth === "max" ? "Max deep extract" : "Standard fast search"} via Tavily`
                                         }
                                         className={cn(
                                             "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-l-lg text-xs font-medium transition-colors cursor-pointer border border-r-0 disabled:opacity-40 disabled:pointer-events-none",
@@ -1268,34 +1029,6 @@ export function ChatPanel({
                                                 <span>Max (Deep Extract)</span>
                                                 {researchDepth === "max" && <Check className="h-3.5 w-3.5 text-amber-400" />}
                                             </DropdownMenuItem>
-                                            <DropdownMenuSeparator className="bg-white/10" />
-                                            <DropdownMenuItem
-                                                onClick={() => setCollaborativePlanMode((prev) => !prev)}
-                                                className="text-xs flex items-center justify-between cursor-pointer"
-                                            >
-                                                <span>Plan First (Approve Scope)</span>
-                                                {collaborativePlanMode && <Check className="h-3.5 w-3.5 text-amber-400" />}
-                                            </DropdownMenuItem>
-                                            {lastResearchInteractionId && (
-                                                <>
-                                                    <DropdownMenuItem
-                                                        onClick={() => setFollowUpFromPrior((prev) => !prev)}
-                                                        className="text-xs flex items-center justify-between cursor-pointer"
-                                                    >
-                                                        <span>Continue Prior Session</span>
-                                                        {followUpFromPrior && <Check className="h-3.5 w-3.5 text-amber-400" />}
-                                                    </DropdownMenuItem>
-                                                    <DropdownMenuItem
-                                                        onClick={() => {
-                                                            setLastResearchInteractionId(null);
-                                                            toast.success("Started fresh research context.");
-                                                        }}
-                                                        className="text-xs text-white/60 cursor-pointer"
-                                                    >
-                                                        Reset Research Context
-                                                    </DropdownMenuItem>
-                                                </>
-                                            )}
                                         </DropdownMenuContent>
                                     </DropdownMenu>
                                 </div>

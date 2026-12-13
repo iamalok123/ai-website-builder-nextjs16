@@ -17,6 +17,9 @@ import { MIN_CREDITS_TO_GENERATE } from "@/lib/constants";
 import { toast } from "sonner";
 import type {
     AgentEventKind,
+    AgentPlanData,
+    AgentProcessData,
+    AgentRunMode,
     Message,
     FileData,
     StatusStep,
@@ -139,7 +142,32 @@ export function WorkspaceClient({
 
     const [isGenerating, setIsGenerating] = useState(false);
     const [statusLog, setStatusLog] = useState<StatusStep[]>([]);
+    const [livePlan, setLivePlan] = useState<AgentPlanData | null>(null);
+    const [liveReasoning, setLiveReasoning] = useState("");
+    const [liveRunMode, setLiveRunMode] = useState<AgentRunMode>("generate");
     const [isImproving, setIsImproving] = useState(false);
+
+    const statusLogRef = useRef<StatusStep[]>([]);
+    const livePlanRef = useRef<AgentPlanData | null>(null);
+    const liveReasoningRef = useRef("");
+    const updateStatusLog = useCallback(
+        (updater: React.SetStateAction<StatusStep[]>) => {
+            setStatusLog((prev) => {
+                const next = typeof updater === "function" ? updater(prev) : updater;
+                statusLogRef.current = next;
+                return next;
+            });
+        },
+        []
+    );
+    const updateLivePlan = useCallback((next: AgentPlanData | null) => {
+        livePlanRef.current = next;
+        setLivePlan(next);
+    }, []);
+    const updateLiveReasoning = useCallback((next: string) => {
+        liveReasoningRef.current = next;
+        setLiveReasoning(next);
+    }, []);
     const [mobileView, setMobileView] = useState<"chat" | "preview">("chat");
     const [isChatOpen, setIsChatOpen] = useState(true);
     const [selectedTarget, setSelectedTarget] = useState<string | null>(null);
@@ -201,74 +229,80 @@ export function WorkspaceClient({
 
 
 
-    const pushStep = (label: string, kind?: AgentEventKind, meta?: StatusStepMeta) => {
-        setStatusLog((prev) => {
-            const last = prev[prev.length - 1];
-            if (last && last.label === label && last.status === "running") {
-                if (!meta && !kind) return prev;
+    const pushStep = useCallback(
+        (label: string, kind?: AgentEventKind, meta?: StatusStepMeta) => {
+            updateStatusLog((prev) => {
+                const last = prev[prev.length - 1];
+                if (last && last.label === label && last.status === "running") {
+                    if (!meta && !kind) return prev;
+                    return prev.map((s, i) =>
+                        i === prev.length - 1
+                            ? {
+                                  ...s,
+                                  ...(kind ? { kind } : {}),
+                                  ...(meta ? { meta: { ...s.meta, ...meta } } : {}),
+                              }
+                            : s
+                    );
+                }
+                return [
+                    ...prev.map((s, i) =>
+                        i === prev.length - 1 ? { ...s, status: "done" as const } : s
+                    ),
+                    {
+                        label,
+                        status: "running" as const,
+                        ...(kind ? { kind } : {}),
+                        ...(meta ? { meta } : {}),
+                    },
+                ];
+            });
+        },
+        [updateStatusLog]
+    );
+
+    const appendThoughtDetail = useCallback(
+        (heading: string | null, text: string) => {
+            const cleanText = text.trim();
+            if (!cleanText) return;
+            updateLiveReasoning(cleanText);
+            updateStatusLog((prev) => {
+                if (prev.length === 0) return prev;
+                const lastIdx = prev.length - 1;
+                const last = prev[lastIdx];
+                if (last.status !== "running") return prev;
+                if (heading && last.label !== heading && last.kind === "thought") {
+                    return [
+                        ...prev.map((s, i) => (i === lastIdx ? { ...s, status: "done" as const } : s)),
+                        {
+                            label: heading,
+                            status: "running" as const,
+                            kind: "thought" as const,
+                            meta: { detail: cleanText },
+                        },
+                    ];
+                }
                 return prev.map((s, i) =>
-                    i === prev.length - 1
+                    i === lastIdx
                         ? {
                               ...s,
-                              ...(kind ? { kind } : {}),
-                              ...(meta ? { meta: { ...s.meta, ...meta } } : {}),
+                              kind: s.kind ?? "thought",
+                              meta: { ...s.meta, detail: cleanText },
                           }
                         : s
                 );
-            }
-            return [
-                ...prev.map((s, i) =>
-                    i === prev.length - 1 ? { ...s, status: "done" as const } : s
-                ),
-                {
-                    label,
-                    status: "running" as const,
-                    ...(kind ? { kind } : {}),
-                    ...(meta ? { meta } : {}),
-                },
-            ];
-        });
-    };
+            });
+        },
+        [updateLiveReasoning, updateStatusLog]
+    );
 
-    const appendThoughtDetail = (heading: string | null, text: string) => {
-        const cleanText = text.trim();
-        if (!cleanText) return;
-        setStatusLog((prev) => {
-            if (prev.length === 0) return prev;
-            const lastIdx = prev.length - 1;
-            const last = prev[lastIdx];
-            if (last.status !== "running") return prev;
-            if (heading && last.label !== heading && last.kind === "thought") {
-                return [
-                    ...prev.map((s, i) => (i === lastIdx ? { ...s, status: "done" as const } : s)),
-                    {
-                        label: heading,
-                        status: "running" as const,
-                        kind: "thought" as const,
-                        meta: { detail: cleanText },
-                    },
-                ];
-            }
-            return prev.map((s, i) =>
-                i === lastIdx
-                    ? {
-                          ...s,
-                          kind: s.kind ?? "thought",
-                          meta: { ...s.meta, detail: cleanText },
-                      }
-                    : s
-            );
-        });
-    };
-
-
-    const completeSteps = () => {
-        setStatusLog((prev) =>
+    const completeSteps = useCallback(() => {
+        updateStatusLog((prev) =>
             prev.map((s, i) =>
                 i === prev.length - 1 ? { ...s, status: "done" as const } : s
             )
         );
-    };
+    }, [updateStatusLog]);
 
     const handleGenerate = useCallback(
         async (
@@ -301,7 +335,15 @@ export function WorkspaceClient({
 
             setMessages((prev) => [...prev, userMessage]);
             setIsGenerating(true);
-            setStatusLog([{ label: "Thinking…", status: "running" }]);
+            const runMode: AgentRunMode = prompt.startsWith("🚨")
+                ? "fix"
+                : preGenerateFileData?.files && Object.keys(preGenerateFileData.files).length > 0
+                  ? "followup"
+                  : "generate";
+            setLiveRunMode(runMode);
+            updateLivePlan(null);
+            updateLiveReasoning("");
+            updateStatusLog([{ label: "Thinking…", status: "running", kind: "thought" }]);
             beginRun(preGenerateFileData);
 
             // Flush any pending manual editor changes so Postgres stays authoritative before generating
@@ -405,7 +447,9 @@ export function WorkspaceClient({
                                 continue; // skip malformed SSE lines
                             }
 
-                            if (event.type === "status") {
+                            if (event.type === "plan" && event.plan) {
+                                updateLivePlan(event.plan as AgentPlanData);
+                            } else if (event.type === "status") {
                                 // Gemini thought label / structured agent step
                                 pushStep(event.message, event.kind, event.meta);
                             } else if (
@@ -445,10 +489,29 @@ export function WorkspaceClient({
                                     })
                                 );
                                 setMobileView("preview");
+                                const fallbackProcess: AgentProcessData | undefined =
+                                    event.agentProcess ||
+                                    (statusLogRef.current.length > 0
+                                        ? {
+                                              mode: runMode,
+                                              ...(livePlanRef.current ? { plan: livePlanRef.current } : {}),
+                                              steps: statusLogRef.current.map((s) => ({
+                                                  ...s,
+                                                  status: "done" as const,
+                                              })),
+                                              ...(liveReasoningRef.current
+                                                  ? { reasoningText: liveReasoningRef.current }
+                                                  : {}),
+                                          }
+                                        : undefined);
                                 setMessages((prev) =>
                                     sanitizeMessagesForPersistence([
                                         ...prev,
-                                        { role: "assistant", content: event.assistantMessage },
+                                        {
+                                            role: "assistant",
+                                            content: event.assistantMessage,
+                                            ...(fallbackProcess ? { agentProcess: fallbackProcess } : {}),
+                                        },
                                     ])
                                 );
                                 window.history.replaceState(
@@ -522,14 +585,19 @@ export function WorkspaceClient({
             } finally {
                 generateAbortRef.current = null;
                 setIsGenerating(false);
-                setStatusLog([]);
+                updateStatusLog([]);
+                updateLivePlan(null);
+                updateLiveReasoning("");
             }
         },
-        [beginRun, cancelRun, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, snapToAuthoritative, userId]
+        [appendThoughtDetail, beginRun, cancelRun, completeSteps, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, pushStep, snapToAuthoritative, updateLivePlan, updateLiveReasoning, updateStatusLog, userId]
     );
 
     const handleImprove = useCallback(
-        async (userRequest: string, options?: { displayContent?: string }) => {
+        async (
+            userRequest: string,
+            options?: { displayContent?: string; useWebSearch?: boolean }
+        ) => {
             if (isGenerating || isImproving) return;
             if (credits < MIN_CREDITS_TO_GENERATE) {
                 toast.error("You're out of credits. Upgrade your plan to use Improve.");
@@ -542,6 +610,10 @@ export function WorkspaceClient({
             if (!currentFileData) return;
 
             setIsImproving(true);
+            setLiveRunMode("improve");
+            updateLivePlan(null);
+            updateLiveReasoning("");
+            updateStatusLog([{ label: "Zephyre agent starting…", status: "running", kind: "thought" }]);
             beginRun(currentFileData);
 
             const cleanDisplay = options?.displayContent?.trim();
@@ -584,6 +656,9 @@ export function WorkspaceClient({
                         requestId,
                         userRequest,
                         ...(cleanDisplay ? { displayContent: cleanDisplay } : {}),
+                        ...(typeof options?.useWebSearch === "boolean"
+                            ? { useWebSearch: options.useWebSearch }
+                            : {}),
                     }),
                 });
 
@@ -646,8 +721,20 @@ export function WorkspaceClient({
                                 continue; // skip malformed SSE lines
                             }
 
-                            if (event.type === "thinking") {
-                                // Stream agent reasoning into the placeholder assistant message
+                            if (event.type === "plan" && event.plan) {
+                                updateLivePlan(event.plan as AgentPlanData);
+                            } else if (event.type === "status") {
+                                pushStep(event.message, event.kind, event.meta);
+                            } else if (
+                                event.type === "thought" &&
+                                typeof event.text === "string"
+                            ) {
+                                appendThoughtDetail(
+                                    typeof event.heading === "string" ? event.heading : null,
+                                    event.text
+                                );
+                            } else if (event.type === "thinking") {
+                                // Live reasoning/tool status text from improve agent
                                 accumulatedThinking += event.text;
                                 setMessages((prev) => {
                                     const updated = [...prev];
@@ -664,7 +751,13 @@ export function WorkspaceClient({
                             ) {
                                 // Stream directly into visual Explorer + Editor while keeping authoritative state isolated
                                 enqueueStreamedFile(event.path, event.code);
+                                pushStep(`Editing ${event.path}`, "file", {
+                                    filePath: event.path,
+                                    lineCount: event.code.split("\n").length,
+                                    ...(typeof event.reason === "string" ? { detail: event.reason } : {}),
+                                });
                             } else if (event.type === "done") {
+                                completeSteps();
                                 // Finalize authoritative files for E2B/ZIP/DB while animation converges cleanly
                                 isManualEditRef.current = false;
                                 finalizeAuthoritative(event.fileData);
@@ -680,14 +773,30 @@ export function WorkspaceClient({
                                         detail: { credits: event.creditsRemaining, plan: planRef.current },
                                     })
                                 );
-                                // Replace thinking text with clean summary
+                                const persistedProcess: AgentProcessData | undefined =
+                                    event.agentProcess ||
+                                    (statusLogRef.current.length > 0
+                                        ? {
+                                              mode: "improve",
+                                              ...(livePlanRef.current ? { plan: livePlanRef.current } : {}),
+                                              steps: statusLogRef.current.map((s) => ({
+                                                  ...s,
+                                                  status: "done" as const,
+                                              })),
+                                              ...(liveReasoningRef.current
+                                                  ? { reasoningText: liveReasoningRef.current }
+                                                  : {}),
+                                          }
+                                        : undefined);
+                                // Replace streaming placeholder with final summary + persisted trace
                                 setMessages((prev) => {
                                     const updated = [...prev];
                                     updated[updated.length - 1] = {
                                         role: "assistant",
                                         content: event.summary,
+                                        ...(persistedProcess ? { agentProcess: persistedProcess } : {}),
                                     };
-                                    return updated;
+                                    return sanitizeMessagesForPersistence(updated);
                                 });
                             } else if (event.type === "error") {
                                 toast.error(event.message);
@@ -749,9 +858,12 @@ export function WorkspaceClient({
             } finally {
                 improveAbortRef.current = null;
                 setIsImproving(false);
+                updateStatusLog([]);
+                updateLivePlan(null);
+                updateLiveReasoning("");
             }
         },
-        [beginRun, cancelRun, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, snapToAuthoritative, userId]
+        [appendThoughtDetail, beginRun, cancelRun, completeSteps, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, pushStep, snapToAuthoritative, updateLivePlan, updateLiveReasoning, updateStatusLog, userId]
     );
 
     // Cancel whichever stream is currently in-flight
@@ -842,6 +954,9 @@ export function WorkspaceClient({
                         isGenerating={isGenerating}
                         isImproving={isImproving}
                         statusLog={statusLog}
+                        livePlan={livePlan}
+                        liveReasoning={liveReasoning}
+                        liveRunMode={liveRunMode}
                         credits={credits}
                         initialPrompt={initialPrompt}
                         onGenerate={handleGenerate}

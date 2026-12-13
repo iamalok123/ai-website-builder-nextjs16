@@ -11,12 +11,47 @@ export interface AttachedFile {
     base64?: string;
 }
 
+export type AgentRunMode = "generate" | "followup" | "improve" | "fix" | "research";
+
+export interface AgentPlanStep {
+    id: string;
+    title: string;
+    status: "pending" | "running" | "done" | "error";
+}
+
+export interface AgentPlanData {
+    title: string;
+    description?: string;
+    steps: AgentPlanStep[];
+}
+
+export interface AgentFileTouch {
+    path: string;
+    lineCount?: number;
+    action?: "created" | "edited" | "repaired";
+}
+
+export interface AgentProcessData {
+    mode: AgentRunMode;
+    plan?: AgentPlanData;
+    steps: StatusStep[];
+    reasoningText?: string;
+    searchQueries?: string[];
+    sources?: Array<{ title?: string; url: string; favicon?: string }>;
+    filesTouched?: AgentFileTouch[];
+    durationMs?: number;
+    modelUsed?: string;
+    thoughtsTokenCount?: number;
+    outputTokenCount?: number;
+}
+
 export interface Message {
     role: MessageRole;
     content: string;
     displayContent?: string;
     imageUrl?: string;
     attachedFiles?: AttachedFile[];
+    agentProcess?: AgentProcessData;
 }
 
 // Files + Dependencies always travel together in one unit

@@ -30,6 +30,7 @@ import {
     validateAndSyncPackageJsonDeps,
     verifyAndSelfHealWorkspaceFiles,
 } from "@/lib/generation-pipeline";
+import { AgentTraceCollector, createInitialAgentPlan } from "@/lib/agent-trace";
 import { healBrokenUnsplashUrls } from "@/lib/media-resolver";
 import { isTavilyConfigured, runTavilyResearchBundle } from "@/lib/tavily";
 
@@ -198,39 +199,87 @@ export async function POST(request: NextRequest) {
             }, 2500);
 
             let creditCommitted = false;
+            const improveStartedAt = Date.now();
 
             try {
                 const promptUrls = extractSafePromptUrls(userRequest);
+                const hasWebResearch = Boolean((useWebSearch || promptUrls.length > 0) && isTavilyConfigured());
+                const traceCollector = new AgentTraceCollector(
+                    "improve",
+                    createInitialAgentPlan({ mode: "improve", hasWebResearch }),
+                    improveStartedAt
+                );
+                enqueue(sseEvent("plan", { plan: traceCollector.getPlan() }));
+
+                const emitStep = (
+                    message: string,
+                    kind?: "thought" | "search" | "read_url" | "file" | "verify" | "repair" | "status",
+                    meta?: Record<string, unknown>
+                ) => {
+                    traceCollector.pushStep(message, kind, meta as never);
+                    enqueue(sseEvent("status", { message, kind, ...(meta ? { meta } : {}) }));
+                };
+                const emitPlanUpdate = (
+                    stepId: string,
+                    status: "pending" | "running" | "done" | "error",
+                    description?: string
+                ) => {
+                    const updatedPlan = traceCollector.advancePlan(stepId, status, description);
+                    enqueue(sseEvent("plan", { plan: updatedPlan }));
+                };
+
                 let groundingNotes: string | undefined;
 
                 // Optional fast grounding step via Tavily when user enables Web Search or pastes URLs
                 if ((useWebSearch || promptUrls.length > 0) && isTavilyConfigured()) {
-                    enqueue(
-                        sseEvent("status", {
-                            message:
-                                promptUrls.length > 0
-                                    ? "Reading referenced URLs via Tavily…"
-                                    : "Searching live web context via Tavily…",
-                        })
+                    const cleanQuery = userRequest
+                        .replace(/https?:\/\/\S+/g, "")
+                        .trim()
+                        .slice(0, 400);
+                    const searchQueries = useWebSearch && cleanQuery ? [cleanQuery] : [];
+                    emitStep(
+                        promptUrls.length > 0 && searchQueries.length > 0
+                            ? "Searching web & reading URLs via Tavily…"
+                            : promptUrls.length > 0
+                            ? "Reading referenced URLs via Tavily…"
+                            : "Searching live web context via Tavily…",
+                        promptUrls.length > 0 && searchQueries.length === 0 ? "read_url" : "search",
+                        {
+                            ...(searchQueries.length > 0 ? { queries: searchQueries } : {}),
+                            ...(promptUrls.length > 0
+                                ? { sources: promptUrls.map((url) => ({ url })) }
+                                : {}),
+                        }
                     );
                     try {
-                        const cleanQuery = userRequest
-                            .replace(/https?:\/\/\S+/g, "")
-                            .trim()
-                            .slice(0, 400);
                         const tavilyRes = await runTavilyResearchBundle({
-                            queries: useWebSearch && cleanQuery ? [cleanQuery] : [],
+                            queries: searchQueries,
                             urls: promptUrls,
                             depth: "standard",
                             intentQuery: cleanQuery || userRequest.slice(0, 300),
                             signal: request.signal,
                         });
+                        if (tavilyRes.sources.length > 0) {
+                            emitStep(
+                                `Read ${tavilyRes.sources.length} verified source${tavilyRes.sources.length === 1 ? "" : "s"}`,
+                                "read_url",
+                                {
+                                    sources: tavilyRes.sources.slice(0, 6).map((s) => ({
+                                        title: s.title,
+                                        url: s.url,
+                                        favicon: s.favicon,
+                                    })),
+                                }
+                            );
+                        }
                         if (tavilyRes.evidenceContext.trim()) {
                             groundingNotes = tavilyRes.evidenceContext.trim().slice(0, 4000);
                         }
                     } catch (groundErr) {
                         console.warn("[improve] Optional Tavily web/URL grounding failed:", groundErr);
                     }
+                    emitPlanUpdate("search", "done");
+                    emitPlanUpdate("inspect", "running");
                 }
 
                 const workspaceStack = detectWorkspaceStack(fileData.files);
@@ -248,8 +297,31 @@ export async function POST(request: NextRequest) {
                     initialPrompt,
                     files: fileData.files,
                     onThinkingText: (text) => enqueue(sseEvent("thinking", { text })),
-                    onStatus: (message) => enqueue(sseEvent("status", { message })),
+                    onThoughtDelta: (heading, text) => {
+                        traceCollector.setReasoning(text, heading);
+                        enqueue(sseEvent("thought", { heading, text }));
+                    },
+                    onToolAction: (action) => {
+                        if (action.tool === "read_file" && action.target) {
+                            emitStep(`Inspecting ${action.target}`, "status");
+                        } else if (action.tool === "search_files" && action.target) {
+                            emitStep(`Searched code for "${action.target}"`, "status");
+                        } else if (action.tool === "patch_file" || action.tool === "update_file") {
+                            emitPlanUpdate("inspect", "done");
+                            emitPlanUpdate("patch", "running");
+                            if (action.target) {
+                                emitStep(`Editing ${action.target}`, "file", {
+                                    filePath: action.target,
+                                    ...(action.reason ? { detail: action.reason } : {}),
+                                });
+                            }
+                        } else if (action.tool === "done_improving") {
+                            emitPlanUpdate("patch", "done");
+                        }
+                    },
+                    onStatus: (message) => emitStep(message, "status"),
                     onFilePatch: (path, code, reason) => {
+                        traceCollector.recordFile(path, code.split("\n").length, "edited");
                         enqueue(sseEvent("file_patch", { path, code, reason }));
                     },
                     externalSignal: request.signal,
@@ -259,6 +331,10 @@ export async function POST(request: NextRequest) {
                     return;
                 }
 
+                emitPlanUpdate("inspect", "done");
+                emitPlanUpdate("patch", "done");
+                emitPlanUpdate("verify", "running");
+
                 const mergedFiles = applyFileChanges(
                     fileData.files,
                     agentResult.updatedFiles
@@ -266,7 +342,7 @@ export async function POST(request: NextRequest) {
                 const syncedDeps = await validateAndSyncPackageJsonDeps(
                     mergedFiles,
                     fileData.dependencies || {},
-                    (msg) => enqueue(sseEvent("status", { message: msg }))
+                    (msg) => emitStep(msg, "verify")
                 );
 
                 const appTitle = fileData.title || "Zephyre App";
@@ -278,8 +354,13 @@ export async function POST(request: NextRequest) {
                     title: appTitle,
                     externalSignal: request.signal,
                     contextLabel: "improve",
-                    onStatus: (msg) => enqueue(sseEvent("status", { message: msg })),
+                    onStatus: (msg) =>
+                        emitStep(
+                            msg,
+                            msg.toLowerCase().includes("repair") ? "repair" : "verify"
+                        ),
                     onRepairedFile: (path, code) => {
+                        traceCollector.recordFile(path, code.split("\n").length, "repaired");
                         enqueue(
                             sseEvent("file_patch", {
                                 path,
@@ -300,6 +381,10 @@ export async function POST(request: NextRequest) {
                     return;
                 }
 
+                emitPlanUpdate("verify", "done");
+                emitPlanUpdate("save", "running");
+                emitStep("Saving…", "status");
+
                 const summaryText =
                     agentResult.summary || "Updated workspace files.";
                 const existingMessages = hydrateWorkspaceMessages(
@@ -315,6 +400,13 @@ export async function POST(request: NextRequest) {
                     title: fileData.title,
                 };
 
+                const agentProcess = traceCollector.finalize({
+                    modelUsed: agentResult.modelUsed,
+                    thoughtsTokenCount: agentResult.usage?.thoughtsTokenCount,
+                    outputTokenCount: agentResult.usage?.responseTokenCount,
+                    reasoningText: agentResult.reasoningText,
+                });
+
                 const committed = await commitWorkspaceTurn({
                     workspaceId,
                     userId,
@@ -325,6 +417,7 @@ export async function POST(request: NextRequest) {
                         { role: "user", content: displayContent?.trim() || userRequest.trim() },
                     ],
                     assistantMessage: summaryText,
+                    assistantAgentProcess: agentProcess,
                     newFileData,
                     title: existingWorkspace.title ?? appTitle,
                     source: "improve",
@@ -339,6 +432,7 @@ export async function POST(request: NextRequest) {
                         version: committed.version,
                         snapshots: committed.snapshots,
                         summary: summaryText,
+                        agentProcess,
                         creditsRemaining: committed.creditsRemaining,
                     })
                 );

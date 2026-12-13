@@ -1,7 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/prisma";
 import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
-import type { FileData, Message, WorkspaceSnapshotSummary } from "@/types/workspace";
+import type { AgentProcessData, FileData, Message, WorkspaceSnapshotSummary } from "@/types/workspace";
 import { validateDependencies } from "@/lib/npm-validator";
 import {
     applyFileChanges,
@@ -268,6 +268,7 @@ export interface CommitWorkspaceTurnOptions {
     priorMessageCount: number;
     authoritativeMessages: Message[];
     assistantMessage: string;
+    assistantAgentProcess?: AgentProcessData;
     newFileData: FileData;
     title: string;
     source: "generate" | "improve";
@@ -292,6 +293,7 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
         priorMessageCount,
         authoritativeMessages,
         assistantMessage,
+        assistantAgentProcess,
         newFileData,
         title,
         source,
@@ -302,7 +304,11 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
     const finalUserMessage = authoritativeMessages[authoritativeMessages.length - 1];
     const updatedMessages: Message[] = sanitizeMessagesForPersistence([
         ...authoritativeMessages,
-        { role: "assistant", content: assistantMessage },
+        {
+            role: "assistant",
+            content: assistantMessage,
+            ...(assistantAgentProcess ? { agentProcess: assistantAgentProcess } : {}),
+        },
     ]);
     const messageMeta = extractWorkspaceMessageMeta(updatedMessages);
 

@@ -418,7 +418,14 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       expect(updateCall.data.messages).toEqual([
         { role: "user", content: "Create dashboard" },
         { role: "user", content: "Add revenue chart" },
-        { role: "assistant", content: "Added Recharts for analytics charts." },
+        expect.objectContaining({
+          role: "assistant",
+          content: "Added Recharts for analytics charts.",
+          agentProcess: expect.objectContaining({
+            mode: "improve",
+            modelUsed: "gemini-3.5-flash",
+          }),
+        }),
       ]);
       expect(updateCall.data.fileData.dependencies.recharts).toBe("^2.15.0");
       expect(
