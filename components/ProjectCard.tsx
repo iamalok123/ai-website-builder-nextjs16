@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { formatDistanceToNow } from "date-fns";
 import { Trash2, MessageSquare, ArrowUpRight, Loader2 } from "lucide-react";
@@ -15,6 +15,12 @@ interface ProjectCardProps {
 export function ProjectCard({ projects }: ProjectCardProps) {
     const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
     const [navigatingId, setNavigatingId] = useState<string | null>(null);
+
+    useEffect(() => {
+        const handlePageShow = () => setNavigatingId(null);
+        window.addEventListener("pageshow", handlePageShow);
+        return () => window.removeEventListener("pageshow", handlePageShow);
+    }, []);
 
     const projectList = useMemo(
         () => projects.filter((p) => !deletedIds.has(p.id)),

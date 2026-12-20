@@ -15,7 +15,7 @@ export default async function ProjectsPage() {
     const projects = await getUserProjects();
 
     return (
-        <main className="min-h-screen bg-black text-white pt-24 sm:pt-28 pb-16 px-4 sm:px-6 lg:px-8 selection:bg-orange-500/30 selection:text-orange-200">
+        <div className="min-h-screen bg-black text-white pt-24 sm:pt-28 pb-16 px-4 sm:px-6 lg:px-8 selection:bg-orange-500/30 selection:text-orange-200">
             {/* Ambient Spotlight Backgrounds */}
             <div className="fixed top-12 left-1/2 -translate-x-1/2 h-96 w-225 rounded-full bg-orange-600/15 blur-[140px] pointer-events-none" />
             <div className="fixed top-24 right-1/4 h-80 w-80 rounded-full bg-amber-500/15 blur-[110px] pointer-events-none" />
@@ -52,6 +52,6 @@ export default async function ProjectsPage() {
                     <ProjectCard projects={projects} />
                 )}
             </div>
-        </main>
+        </div>
     );
 }

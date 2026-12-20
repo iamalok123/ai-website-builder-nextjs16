@@ -152,12 +152,19 @@ export async function refundReservedCredit(
     cost = CREDIT_COST_PER_GENERATION
 ): Promise<void> {
     if (cost <= 0) return;
-    await db.user
-        .updateMany({
-            where: { id: userId, clerkId },
-            data: { credits: { increment: cost } },
-        })
-        .catch((refundErr) => {
-            console.error(`[${contextLabel}] Credit refund failed:`, refundErr);
-        });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+            await db.user.updateMany({
+                where: { id: userId, clerkId },
+                data: { credits: { increment: cost } },
+            });
+            return;
+        } catch (refundErr) {
+            if (attempt === 2) {
+                console.error(`[${contextLabel}] Credit refund failed after 2 attempts:`, refundErr);
+            } else {
+                await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+        }
+    }
 }

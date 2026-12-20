@@ -8,7 +8,7 @@ import { CtaAndFooterSection } from "@/components/landing/CtaAndFooterSection";
 
 export default function Home() {
     return (
-        <main className="min-h-screen bg-black text-white selection:bg-orange-500/30 selection:text-orange-200 overflow-x-clip w-full relative">
+        <div className="min-h-screen bg-black text-white selection:bg-orange-500/30 selection:text-orange-200 overflow-x-clip w-full relative">
             <HeroPromptSection />
             <ShowcaseSection />
             <FeaturesSection />
@@ -16,6 +16,6 @@ export default function Home() {
             <PricingSection />
             <FaqSection />
             <CtaAndFooterSection />
-        </main>
+        </div>
     );
 }

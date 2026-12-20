@@ -385,6 +385,10 @@ export async function POST(request: NextRequest) {
                     },
                 });
 
+                if (streamAbortController.signal.aborted) {
+                    return;
+                }
+
                 const fullFiles = await healBrokenUnsplashUrls(
                     healed.files,
                     `${appTitle} ${userRequest}`

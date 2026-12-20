@@ -1038,6 +1038,8 @@ export function ChatPanel({
                             <Button
                                 size="icon"
                                 onClick={onStop}
+                                aria-label="Stop generation"
+                                title="Stop generation"
                                 className="h-8 w-8 rounded-lg bg-white/10 text-white/70 hover:bg-white/20 hover:text-white active:scale-95 transition-all"
                             >
                                 <Square className="h-3.5 w-3.5 fill-current" />
@@ -1047,6 +1049,8 @@ export function ChatPanel({
                                 size="icon"
                                 onClick={handleSubmit}
                                 disabled={!canSubmit}
+                                aria-label="Send prompt"
+                                title="Send prompt"
                                 className={cn(
                                     "h-8 w-8 rounded-lg transition-all",
                                     canSubmit

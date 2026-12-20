@@ -501,9 +501,9 @@ export function CodePanel({
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ sandboxId, workspaceId }),
             });
-            const data = await res.json();
-            if (!res.ok) {
-                toast.error(data.error || "Visual UI audit failed", { id: toastId });
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !data) {
+                toast.error(data?.error || `Visual UI audit failed (${res.status})`, { id: toastId });
                 return;
             }
             if (data.clean || !data.surgicalFixPrompt) {

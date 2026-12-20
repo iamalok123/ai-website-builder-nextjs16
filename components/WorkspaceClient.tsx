@@ -192,6 +192,17 @@ export function WorkspaceClient({
         };
     }, []);
 
+    // Warn before closing or refreshing the tab while generation/improvement is active
+    useEffect(() => {
+        if (!isGenerating && !isImproving) return;
+        const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+            e.preventDefault();
+            e.returnValue = "";
+        };
+        window.addEventListener("beforeunload", handleBeforeUnload);
+        return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+    }, [isGenerating, isImproving]);
+
 
     // Refs to avoid stale closures in callbacks
     const messagesRef = useRef<Message[]>(messages);
