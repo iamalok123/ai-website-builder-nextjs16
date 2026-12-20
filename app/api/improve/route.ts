@@ -173,6 +173,13 @@ export async function POST(request: NextRequest) {
     }
 
     const encoder = new TextEncoder();
+    const streamAbortController = new AbortController();
+    const onRequestAbort = () => streamAbortController.abort();
+    if (request.signal.aborted) {
+        streamAbortController.abort();
+    } else {
+        request.signal.addEventListener("abort", onRequestAbort, { once: true });
+    }
 
     const stream = new ReadableStream({
         async start(controller) {
@@ -183,6 +190,7 @@ export async function POST(request: NextRequest) {
                     controller.enqueue(encoder.encode(chunk));
                 } catch {
                     isClosed = true;
+                    streamAbortController.abort();
                 }
             };
             const closeStream = () => {
@@ -202,6 +210,12 @@ export async function POST(request: NextRequest) {
             const improveStartedAt = Date.now();
 
             try {
+                await db.workspace
+                    .update({
+                        where: { id_userId: { id: workspaceId, userId } },
+                        data: { activeRequestId: requestId ?? null },
+                    })
+                    .catch(() => null);
                 const promptUrls = extractSafePromptUrls(userRequest);
                 const hasWebResearch = Boolean((useWebSearch || promptUrls.length > 0) && isTavilyConfigured());
                 const traceCollector = new AgentTraceCollector(
@@ -377,7 +391,7 @@ export async function POST(request: NextRequest) {
                 );
                 const fullDeps = healed.dependencies;
 
-                if (request.signal.aborted) {
+                if (streamAbortController.signal.aborted) {
                     return;
                 }
 
@@ -437,7 +451,7 @@ export async function POST(request: NextRequest) {
                     })
                 );
             } catch (err: unknown) {
-                if (request.signal.aborted) {
+                if (streamAbortController.signal.aborted) {
                     console.info(
                         "[improve] Request aborted by client; skipping save and refunding credit."
                     );
@@ -455,12 +469,22 @@ export async function POST(request: NextRequest) {
 
                 enqueue(sseEvent("error", { message: errorMessage }));
             } finally {
+                request.signal.removeEventListener("abort", onRequestAbort);
                 if (!creditCommitted) {
+                    await db.workspace
+                        .update({
+                            where: { id_userId: { id: workspaceId, userId } },
+                            data: { activeRequestId: null },
+                        })
+                        .catch(() => null);
                     await refundReservedCredit(userId, clerkId, "improve");
                 }
                 clearInterval(pingInterval);
                 closeStream();
             }
+        },
+        cancel() {
+            streamAbortController.abort();
         },
     });
 

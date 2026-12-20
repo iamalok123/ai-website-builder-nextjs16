@@ -521,6 +521,10 @@ export async function streamGeminiWithFallback(
                         finishReason: lastFinishReason,
                         recoveredPartial: true,
                         ...(groundingSources.length > 0 ? { groundingSources } : {}),
+                        ...(accumulatedThoughtText.trim()
+                            ? { reasoningText: accumulatedThoughtText.trim() }
+                            : {}),
+                        ...(lastUsage ? { usage: lastUsage } : {}),
                     };
                 }
 
@@ -861,6 +865,10 @@ export async function runGeminiImproveAgent(
         retryDelayMs = 450,
     } = options;
 
+    const idleTimeoutMs = 45_000;
+    const totalBudgetMs = 210_000;
+    const agentStartedAt = Date.now();
+
     const candidateModels = getImproveCandidateModels(
         preferredImproveModel,
         fallbackPrimaryModel
@@ -874,6 +882,9 @@ export async function runGeminiImproveAgent(
     for (let idx = 0; idx < candidateModels.length; idx++) {
         if (externalSignal?.aborted) {
             throw new Error("Request aborted");
+        }
+        if (Date.now() - agentStartedAt >= totalBudgetMs) {
+            throw lastError ?? new Error("Agent run exceeded time budget.");
         }
 
         const model = candidateModels[idx];
@@ -915,11 +926,19 @@ export async function runGeminiImproveAgent(
                     if (externalSignal?.aborted) {
                         throw new Error("Request aborted");
                     }
+                    if (Date.now() - agentStartedAt >= totalBudgetMs) {
+                        throw new Error("Agent run exceeded time budget.");
+                    }
 
                     const turnController = new AbortController();
                     const onExternalAbort = () => turnController.abort();
                     externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
                     const turnTimer = setTimeout(() => turnController.abort(), turnTimeoutMs);
+                    let idleTimer = setTimeout(() => turnController.abort(), idleTimeoutMs);
+                    const resetIdleTimer = () => {
+                        clearTimeout(idleTimer);
+                        idleTimer = setTimeout(() => turnController.abort(), idleTimeoutMs);
+                    };
 
                     const turnFunctionCalls: Array<{
                         id?: string;
@@ -939,6 +958,7 @@ export async function runGeminiImproveAgent(
 
                         let turnAssistantText = "";
                         for await (const chunk of stream) {
+                            resetIdleTimer();
                             if (chunk.usageMetadata) {
                                 lastAgentUsage = {
                                     promptTokenCount: chunk.usageMetadata.promptTokenCount,
@@ -974,6 +994,7 @@ export async function runGeminiImproveAgent(
                             lastAssistantText = turnAssistantText.trim();
                         }
                     } finally {
+                        clearTimeout(idleTimer);
                         clearTimeout(turnTimer);
                         externalSignal?.removeEventListener("abort", onExternalAbort);
                     }

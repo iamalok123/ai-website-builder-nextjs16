@@ -369,6 +369,13 @@ export async function POST(req: NextRequest) {
     const user = authRes.user;
 
     const encoder = new TextEncoder();
+    const streamAbortController = new AbortController();
+    const onRequestAbort = () => streamAbortController.abort();
+    if (req.signal.aborted) {
+        streamAbortController.abort();
+    } else {
+        req.signal.addEventListener("abort", onRequestAbort, { once: true });
+    }
 
     const stream = new ReadableStream({
         async start(controller) {
@@ -379,6 +386,7 @@ export async function POST(req: NextRequest) {
                     controller.enqueue(encoder.encode(chunk));
                 } catch {
                     isClosed = true;
+                    streamAbortController.abort();
                 }
             };
             const closeStream = () => {
@@ -395,9 +403,38 @@ export async function POST(req: NextRequest) {
             }, 2500);
 
             let creditCommitted = false;
+            let activeWorkspaceId = workspaceId;
             const generationStartedAt = Date.now();
 
             try {
+                // Track active request on existing workspace, or create a draft workspace immediately
+                // on first prompt so refreshing mid-stream never loses the prompt or attachments.
+                if (activeWorkspaceId) {
+                    await db.workspace
+                        .update({
+                            where: { id_userId: { id: activeWorkspaceId, userId } },
+                            data: { activeRequestId: requestId ?? null },
+                        })
+                        .catch(() => null);
+                } else if (lastUserMessage.trim()) {
+                    try {
+                        const draft = await db.workspace.create({
+                            data: {
+                                userId,
+                                title: lastUserMessage.trim().slice(0, 80) || "Zephyre App",
+                                messages: authoritativeMessages as never,
+                                firstPrompt: lastUserMessage.trim().slice(0, 200),
+                                messageCount: authoritativeMessages.length,
+                                activeRequestId: requestId ?? null,
+                            },
+                            select: { id: true },
+                        });
+                        activeWorkspaceId = draft.id;
+                        enqueue(sseEvent("workspace_created", { workspaceId: draft.id }));
+                    } catch (draftErr) {
+                        console.warn("[gen-ai-code] Draft workspace creation skipped:", draftErr);
+                    }
+                }
                 const isFixRequest = isDiagnosticPrompt(lastUserMessage);
                 const hasExistingWorkspaceFiles = Boolean(
                     effectiveFileData?.files &&
@@ -768,7 +805,7 @@ export async function POST(req: NextRequest) {
                     title: finalTitle,
                 };
 
-                if (req.signal.aborted) {
+                if (streamAbortController.signal.aborted) {
                     return;
                 }
 
@@ -794,7 +831,7 @@ export async function POST(req: NextRequest) {
                 });
 
                 const committed = await commitWorkspaceTurn({
-                    workspaceId,
+                    workspaceId: activeWorkspaceId,
                     userId,
                     existingVersion: existingWorkspace?.version,
                     priorMessageCount,
@@ -827,7 +864,7 @@ export async function POST(req: NextRequest) {
                     })
                 );
             } catch (err: unknown) {
-                if (req.signal.aborted) {
+                if (streamAbortController.signal.aborted) {
                     console.info(
                         "[gen-ai-code] Request aborted by client; skipping save and refunding credit."
                     );
@@ -841,12 +878,24 @@ export async function POST(req: NextRequest) {
                     })
                 );
             } finally {
+                req.signal.removeEventListener("abort", onRequestAbort);
                 if (!creditCommitted) {
+                    if (activeWorkspaceId) {
+                        await db.workspace
+                            .update({
+                                where: { id_userId: { id: activeWorkspaceId, userId } },
+                                data: { activeRequestId: null },
+                            })
+                            .catch(() => null);
+                    }
                     await refundReservedCredit(userId, clerkId, "gen-ai-code");
                 }
                 clearInterval(pingInterval);
                 closeStream();
             }
+        },
+        cancel() {
+            streamAbortController.abort();
         },
     });
 

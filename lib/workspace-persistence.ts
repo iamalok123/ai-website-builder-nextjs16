@@ -10,6 +10,7 @@ export interface StoredWorkspaceMessageRow {
     displayContent?: string | null;
     imageUrl?: string | null;
     attachedFiles?: unknown;
+    agentProcess?: unknown;
 }
 
 /**
@@ -54,13 +55,19 @@ export function hydrateWorkspaceMessages(
         return messageRecords.map((rec, idx) => {
             const legacyMatch = legacyArr[idx];
             const role: "user" | "assistant" = rec.role === "assistant" ? "assistant" : "user";
+            const storedProcess =
+                rec.agentProcess && typeof rec.agentProcess === "object"
+                    ? (rec.agentProcess as Message["agentProcess"])
+                    : undefined;
             const legacyProcess =
+                !storedProcess &&
                 legacyMatch &&
                 typeof legacyMatch === "object" &&
                 legacyMatch.role === role &&
                 legacyMatch.agentProcess
                     ? legacyMatch.agentProcess
                     : undefined;
+            const resolvedProcess = storedProcess ?? legacyProcess;
             return {
                 role,
                 content: rec.content,
@@ -69,7 +76,7 @@ export function hydrateWorkspaceMessages(
                 ...(Array.isArray(rec.attachedFiles) && rec.attachedFiles.length > 0
                     ? { attachedFiles: rec.attachedFiles as AttachedFile[] }
                     : {}),
-                ...(legacyProcess ? { agentProcess: legacyProcess } : {}),
+                ...(resolvedProcess ? { agentProcess: resolvedProcess } : {}),
             };
         });
     }
@@ -113,6 +120,7 @@ export async function syncWorkspaceMessages(
             msg.attachedFiles && msg.attachedFiles.length > 0
                 ? (msg.attachedFiles as unknown)
                 : undefined,
+        agentProcess: msg.agentProcess ? (msg.agentProcess as unknown) : undefined,
     }));
 
     if (rows.length === 0) return;

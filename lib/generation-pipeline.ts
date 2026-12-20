@@ -177,8 +177,15 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
     let healAttempts = 0;
     const maxHealAttempts = Number(process.env.GEMINI_MAX_HEAL_ATTEMPTS) || 1;
 
+    const healStartedAt = Date.now();
+    const maxHealBudgetMs = 90_000;
+
     while (syntaxErrors.length > 0 && healAttempts < maxHealAttempts) {
         if (externalSignal?.aborted) break;
+        if (Date.now() - healStartedAt >= maxHealBudgetMs) {
+            console.warn(`[${contextLabel}] Self-healing budget exhausted after ${healAttempts} attempt(s).`);
+            break;
+        }
         healAttempts++;
         onStatus?.(
             missingRootBeforeEnsure

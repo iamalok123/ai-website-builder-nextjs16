@@ -105,6 +105,7 @@ export async function getWorkspaceById(
                         displayContent: true,
                         imageUrl: true,
                         attachedFiles: true,
+                        agentProcess: true,
                     },
                 },
                 snapshots: {

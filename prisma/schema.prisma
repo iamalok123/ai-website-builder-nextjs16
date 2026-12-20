@@ -58,6 +58,7 @@ model WorkspaceMessage {
   displayContent String?
   imageUrl       String?
   attachedFiles  Json?
+  agentProcess   Json?
   createdAt      DateTime  @default(now())
 
   @@unique([workspaceId, seq])

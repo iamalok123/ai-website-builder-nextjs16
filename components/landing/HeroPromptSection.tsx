@@ -146,13 +146,7 @@ export function HeroPromptSection() {
                 responsive={true}
                 hexagonSize={60}
                 hexagonMargin={2.5}
-                className="absolute inset-0 h-full w-full opacity-70 dark:bg-transparent bg-transparent z-0 pointer-events-auto"
-                style={{
-                    maskImage:
-                        "radial-gradient(ellipse at center, rgba(0,0,0,1) 0%, rgba(0,0,0,0.55) 65%, transparent 100%)",
-                    WebkitMaskImage:
-                        "radial-gradient(ellipse at center, rgba(0,0,0,1) 0%, rgba(0,0,0,0.55) 65%, transparent 100%)",
-                }}
+                className="absolute inset-0 h-full w-full opacity-70 dark:bg-transparent bg-transparent z-0 pointer-events-auto [mask-image:radial-gradient(ellipse_at_center,rgba(0,0,0,1)_0%,rgba(0,0,0,0.55)_65%,transparent_100%)] [-webkit-mask-image:radial-gradient(ellipse_at_center,rgba(0,0,0,1)_0%,rgba(0,0,0,0.55)_65%,transparent_100%)] md:[mask-image:radial-gradient(ellipse_at_center,rgba(0,0,0,1)_0%,rgba(0,0,0,0.72)_65%,rgba(0,0,0,0.22)_100%)] md:[-webkit-mask-image:radial-gradient(ellipse_at_center,rgba(0,0,0,1)_0%,rgba(0,0,0,0.72)_65%,rgba(0,0,0,0.22)_100%)]"
             />
 
             {/* Hero Content Wrapper */}

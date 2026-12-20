@@ -350,11 +350,9 @@ export function ChatPanel({
             return;
         }
 
-        // Check if there are pending files and prompt passed from the home screen
+        // Check if there are pending files and prompt passed from the home screen.
+        // Keep sessionStorage intact until generation completes (`done`) so a refresh mid-stream retains attachments.
         if (pendingParsed?.prompt) {
-            try {
-                sessionStorage.removeItem("zephyre_pending_project");
-            } catch { }
             hasAutoSubmittedRef.current = true;
             onGenerate(pendingParsed.prompt, pendingParsed.attachedFiles, undefined, {
                 useWebSearch: Boolean(pendingParsed.useWebSearch || urlSearchFlag),

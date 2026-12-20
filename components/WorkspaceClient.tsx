@@ -428,6 +428,8 @@ export function WorkspaceClient({
                 const reader = res.body.getReader();
                 const decoder = new TextDecoder();
                 let buffer = "";
+                let receivedDone = false;
+                let receivedError = false;
 
                 try {
                     while (true) {
@@ -452,7 +454,15 @@ export function WorkspaceClient({
                                 continue; // skip malformed SSE lines
                             }
 
-                            if (event.type === "plan" && event.plan) {
+                            if (event.type === "workspace_created" && typeof event.workspaceId === "string") {
+                                workspaceIdRef.current = event.workspaceId;
+                                setWorkspaceId(event.workspaceId);
+                                window.history.replaceState(
+                                    null,
+                                    "",
+                                    `/workspace?id=${event.workspaceId}`
+                                );
+                            } else if (event.type === "plan" && event.plan) {
                                 updateLivePlan(event.plan as AgentPlanData);
                             } else if (event.type === "status") {
                                 // Gemini thought label / structured agent step
@@ -477,6 +487,10 @@ export function WorkspaceClient({
                                     lineCount: event.code.split("\n").length,
                                 });
                             } else if (event.type === "done") {
+                                receivedDone = true;
+                                try {
+                                    sessionStorage.removeItem("zephyre_pending_project");
+                                } catch {}
                                 completeSteps();
                                 isManualEditRef.current = false;
                                 setWorkspaceId(event.workspaceId);
@@ -525,6 +539,7 @@ export function WorkspaceClient({
                                     `/workspace?id=${event.workspaceId}`
                                 );
                             } else if (event.type === "error") {
+                                receivedError = true;
                                 toast.error(event.message);
                                 cancelRun(preGenerateFileData);
                                 setMessages((prev) => prev.slice(0, -1));
@@ -532,7 +547,17 @@ export function WorkspaceClient({
                             }
                         }
                     }
+
+                    if (!receivedDone && !receivedError && !userStoppedRef.current) {
+                        toast.error("Connection ended before finishing. Please try again.");
+                        cancelRun(preGenerateFileData);
+                        setMessages((prev) => prev.slice(0, -1));
+                        return;
+                    }
                 } catch (streamErr) {
+                    if (receivedDone) {
+                        return;
+                    }
                     if (streamErr instanceof Error && streamErr.name === "AbortError") {
                         throw streamErr;
                     }
@@ -708,6 +733,9 @@ export function WorkspaceClient({
                 let buffer = "";
                 let accumulatedThinking = "";
 
+                let receivedDone = false;
+                let receivedError = false;
+
                 try {
                     while (true) {
                         const { done, value } = await reader.read();
@@ -762,6 +790,7 @@ export function WorkspaceClient({
                                     ...(typeof event.reason === "string" ? { detail: event.reason } : {}),
                                 });
                             } else if (event.type === "done") {
+                                receivedDone = true;
                                 completeSteps();
                                 // Finalize authoritative files for E2B/ZIP/DB while animation converges cleanly
                                 isManualEditRef.current = false;
@@ -804,6 +833,7 @@ export function WorkspaceClient({
                                     return sanitizeMessagesForPersistence(updated);
                                 });
                             } else if (event.type === "error") {
+                                receivedError = true;
                                 toast.error(event.message);
                                 cancelRun(currentFileData);
                                 setMessages((prev) => prev.slice(0, -2));
@@ -811,7 +841,17 @@ export function WorkspaceClient({
                             }
                         }
                     }
+
+                    if (!receivedDone && !receivedError && !userStoppedRef.current) {
+                        toast.error("Connection ended before finishing. Please try again.");
+                        cancelRun(currentFileData);
+                        setMessages((prev) => prev.slice(0, -2));
+                        return;
+                    }
                 } catch (streamErr) {
+                    if (receivedDone) {
+                        return;
+                    }
                     if (streamErr instanceof Error && streamErr.name === "AbortError") {
                         throw streamErr;
                     }

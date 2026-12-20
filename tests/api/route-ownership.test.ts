@@ -404,8 +404,11 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       const sseBody = await res.text();
       expect(sseBody).toContain('"type":"done"');
 
-      expect(mockWorkspaceUpdate).toHaveBeenCalledTimes(1);
-      const updateCall = mockWorkspaceUpdate.mock.calls[0][0] as {
+      const commitCalls = mockWorkspaceUpdate.mock.calls.filter(
+        (call) => Boolean((call[0] as { data?: { messages?: unknown } })?.data?.messages)
+      );
+      expect(commitCalls).toHaveLength(1);
+      const updateCall = commitCalls[0][0] as {
         data: {
           messages: Array<{ role: string; content: string }>;
           fileData: {
@@ -493,7 +496,11 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(res.status).toBe(200);
     await res.text();
 
-    const updateCall = mockWorkspaceUpdate.mock.calls[0][0] as {
+    const commitCall = mockWorkspaceUpdate.mock.calls.find(
+      (call) => Boolean((call[0] as { data?: { messages?: unknown } })?.data?.messages)
+    );
+    expect(commitCall).toBeDefined();
+    const updateCall = commitCall![0] as {
       data: { messages: Array<{ role: string; content: string }> };
     };
     expect(updateCall.data.messages[0]).toEqual({
@@ -648,7 +655,15 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     );
     expect(abortRes.status).toBe(200);
     await abortRes.text();
-    expect(mockWorkspaceUpdate).not.toHaveBeenCalled();
+    const commitCalls = mockWorkspaceUpdate.mock.calls.filter(
+      (call) => Boolean((call[0] as { data?: { fileData?: unknown; messages?: unknown } })?.data?.fileData || (call[0] as { data?: { fileData?: unknown; messages?: unknown } })?.data?.messages)
+    );
+    expect(commitCalls).toHaveLength(0);
+    expect(mockWorkspaceUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { activeRequestId: null },
+      })
+    );
     expect(mockUserUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: { credits: { increment: 1 } },
