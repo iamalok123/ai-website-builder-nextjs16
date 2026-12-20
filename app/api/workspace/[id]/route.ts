@@ -43,6 +43,7 @@ export async function GET(
                     displayContent: true,
                     imageUrl: true,
                     attachedFiles: true,
+                    agentProcess: true,
                 },
             },
             snapshots: {

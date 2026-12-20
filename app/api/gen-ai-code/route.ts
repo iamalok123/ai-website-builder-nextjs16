@@ -487,7 +487,7 @@ export async function POST(req: NextRequest) {
                     designSpec = await generateDesignSpec({
                         client: ai.models,
                         prompt: lastUserMessage,
-                        externalSignal: req.signal,
+                        externalSignal: streamAbortController.signal,
                     });
                     if (designSpec) {
                         designGuidance = formatDesignSpecForPrompt(designSpec);
@@ -568,7 +568,7 @@ export async function POST(req: NextRequest) {
                             urls: promptUrls,
                             depth: "standard",
                             intentQuery: cleanQuery || lastUserMessage.slice(0, 300),
-                            signal: req.signal,
+                            signal: streamAbortController.signal,
                         });
                         tavilySources = tavilyRes.sources;
                         tavilyContextBlock = tavilyRes.evidenceContext;
@@ -622,7 +622,7 @@ export async function POST(req: NextRequest) {
                             includeThoughts: true,
                         },
                     },
-                    externalSignal: req.signal,
+                    externalSignal: streamAbortController.signal,
                     onThoughtLabel: (label) => emitStep(label, "thought"),
                     onThoughtDetail: (heading, text) => {
                         traceCollector.setReasoning(text, heading);
@@ -668,7 +668,7 @@ export async function POST(req: NextRequest) {
                     },
                 });
 
-                if (req.signal.aborted) {
+                if (streamAbortController.signal.aborted) {
                     return;
                 }
 
@@ -739,7 +739,7 @@ export async function POST(req: NextRequest) {
                     userPrompt: lastUserMessage,
                     requireCompleteApp:
                         !isFixRequest && !hasExistingWorkspaceFiles && !isPythonIntent,
-                    externalSignal: req.signal,
+                    externalSignal: streamAbortController.signal,
                     contextLabel: "gen-ai-code",
                     onStatus: (statusMsg) =>
                         emitStep(

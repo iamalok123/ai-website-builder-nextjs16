@@ -271,7 +271,7 @@ export async function POST(request: NextRequest) {
                             urls: promptUrls,
                             depth: "standard",
                             intentQuery: cleanQuery || userRequest.slice(0, 300),
-                            signal: request.signal,
+                            signal: streamAbortController.signal,
                         });
                         if (tavilyRes.sources.length > 0) {
                             emitStep(
@@ -338,10 +338,10 @@ export async function POST(request: NextRequest) {
                         traceCollector.recordFile(path, code.split("\n").length, "edited");
                         enqueue(sseEvent("file_patch", { path, code, reason }));
                     },
-                    externalSignal: request.signal,
+                    externalSignal: streamAbortController.signal,
                 });
 
-                if (request.signal.aborted) {
+                if (streamAbortController.signal.aborted) {
                     return;
                 }
 
@@ -366,7 +366,7 @@ export async function POST(request: NextRequest) {
                     files: mergedFiles,
                     dependencies: syncedDeps,
                     title: appTitle,
-                    externalSignal: request.signal,
+                    externalSignal: streamAbortController.signal,
                     contextLabel: "improve",
                     onStatus: (msg) =>
                         emitStep(
