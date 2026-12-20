@@ -20,6 +20,7 @@ export default async function WorkspacePage({
 
     return (
         <WorkspaceClient
+            key={workspace?.id ?? "new"}
             initialPrompt={prompt ?? null}
             workspace={workspace}
             userCredits={user.credits}

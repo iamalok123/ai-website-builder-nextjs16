@@ -176,10 +176,21 @@ export function WorkspaceClient({
     // AbortController refs — used to cancel in-flight streams
     const generateAbortRef = useRef<AbortController | null>(null);
     const improveAbortRef = useRef<AbortController | null>(null);
+    const inFlightRunRef = useRef(false);
     const userStoppedRef = useRef(false);
 
     // Track whether fileData was modified manually by the user (prevents auto-save spam on mount)
     const isManualEditRef = useRef(false);
+    const editRevisionRef = useRef(0);
+
+    // Abort any in-flight SSE streams when navigating away so URL/state never corrupt the next page
+    useEffect(() => {
+        return () => {
+            userStoppedRef.current = true;
+            generateAbortRef.current?.abort();
+            improveAbortRef.current?.abort();
+        };
+    }, []);
 
 
     // Refs to avoid stale closures in callbacks
@@ -205,6 +216,7 @@ export function WorkspaceClient({
         // Only save if the user actually made manual edits in the code editor
         if (!isManualEditRef.current) return;
 
+        const saveRevision = editRevisionRef.current;
         const timeout = setTimeout(() => {
             updateWorkspaceFileData(
                 workspaceId,
@@ -213,9 +225,12 @@ export function WorkspaceClient({
                 workspaceVersionRef.current
             )
                 .then((res) => {
-                    isManualEditRef.current = false;
                     if (res?.saved && typeof res.version === "number") {
                         workspaceVersionRef.current = res.version;
+                        // Only mark clean if no newer manual edits occurred while this save was in flight
+                        if (editRevisionRef.current === saveRevision) {
+                            isManualEditRef.current = false;
+                        }
                     } else if (res?.conflict) {
                         toast.info("Workspace updated in another session; auto-save skipped to prevent overwrite.");
                     }
@@ -316,11 +331,12 @@ export function WorkspaceClient({
             displayContent?: string,
             options?: { useWebSearch?: boolean }
         ) => {
-            if (isGenerating || isImproving) return;
+            if (inFlightRunRef.current || isGenerating || isImproving) return;
             if (credits < MIN_CREDITS_TO_GENERATE) {
                 toast.error("You're out of credits. Upgrade your plan to keep building.");
                 return;
             }
+            inFlightRunRef.current = true;
 
             const isArray = Array.isArray(attachmentOrUrl);
             const attachedFiles = isArray ? attachmentOrUrl : undefined;
@@ -353,6 +369,7 @@ export function WorkspaceClient({
 
             // Flush any pending manual editor changes so Postgres stays authoritative before generating
             if (currentWorkspaceId && isManualEditRef.current && fileDataRef.current) {
+                const flushRevision = editRevisionRef.current;
                 const flushed = await updateWorkspaceFileData(
                     currentWorkspaceId,
                     userId,
@@ -361,8 +378,10 @@ export function WorkspaceClient({
                 ).catch(() => null);
                 if (flushed?.saved && typeof flushed.version === "number") {
                     workspaceVersionRef.current = flushed.version;
+                    if (editRevisionRef.current === flushRevision) {
+                        isManualEditRef.current = false;
+                    }
                 }
-                isManualEditRef.current = false;
             }
 
             // Create a fresh AbortController and requestId for mobile recovery & stop tracking
@@ -613,6 +632,7 @@ export function WorkspaceClient({
                 cancelRun(preGenerateFileData);
                 setMessages((prev) => prev.slice(0, -1));
             } finally {
+                inFlightRunRef.current = false;
                 generateAbortRef.current = null;
                 setIsGenerating(false);
                 updateStatusLog([]);
@@ -628,7 +648,7 @@ export function WorkspaceClient({
             userRequest: string,
             options?: { displayContent?: string; useWebSearch?: boolean }
         ) => {
-            if (isGenerating || isImproving) return;
+            if (inFlightRunRef.current || isGenerating || isImproving) return;
             if (credits < MIN_CREDITS_TO_GENERATE) {
                 toast.error("You're out of credits. Upgrade your plan to use Improve.");
                 return;
@@ -639,6 +659,7 @@ export function WorkspaceClient({
             const currentFileData = fileDataRef.current;
             if (!currentFileData) return;
 
+            inFlightRunRef.current = true;
             setIsImproving(true);
             setLiveRunMode("improve");
             updateLivePlan(null);
@@ -654,6 +675,7 @@ export function WorkspaceClient({
             ]);
 
             if (isManualEditRef.current) {
+                const flushRevision = editRevisionRef.current;
                 const flushed = await updateWorkspaceFileData(
                     workspaceIdRef.current,
                     userId,
@@ -662,8 +684,10 @@ export function WorkspaceClient({
                 ).catch(() => null);
                 if (flushed?.saved && typeof flushed.version === "number") {
                     workspaceVersionRef.current = flushed.version;
+                    if (editRevisionRef.current === flushRevision) {
+                        isManualEditRef.current = false;
+                    }
                 }
-                isManualEditRef.current = false;
             }
 
             const requestId =
@@ -901,6 +925,7 @@ export function WorkspaceClient({
                 cancelRun(currentFileData);
                 setMessages((prev) => prev.slice(0, -2));
             } finally {
+                inFlightRunRef.current = false;
                 improveAbortRef.current = null;
                 setIsImproving(false);
                 updateStatusLog([]);
@@ -920,6 +945,7 @@ export function WorkspaceClient({
 
     const handleFilePatch = useCallback(
         (patches: FileData, options?: { replaceFiles?: boolean }) => {
+            editRevisionRef.current += 1;
             isManualEditRef.current = true;
             applyManualFilePatch((prev) => {
                 if (!prev) return patches;

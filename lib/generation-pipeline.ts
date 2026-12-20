@@ -349,23 +349,39 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
     const savedVersion =
         savedWorkspace.version ?? (existingVersion ? existingVersion + 1 : 1);
 
-    const [, snapshots, updatedUser] = await Promise.all([
-        syncWorkspaceMessages(finalWorkspaceId, updatedMessages, workspaceId ? priorMessageCount : 0),
-        createPrunedWorkspaceSnapshot({
+    // Run secondary writes sequentially to avoid starving the Prisma connection pool.
+    // Once the primary workspace row is committed above, log secondary errors without
+    // throwing so the caller does not mistakenly refund a credit for saved work.
+    try {
+        await syncWorkspaceMessages(
+            finalWorkspaceId,
+            updatedMessages,
+            workspaceId ? priorMessageCount : 0
+        );
+    } catch (syncErr) {
+        console.error("[commitWorkspaceTurn] syncWorkspaceMessages failed after workspace commit:", syncErr);
+    }
+
+    let snapshots: WorkspaceSnapshotSummary[] = [];
+    try {
+        snapshots = await createPrunedWorkspaceSnapshot({
             workspaceId: finalWorkspaceId,
             version: savedVersion,
             source,
             summary: assistantMessage,
             title: savedWorkspace.title ?? title,
             fileData: newFileData,
-        }),
-        db.user
-            .findUnique({
-                where: { id: userId },
-                select: { credits: true },
-            })
-            .catch(() => null),
-    ]);
+        });
+    } catch (snapErr) {
+        console.error("[commitWorkspaceTurn] createPrunedWorkspaceSnapshot failed after workspace commit:", snapErr);
+    }
+
+    const updatedUser = await db.user
+        .findUnique({
+            where: { id: userId },
+            select: { credits: true },
+        })
+        .catch(() => null);
 
     try {
         revalidatePath("/projects");
