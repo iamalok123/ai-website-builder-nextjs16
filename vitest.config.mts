@@ -12,6 +12,7 @@ export default defineConfig(({ mode }) => {
       environment: "node",
       include: ["tests/**/*.test.ts"],
       testTimeout: 20000,
+      setupFiles: ["./tests/setup.ts"],
     },
     resolve: {
       alias: {

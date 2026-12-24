@@ -73,6 +73,67 @@ function safeHostnameTitle(rawUrl: string): string {
 /**
  * Calls Tavily's official `POST /search` endpoint with Bearer auth.
  */
+/** Small in-memory cache (per server process) so repeated prompts don't re-pay for the same research. */
+const RESEARCH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const RESEARCH_CACHE_MAX = 200;
+const researchCache = new Map<string, { expiresAt: number; value: unknown }>();
+
+function cacheGet<T>(key: string): T | undefined {
+    const hit = researchCache.get(key);
+    if (!hit) return undefined;
+    if (hit.expiresAt < Date.now()) {
+        researchCache.delete(key);
+        return undefined;
+    }
+    // Refresh recency for LRU eviction
+    researchCache.delete(key);
+    researchCache.set(key, hit);
+    return hit.value as T;
+}
+
+function cacheSet(key: string, value: unknown): void {
+    researchCache.set(key, { expiresAt: Date.now() + RESEARCH_CACHE_TTL_MS, value });
+    while (researchCache.size > RESEARCH_CACHE_MAX) {
+        const oldest = researchCache.keys().next().value;
+        if (oldest === undefined) break;
+        researchCache.delete(oldest);
+    }
+}
+
+/** Visible for tests. */
+export function clearTavilyCache(): void {
+    researchCache.clear();
+}
+
+const BUILD_PREAMBLE =
+    /^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:build|create|make|design|generate|develop|code|write|i\s+(?:want|need)|give\s+me)\b[^.]*?\b(?:website|web\s*site|web\s*app|app|application|landing\s*page|page|site|dashboard|portal|platform|store|shop|clone|tool)\s+(?:for|about|of|that|which|to|on)\s+/i;
+
+/**
+ * Turns a build request into 1-2 focused search queries without an LLM call:
+ * "Build a landing page for a boutique florist in Lisbon with an order form"
+ * → ["boutique florist in Lisbon", "boutique florist in Lisbon website design examples"].
+ */
+export function planResearchQueries(prompt: string, max = 2): string[] {
+    let topic = prompt.replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim();
+    topic = topic.replace(BUILD_PREAMBLE, "");
+    topic = topic.replace(/^(?:a|an|the|my|our)\s+/i, "");
+    // Feature lists after "with ..." describe the UI, not the subject to research.
+    const subject = topic.split(/\s+(?:with|including|that has|which has|featuring|where)\s+/i)[0].replace(/[.!?]+$/, "").trim();
+    const queries: string[] = [];
+    const core = (subject.length >= 3 ? subject : topic).slice(0, 160);
+    if (core) queries.push(core);
+    if (core && max > 1) queries.push(`${core} website design examples`);
+    return Array.from(new Set(queries)).slice(0, max);
+}
+
+const INSTRUCTION_LIKE =
+    /\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|prompts|messages)|\b(?:system\s+prompt|developer\s+message)\b|\byou\s+are\s+(?:now\s+)?(?:a|an|the)\s+(?:ai|assistant|chatbot|language\s+model)\b|<\/?(?:system|instructions?|file|edit|delete|deps|summary|title)\b[^>]*>/gi;
+
+/** Removes text in web content that tries to address or instruct the model. */
+export function sanitizeWebEvidence(text: string): string {
+    return text.replace(INSTRUCTION_LIKE, "[removed]");
+}
+
 export async function searchWithTavily(options: {
     query: string;
     searchDepth?: TavilySearchDepth;
@@ -306,33 +367,56 @@ export async function runTavilyResearchBundle(options: {
         };
     }
 
-    const searchPromise = Promise.all(
-        cleanQueries.map((query) =>
-            searchWithTavily({
-                query,
-                searchDepth: depth === "max" ? "advanced" : "basic",
-                maxResults: depth === "max" ? 6 : 4,
-                includeAnswer: true,
-                includeRawContent: depth === "max",
-                signal: options.signal,
-            })
-        )
-    );
+    const cachedSearch = async (query: string): Promise<TavilySearchResponse> => {
+        const key = `search:${depth}:${query.toLowerCase()}`;
+        const hit = cacheGet<TavilySearchResponse>(key);
+        if (hit) return hit;
+        const res = await searchWithTavily({
+            query,
+            searchDepth: depth === "max" ? "advanced" : "basic",
+            maxResults: depth === "max" ? 6 : 4,
+            includeAnswer: true,
+            includeRawContent: depth === "max",
+            signal: options.signal,
+        });
+        cacheSet(key, res);
+        return res;
+    };
+    const cachedExtract = async (): Promise<TavilyExtractResponse> => {
+        if (cleanUrls.length === 0) return { results: [], failedResults: [] };
+        const key = `extract:${depth}:${[...cleanUrls].sort().join("|")}:${options.intentQuery ?? ""}`;
+        const hit = cacheGet<TavilyExtractResponse>(key);
+        if (hit) return hit;
+        const res = await extractWithTavily({
+            urls: cleanUrls,
+            extractDepth: depth === "max" ? "advanced" : "basic",
+            query: options.intentQuery,
+            signal: options.signal,
+        });
+        cacheSet(key, res);
+        return res;
+    };
 
-    const extractPromise =
-        cleanUrls.length > 0
-            ? extractWithTavily({
-                  urls: cleanUrls,
-                  extractDepth: depth === "max" ? "advanced" : "basic",
-                  query: options.intentQuery,
-                  signal: options.signal,
-              })
-            : Promise.resolve<TavilyExtractResponse>({ results: [], failedResults: [] });
-
-    const [searchResponses, extractResponse] = await Promise.all([
-        searchPromise,
-        extractPromise,
-    ]);
+    // One failing request (rate limit, timeout) must not throw away the others.
+    const settled = await Promise.allSettled([...cleanQueries.map(cachedSearch), cachedExtract()]);
+    const searchResponses: TavilySearchResponse[] = [];
+    let extractResponse: TavilyExtractResponse = { results: [], failedResults: [] };
+    const failures: unknown[] = [];
+    settled.forEach((result, idx) => {
+        if (result.status === "rejected") {
+            failures.push(result.reason);
+            return;
+        }
+        if (idx < cleanQueries.length) searchResponses.push(result.value as TavilySearchResponse);
+        else extractResponse = result.value as TavilyExtractResponse;
+    });
+    const expectedCalls = cleanQueries.length + (cleanUrls.length > 0 ? 1 : 0);
+    if (failures.length > 0 && failures.length >= expectedCalls) {
+        throw failures[0] instanceof Error ? failures[0] : new Error(String(failures[0]));
+    }
+    if (failures.length > 0) {
+        console.warn(`[tavily] ${failures.length} of ${expectedCalls} research request(s) failed; using the rest.`);
+    }
 
     const sourceMap = new Map<string, TavilySourceItem>();
     const answers: string[] = [];
@@ -393,7 +477,7 @@ export async function runTavilyResearchBundle(options: {
     return {
         sources: Array.from(sourceMap.values()),
         answers,
-        evidenceContext: contextSections.join("\n").slice(0, 24_000),
+        evidenceContext: sanitizeWebEvidence(contextSections.join("\n")).slice(0, 24_000),
         executedQueries: searchResponses.map((s) => s.query),
         extractedUrls,
     };
