@@ -26,7 +26,7 @@ async function resolveClerkTestEmail(): Promise<string | null> {
 }
 
 test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => {
-    test("landing page renders canvas background, fills prompt input, exposes healthy API, and guards /workspace", async ({
+    test("landing page renders the ribbon, switches theme, fills prompt input, exposes healthy API, and guards /workspace", async ({
         page,
         request,
     }) => {
@@ -37,10 +37,10 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         await page.goto("/");
 
         await expect(
-            page.getByRole("heading", { name: /AI-Powered Website Builder/i })
+            page.getByRole("heading", { name: /Turn a sentence\s+into a working app/i })
         ).toBeVisible();
 
-        // Single <canvas> element replaces legacy multi-hundred DOM hexagon grid
+        // The decorative ribbon is a single <canvas>
         await expect(page.locator("section#hero canvas")).toBeVisible();
 
         const textarea = page.locator("section#hero textarea").first();
@@ -51,6 +51,16 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         await expect(searchBtn).toHaveAttribute("aria-pressed", "false");
         await searchBtn.click();
         await expect(searchBtn).toHaveAttribute("aria-pressed", "true");
+
+        // The visitor's theme choice applies at once and survives a reload
+        const html = page.locator("html");
+        const themeButton = page.getByRole("button", { name: /light and dark theme/i });
+        const startedDark = /\bdark\b/.test((await html.getAttribute("class")) ?? "");
+        const chosen = startedDark ? /\blight\b/ : /\bdark\b/;
+        await themeButton.click();
+        await expect(html).toHaveClass(chosen);
+        await page.reload();
+        await expect(html).toHaveClass(chosen);
 
         const healthRes = await request.get("/api/health");
         expect(healthRes.status()).toBe(200);
@@ -222,7 +232,7 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         await page.goto("/");
         const promptInput = page.locator("section#hero textarea").first();
         await promptInput.fill("Build a minimalist Pomodoro timer");
-        await page.getByRole("button", { name: /^Generate$/i }).click();
+        await page.locator("section#hero").getByRole("button", { name: /^Generate$/i }).click();
 
         await expect(page).toHaveURL(/\/workspace\?id=e2e_mock_ws/, { timeout: 25_000 });
 
