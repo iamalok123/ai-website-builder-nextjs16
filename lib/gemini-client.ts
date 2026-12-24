@@ -8,6 +8,15 @@ import {
     type Part,
 } from "@google/genai";
 import { applyPatch, normalizeFilePaths } from "@/lib/ai-json-parser";
+import {
+    allModelsDailyExhausted,
+    earliestModelRecovery,
+    orderModelsByAvailability,
+    recordModelOverloaded,
+    recordModelQuotaError,
+    recordModelSuccess,
+    recordModelUnavailable,
+} from "@/lib/gemini-quota";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
 export const DEFAULT_IMPROVE_GEMINI_MODEL = "gemini-4-hydrogen";
@@ -97,7 +106,25 @@ export function getGeminiCandidateModels(preferredModel?: string | null): string
         ...(normalizedPreferred ? [normalizedPreferred] : []),
         ...ACTIVE_GEMINI_STREAM_MODELS,
     ];
-    return [...new Set(ordered)];
+    return orderModelsByAvailability([...new Set(ordered)]);
+}
+
+/**
+ * Remembers why a model failed so later requests skip it until it recovers
+ * (daily quota → next Pacific midnight; per-minute quota → Google's retry hint).
+ */
+export function noteGeminiModelFailure(model: string, classified: ClassifiedGeminiError): void {
+    if (classified.kind === "quota_exceeded") {
+        recordModelQuotaError(model, classified.message);
+    } else if (classified.kind === "model_unavailable") {
+        recordModelUnavailable(model);
+    } else if (classified.kind === "overloaded" || classified.kind === "stream_or_network") {
+        recordModelOverloaded(model);
+    }
+}
+
+function allKnownGeminiModels(): string[] {
+    return [...new Set([...ACTIVE_GEMINI_STREAM_MODELS, ...ACTIVE_GEMINI_UNARY_FALLBACK_MODELS])];
 }
 
 /**
@@ -122,7 +149,7 @@ export function getImproveCandidateModels(
         "gemini-3.1-flash-lite",
         "gemini-3.5-flash-lite",
     ];
-    return [...new Set(ordered)];
+    return orderModelsByAvailability([...new Set(ordered)]);
 }
 
 function extractErrorStatusCode(err: unknown): number | undefined {
@@ -215,8 +242,15 @@ export function formatUserFacingGeminiError(err: unknown): string {
     const classified = classifyGeminiError(err);
 
     switch (classified.kind) {
-        case "quota_exceeded":
-            return "You have reached your Gemini API quota or rate limit. Please wait 60 seconds (or check your Google AI Studio billing/quota limits) and try again.";
+        case "quota_exceeded": {
+            const models = allKnownGeminiModels();
+            if (allModelsDailyExhausted(models)) {
+                const recovery = earliestModelRecovery(models);
+                const hours = recovery ? Math.max(1, Math.round((recovery - Date.now()) / 3_600_000)) : null;
+                return `Today's free Gemini quota is used up on every model. It resets at midnight Pacific time${hours ? ` (in about ${hours} hour${hours === 1 ? "" : "s"})` : ""}. Your credit was not charged.`;
+            }
+            return "Gemini's per-minute quota was reached. Please wait about a minute and try again. Your credit was not charged.";
+        }
         case "overloaded":
             return "Gemini AI servers are experiencing high demand across fallback models. Please try again in a few moments.";
         case "model_unavailable":
@@ -390,9 +424,12 @@ export async function streamGeminiWithFallback(
             }
 
             const totalTimer = setTimeout(() => attemptController.abort(), totalMs);
+            // Fallback models get a shorter first-chunk window: if the first model stalled,
+            // waiting the full window again doubles the user's wait.
+            const attemptFirstChunkMs = idx === 0 ? firstChunkMs : Math.min(firstChunkMs, 20_000);
             const firstChunkTimer = setTimeout(() => {
                 if (!gotAnyChunk) attemptController.abort();
-            }, firstChunkMs);
+            }, attemptFirstChunkMs);
 
             const refreshIdleTimer = () => {
                 if (idleTimer) clearTimeout(idleTimer);
@@ -485,6 +522,7 @@ export async function streamGeminiWithFallback(
                     onThoughtDetail(lastThoughtHeading, accumulatedThoughtText);
                 }
 
+                recordModelSuccess(model);
                 const groundingSources = Array.from(collectedSources.values());
                 return {
                     text: accumulated,
@@ -545,6 +583,7 @@ export async function streamGeminiWithFallback(
                 if (!classified.isRetryable) {
                     throw err;
                 }
+                noteGeminiModelFailure(model, classified);
 
                 const nextModel = streamCandidates[idx + 1];
                 console.warn(
@@ -560,7 +599,11 @@ export async function streamGeminiWithFallback(
                     );
                 }
 
-                const waitMs = classified.kind === "model_unavailable" ? 0 : retryDelayMs;
+                // Quota and missing-model errors are per model: switching needs no backoff.
+                const waitMs =
+                    classified.kind === "model_unavailable" || classified.kind === "quota_exceeded"
+                        ? 0
+                        : retryDelayMs;
                 await sleep(waitMs);
                 break; // Move to next model candidate
             } finally {
@@ -578,8 +621,9 @@ export async function streamGeminiWithFallback(
     const unaryFallbacks = ACTIVE_GEMINI_UNARY_FALLBACK_MODELS.filter(
         (m) => !streamCandidates.includes(m)
     );
-    const allUnaryCandidates =
-        unaryFallbacks.length > 0 ? unaryFallbacks : [...ACTIVE_GEMINI_UNARY_FALLBACK_MODELS];
+    const allUnaryCandidates = orderModelsByAvailability(
+        unaryFallbacks.length > 0 ? unaryFallbacks : [...ACTIVE_GEMINI_UNARY_FALLBACK_MODELS]
+    );
 
     for (const model of allUnaryCandidates) {
         if (externalSignal?.aborted) throw lastError ?? new Error("Request aborted");
@@ -601,6 +645,7 @@ export async function streamGeminiWithFallback(
                 },
             });
             const text = response.text || "";
+            if (text.trim().length > 0) recordModelSuccess(model);
             if (text.trim().length > 0 && (!validateCompletedText || validateCompletedText(text))) {
                 return {
                     text,
@@ -618,6 +663,7 @@ export async function streamGeminiWithFallback(
             const classified = classifyGeminiError(err);
             console.warn(`[gen-ai-code] Unary fallback ${model} failed (${classified.kind}).`);
             if (!classified.isRetryable) throw err;
+            noteGeminiModelFailure(model, classified);
         }
     }
 
@@ -651,12 +697,14 @@ export async function generateGeminiContentWithFallback(
         retryDelayMs = 350,
     } = options;
 
-    const candidates = [
-        ...getGeminiCandidateModels(preferredModel),
-        ...ACTIVE_GEMINI_UNARY_FALLBACK_MODELS.filter(
-            (m) => !ACTIVE_GEMINI_STREAM_MODELS.includes(m as (typeof ACTIVE_GEMINI_STREAM_MODELS)[number])
-        ),
-    ];
+    const candidates = orderModelsByAvailability([
+        ...new Set([
+            ...getGeminiCandidateModels(preferredModel),
+            ...ACTIVE_GEMINI_UNARY_FALLBACK_MODELS.filter(
+                (m) => !ACTIVE_GEMINI_STREAM_MODELS.includes(m as (typeof ACTIVE_GEMINI_STREAM_MODELS)[number])
+            ),
+        ]),
+    ]);
 
     let lastError: unknown;
 
@@ -677,6 +725,7 @@ export async function generateGeminiContentWithFallback(
                     },
                 },
             });
+            recordModelSuccess(model);
             const collectedSources = new Map<string, GroundingSource>();
             collectGroundingSources(response.candidates?.[0], collectedSources);
             const groundingSources = Array.from(collectedSources.values());
@@ -690,8 +739,13 @@ export async function generateGeminiContentWithFallback(
             if (externalSignal?.aborted) throw err;
             const classified = classifyGeminiError(err);
             if (!classified.isRetryable) throw err;
+            noteGeminiModelFailure(model, classified);
             console.warn(`[gen-ai-code] Repair call on ${model} failed (${classified.kind}), falling back...`);
-            await sleep(classified.kind === "model_unavailable" ? 0 : retryDelayMs);
+            await sleep(
+                classified.kind === "model_unavailable" || classified.kind === "quota_exceeded"
+                    ? 0
+                    : retryDelayMs
+            );
         }
     }
 
@@ -1169,6 +1223,7 @@ export async function runGeminiImproveAgent(
                     }
 
                     if (doneCalled) {
+                        recordModelSuccess(model);
                         return {
                             summary: finalSummary || "Updated workspace files.",
                             updatedFiles: agentUpdatedFiles,
@@ -1183,6 +1238,7 @@ export async function runGeminiImproveAgent(
                     nextMessage = responseParts;
                 }
 
+                recordModelSuccess(model);
                 return {
                     summary: finalSummary || lastAssistantText.trim() || "Updated workspace files.",
                     updatedFiles: agentUpdatedFiles,
@@ -1201,6 +1257,9 @@ export async function runGeminiImproveAgent(
                 if (classified.kind === "thinking_unsupported" && useThinking) {
                     useThinking = false;
                     continue;
+                }
+                if (classified.isRetryable) {
+                    noteGeminiModelFailure(model, classified);
                 }
                 if (hasAppliedPatches || !classified.isRetryable || idx === candidateModels.length - 1) {
                     throw err;
