@@ -1,6 +1,7 @@
 import { NotFoundError, Sandbox, SandboxNotFoundError } from "e2b";
 import type { FileData } from "@/types/workspace";
 import { sanitizeSandboxPath } from "@/lib/security";
+import { STARTER_KIT_FILES } from "@/lib/starter-kit";
 import {
     canonicalizeWorkspacePath,
     detectWorkspaceStack,
@@ -15,6 +16,7 @@ import {
     buildBackendSupervisorCommand,
     buildPythonSupervisorCommand,
     buildViteSupervisorCommand,
+    isStandardCompatibleViteConfig,
     NODE_MODULES_READY_CHECK_CMD,
     mergeStandardPackageJson,
     normalizeClientApiUrls,
@@ -338,13 +340,7 @@ export async function writeFilesToSandbox(
         for (const [key, code] of Object.entries(normalizedFiles)) {
             if (key === "vite.config.js" || key === "vite.config.ts" || key === "vite.config.mjs") {
                 hasViteConfig = true;
-                if (
-                    !code.includes("allowedHosts: true") ||
-                    !code.includes("usePolling") ||
-                    !code.includes("clientPort: 443") ||
-                    !code.includes("database.json") ||
-                    !code.includes("@tailwindcss/vite")
-                ) {
+                if (!isStandardCompatibleViteConfig(code)) {
                     normalizedFiles[key] = STANDARD_VITE_CONFIG;
                 }
             }
@@ -471,10 +467,15 @@ if (rootElement) {
         await sandbox.commands.run(`mkdir -p ${dirList}`);
     }
 
-    const writePromises = Object.entries(safeFiles).map(([safePath, code]) =>
-        sandbox.files.write(`${baseDir}/${safePath}`, code)
-    );
-    await Promise.all(writePromises);
+    // One batched upload instead of one HTTP request per file: far fewer
+    // connections to the sandbox, which matters on slow or lossy networks.
+    const entries = Object.entries(safeFiles).map(([safePath, code]) => ({
+        path: `${baseDir}/${safePath}`,
+        data: code,
+    }));
+    if (entries.length > 0) {
+        await sandbox.files.write(entries);
+    }
 
     return { stack, needsNpmInstall };
 }
@@ -508,13 +509,93 @@ export async function ensureSandboxSwap(sandbox: Sandbox): Promise<void> {
  */
 export async function prewarmSandboxBase(
     sandbox: Sandbox,
-    baseDir = "/home/user/app"
-): Promise<void> {
+    baseDir = "/home/user/app",
+    options: { bootServers?: boolean } = {}
+): Promise<{ serversWarm: boolean }> {
     await ensureSandboxSwap(sandbox);
-    await sandbox.commands.run(
-        `mkdir -p ${baseDir}/src ${baseDir}/components ${baseDir}/public && if [ -d /opt/zephyre-base/node_modules ] && [ ! -d ${baseDir}/node_modules ]; then (cp -al /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || cp -a /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || true); fi`,
+    const prep = await sandbox.commands.run(
+        `mkdir -p ${baseDir}/src ${baseDir}/components ${baseDir}/public && if [ -d /opt/zephyre-base/node_modules ] && [ ! -d ${baseDir}/node_modules ]; then (cp -al /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || cp -a /opt/zephyre-base/node_modules ${baseDir}/node_modules 2>/dev/null || true); fi; if [ -d ${baseDir}/node_modules/vite ]; then echo ${WARM_BASE_TOKEN}; fi`,
         { timeoutMs: 20_000 }
     );
+
+    // Only on the prebuilt template (dependencies already present): boot Vite and the API on a
+    // placeholder app while the AI is still generating, so "start" just swaps files in.
+    if (options.bootServers === false || process.env.E2B_WARM_SERVERS === "0") return { serversWarm: false };
+    if (!prep?.stdout?.includes(WARM_BASE_TOKEN)) return { serversWarm: false };
+    try {
+        await writeFilesToSandbox(sandbox, buildWarmPlaceholderFileData(), baseDir);
+        await startSandboxApp(sandbox, "react-node", baseDir, { needsNpmInstall: true });
+        return { serversWarm: true };
+    } catch (err) {
+        console.warn("[E2B] Warm server boot skipped:", err instanceof Error ? err.message.slice(0, 200) : err);
+        await sandbox.commands.run(`rm -f ${WARM_SERVERS_FLAG}`).catch(() => null);
+        return { serversWarm: false };
+    }
+}
+
+const WARM_BASE_TOKEN = "ZEPHYRE_BASE_READY";
+const WARM_SERVERS_TOKEN = "ZEPHYRE_SERVERS_WARM";
+/** Present while this sandbox's Vite + API supervisors are running and reusable. */
+const WARM_SERVERS_FLAG = "/tmp/zephyre-servers-warm";
+
+/**
+ * Minimal app whose imports cover the starter kit's packages, so Vite's dependency
+ * pre-bundling is already done when the real files arrive.
+ */
+export function buildWarmPlaceholderFileData(): FileData {
+    const files: Record<string, { code: string }> = {};
+    for (const [path, code] of Object.entries(STARTER_KIT_FILES)) files[path] = { code };
+    files["/src/App.jsx"] = {
+        code: `import { motion } from "motion/react";
+import { Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { Tabs } from "@/components/ui/tabs";
+import { Toaster } from "@/components/ui/toast";
+import { ThemeToggle } from "@/components/ui/theme-toggle";
+import { api } from "@/lib/api";
+
+export default function App() {
+  void Dialog; void Tabs; void api;
+  return (
+    <motion.main className="min-h-screen grid place-items-center bg-background text-foreground">
+      <Sparkles className="h-5 w-5" /> <Button>Preparing preview…</Button> <ThemeToggle />
+      <Toaster />
+    </motion.main>
+  );
+}
+`,
+    };
+    files["/src/index.css"] = { code: STANDARD_TAILWIND_CSS };
+    files["/src/main.jsx"] = {
+        code: `import { StrictMode } from "react";
+import ReactDOM from "react-dom/client";
+import App from "./App.jsx";
+import "./index.css";
+
+ReactDOM.createRoot(document.getElementById("root")).render(<StrictMode><App /></StrictMode>);
+`,
+    };
+    files["/index.html"] = {
+        code: `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Preparing preview</title></head>
+<body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>`,
+    };
+    files["/vite.config.js"] = { code: STANDARD_VITE_CONFIG };
+    return {
+        title: "Preparing preview",
+        files,
+        dependencies: {
+            clsx: "^2.1.1",
+            "tailwind-merge": "^3.0.0",
+            "lucide-react": "^1.16.0",
+            "@radix-ui/react-dialog": "^1.1.0",
+            "@radix-ui/react-tabs": "^1.1.0",
+            motion: "latest",
+            express: "^4.21.2",
+            cors: "^2.8.5",
+        },
+    };
 }
 
 /**
@@ -529,11 +610,44 @@ export async function startSandboxApp(
 ): Promise<{ previewUrl: string; trafficAccessToken?: string; isPublic: boolean }> {
     await ensureSandboxSwap(sandbox);
 
+    const warmProbe = await sandbox.commands
+        .run(`test -f ${WARM_SERVERS_FLAG} && echo ${WARM_SERVERS_TOKEN} || true`)
+        .catch(() => null);
+    const serversWarm = Boolean(warmProbe?.stdout?.includes(WARM_SERVERS_TOKEN));
+
     if (stack === "python") {
+        if (serversWarm) {
+            // The warm placeholder holds port 3000; stop it before the Python app starts.
+            await sandbox.commands
+                .run(`pkill -f "vite --host 0.0.0.0 --port 300[0]" 2>/dev/null; pkill -f "BACKEND_PORT=3001 [n]ode" 2>/dev/null; (fuser -k 3000/tcp 2>/dev/null || true); (fuser -k 3001/tcp 2>/dev/null || true); rm -f ${WARM_SERVERS_FLAG}; true`)
+                .catch(() => null);
+        }
         await sandbox.commands.run(
             `cd ${baseDir} && if [ -f /opt/zephyre-base/.zephyre-template-v1 ] && [ ! -s requirements.txt ]; then exit 0; fi; if [ -f requirements.txt ]; then pip install -q -r requirements.txt > /tmp/pip-install.log 2>&1 || true; fi`
         );
         await sandbox.commands.run(buildPythonSupervisorCommand(baseDir));
+    } else if (serversWarm) {
+        // Vite is already running with deps pre-bundled: install anything new, then reload.
+        const install = await sandbox.commands.run(
+            `cd ${baseDir} && (${NODE_MODULES_READY_CHECK_CMD} 2>/dev/null && echo DEPS_READY || (npm install --prefer-offline --no-audit --no-fund --legacy-peer-deps > /tmp/npm-install.log 2>&1 || npm install --no-audit --no-fund --force >> /tmp/npm-install.log 2>&1 || echo "NPM_INSTALL_FAILED"))`,
+            { timeoutMs: 120_000 }
+        );
+        if (install.stdout.includes("NPM_INSTALL_FAILED")) {
+            const installLog = await sandbox.commands.run("tail -n 30 /tmp/npm-install.log 2>&1 || true").catch(() => null);
+            console.error(`[E2B] npm install failed in ${baseDir}:`, installLog?.stdout?.trim() || "");
+        }
+        const installedNewDeps = !install.stdout.includes("DEPS_READY");
+        // Restart the API so it loads the real seed data and routes; restart Vite only when
+        // packages were added (it re-runs dependency optimisation on restart).
+        await sandbox.commands.run(
+            `cd ${baseDir} && pkill -f "BACKEND_PORT=3001 [n]ode" 2>/dev/null; (fuser -k 3001/tcp 2>/dev/null || true); ${
+                installedNewDeps ? `pkill -f "vite --host 0.0.0.0 --port 300[0]" 2>/dev/null; (fuser -k 3000/tcp 2>/dev/null || true);` : ""
+            } true`
+        );
+        await sandbox.commands.run(buildBackendSupervisorCommand(baseDir));
+        if (installedNewDeps) {
+            await sandbox.commands.run(buildViteSupervisorCommand(baseDir));
+        }
     } else {
         const needsExtraInstall = options?.needsNpmInstall !== false;
         const installCmd = needsExtraInstall
@@ -612,6 +726,10 @@ export async function startSandboxApp(
         const log = await sandbox.commands.run(`tail -n 25 ${logFile} 2>&1 || true`).catch(() => null);
         const logText = log?.stdout?.trim() || "";
         throw new Error(`Development server failed to boot on port 3000: ${logText.slice(0, 300) || "Port 3000 connection refused"}`);
+    }
+
+    if (stack !== "python") {
+        await sandbox.commands.run(`touch ${WARM_SERVERS_FLAG}`).catch(() => null);
     }
 
     const host = sandbox.getHost(3000);

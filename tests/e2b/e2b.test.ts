@@ -161,6 +161,102 @@ describe("E2B Sandbox Configuration & Stack Detection", () => {
       expect(installCmd).toContain("cp -al /opt/zephyre-base/node_modules /home/user/app/node_modules");
     });
 
+    it("reuses warm Vite servers: restarts only the API when dependencies are already installed", async () => {
+      const commandsRun: string[] = [];
+      const fakeSandbox = {
+        sandboxId: "sb_warm",
+        trafficAccessToken: undefined,
+        getHost: () => "3000-sb_warm.e2b.app",
+        commands: {
+          run: vi.fn(async (cmd: string) => {
+            commandsRun.push(cmd);
+            if (cmd.includes("zephyre-servers-warm") && cmd.startsWith("test -f")) {
+              return { stdout: "ZEPHYRE_SERVERS_WARM", stderr: "", exitCode: 0 };
+            }
+            if (cmd.includes("DEPS_READY")) return { stdout: "DEPS_READY", stderr: "", exitCode: 0 };
+            return { stdout: "", stderr: "", exitCode: 0 };
+          }),
+        },
+      } as unknown as Sandbox;
+
+      await startSandboxApp(fakeSandbox, "react-node", "/home/user/app", { needsNpmInstall: true });
+      expect(commandsRun.some((c) => c.includes('pkill -f "BACKEND_PORT=3001 [n]ode"'))).toBe(true);
+      expect(commandsRun.some((c) => c.includes("vite --host 0.0.0.0 --port 3000 ||"))).toBe(false);
+      expect(commandsRun.some((c) => c.includes("fuser -k 3000/tcp"))).toBe(false);
+    });
+
+    it("restarts warm Vite when new packages had to be installed", async () => {
+      const commandsRun: string[] = [];
+      const fakeSandbox = {
+        sandboxId: "sb_warm2",
+        trafficAccessToken: undefined,
+        getHost: () => "3000-sb_warm2.e2b.app",
+        commands: {
+          run: vi.fn(async (cmd: string) => {
+            commandsRun.push(cmd);
+            if (cmd.startsWith("test -f") && cmd.includes("zephyre-servers-warm")) {
+              return { stdout: "ZEPHYRE_SERVERS_WARM", stderr: "", exitCode: 0 };
+            }
+            return { stdout: "", stderr: "", exitCode: 0 };
+          }),
+        },
+      } as unknown as Sandbox;
+
+      await startSandboxApp(fakeSandbox, "react-node", "/home/user/app", { needsNpmInstall: true });
+      expect(commandsRun.some((c) => c.includes('pkill -f "vite --host 0.0.0.0 --port 300[0]"'))).toBe(true);
+      expect(commandsRun.some((c) => c.includes("vite --host 0.0.0.0 --port 3000 ||"))).toBe(true);
+    });
+
+    it("stops warm Node servers before booting a Python app on port 3000", async () => {
+      const commandsRun: string[] = [];
+      const fakeSandbox = {
+        sandboxId: "sb_py",
+        trafficAccessToken: undefined,
+        getHost: () => "3000-sb_py.e2b.app",
+        commands: {
+          run: vi.fn(async (cmd: string) => {
+            commandsRun.push(cmd);
+            if (cmd.startsWith("test -f") && cmd.includes("zephyre-servers-warm")) {
+              return { stdout: "ZEPHYRE_SERVERS_WARM", stderr: "", exitCode: 0 };
+            }
+            return { stdout: "", stderr: "", exitCode: 0 };
+          }),
+        },
+      } as unknown as Sandbox;
+
+      await startSandboxApp(fakeSandbox, "python", "/home/user/app");
+      const killIdx = commandsRun.findIndex((c) => c.includes('pkill -f "vite --host 0.0.0.0 --port 300[0]"'));
+      const pyIdx = commandsRun.findIndex((c) => c.includes("python3 main.py"));
+      expect(killIdx).toBeGreaterThanOrEqual(0);
+      expect(pyIdx).toBeGreaterThan(killIdx);
+      expect(commandsRun.some((c) => c.startsWith("touch /tmp/zephyre-servers-warm"))).toBe(false);
+    });
+
+    it("prewarm boots placeholder servers only on the prebuilt template", async () => {
+      const writes: unknown[] = [];
+      const make = (hasBase: boolean) =>
+        ({
+          sandboxId: "sb_pw",
+          trafficAccessToken: undefined,
+          getHost: () => "3000-sb_pw.e2b.app",
+          files: { write: vi.fn(async (entries: unknown) => { writes.push(entries); }) },
+          commands: {
+            run: vi.fn(async (cmd: string) => ({
+              stdout: hasBase && cmd.includes("ZEPHYRE_BASE_READY") ? "ZEPHYRE_BASE_READY" : "",
+              stderr: "",
+              exitCode: 0,
+            })),
+          },
+        }) as unknown as Sandbox;
+
+      expect(await prewarmSandboxBase(make(false))).toEqual({ serversWarm: false });
+      expect(writes).toHaveLength(0);
+      expect(await prewarmSandboxBase(make(true))).toEqual({ serversWarm: true });
+      const written = writes[0] as Array<{ path: string; data: string }>;
+      expect(written.some((e) => e.path.endsWith("/src/App.jsx") && e.data.includes("Preparing preview"))).toBe(true);
+      expect(written.some((e) => e.path.endsWith("/server.js"))).toBe(true);
+    });
+
     it("prewarmSandboxBase prepares directories and hardlinks pre-warmed node_modules", async () => {
       const commandsRun: string[] = [];
       const fakeSandbox = {

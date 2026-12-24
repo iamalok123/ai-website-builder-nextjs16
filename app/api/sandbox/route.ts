@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { emitInngestEvent } from "@/lib/inngest/client";
 import { NextRequest, NextResponse } from "next/server";
 import {
     createE2bSandbox,
@@ -220,6 +221,14 @@ export async function POST(req: NextRequest) {
             }
 
             // Reuse speculatively pre-warmed sandbox if healthy; fall back to fresh creation otherwise
+            const timings: Record<string, number> = {};
+            let stageStartedAt = Date.now();
+            const lap = (name: string) => {
+                const now = Date.now();
+                timings[name] = now - stageStartedAt;
+                stageStartedAt = now;
+            };
+            let reusedWarm = false;
             let sandbox;
             if (warmSandboxId) {
                 const warmAccess = await ensureOwnedSandbox(warmSandboxId, userId);
@@ -230,6 +239,7 @@ export async function POST(req: NextRequest) {
                     try {
                         sandbox = await connectE2bSandbox(warmSandboxId);
                         await sandbox.setTimeout(E2B_SANDBOX_TIMEOUT_MS).catch(() => {});
+                        reusedWarm = true;
                     } catch {
                         sandbox = undefined;
                     }
@@ -239,9 +249,11 @@ export async function POST(req: NextRequest) {
             if (!sandbox) {
                 sandbox = await createE2bSandbox(E2B_SANDBOX_TIMEOUT_MS, userId);
             }
+            lap(reusedWarm ? "connect" : "create");
 
             // Write project files to the container filesystem
             const { stack, needsNpmInstall } = await writeFilesToSandbox(sandbox, fileData);
+            lap("write");
 
             // Start dev server and get exposed public URL
             const { previewUrl, trafficAccessToken, isPublic } = await startSandboxApp(
@@ -249,6 +261,22 @@ export async function POST(req: NextRequest) {
                 stack,
                 "/home/user/app",
                 { needsNpmInstall }
+            );
+            lap("boot");
+            emitInngestEvent({
+                name: "zephyre/sandbox.started",
+                data: {
+                    userId,
+                    workspaceId: ownedWorkspace?.id ?? null,
+                    sandboxId: sandbox.sandboxId,
+                    reusedWarm,
+                    needsNpmInstall,
+                    stack,
+                    timings,
+                },
+            });
+            console.info(
+                `[E2B Sandbox Start] ${sandbox.sandboxId} ready ${JSON.stringify({ ...timings, reusedWarm, needsNpmInstall, stack })}`
             );
 
             if (ownedWorkspace) {
@@ -270,6 +298,8 @@ export async function POST(req: NextRequest) {
                 proxyUrl,
                 isPublic,
                 stack,
+                timings,
+                reusedWarm,
             });
 
             applySandboxCookies(
