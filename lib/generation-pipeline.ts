@@ -2,7 +2,12 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/prisma";
 import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
 import type { AgentProcessData, FileData, Message, WorkspaceSnapshotSummary } from "@/types/workspace";
-import { validateDependencies } from "@/lib/npm-validator";
+import { BUILTIN_SAFE_PACKAGES, validateDependencies } from "@/lib/npm-validator";
+import { collectBareImports, runAutofixers, type AutofixChange } from "@/lib/autofix";
+import { ensureStarterKitFiles, STARTER_KIT_DEPENDENCIES } from "@/lib/starter-kit";
+import { restoreStarterKitFiles } from "@/lib/kit-enforcer";
+import { parseTaggedOutput } from "@/lib/llm-protocol";
+import { buildRepairPromptV2, REPAIR_SYSTEM_PROMPT_V2, type RepairIssue } from "@/lib/prompts-v2";
 import {
     applyFileChanges,
     ensureStandardFiles,
@@ -101,6 +106,32 @@ export interface VerifyHealOptions {
     contextLabel: string;
     onStatus?: (message: string) => void;
     onRepairedFile?: (path: string, code: string) => void;
+    /** "tags" repairs with the tagged protocol on a light model; "json" keeps the legacy path. */
+    protocol?: "tags" | "json";
+    /** Model for routine repairs (defaults to preferredModel). A missing App always uses preferredModel. */
+    repairModel?: string;
+    /** True when this turn created the app, so the whole starter kit is added. */
+    isNewApp?: boolean;
+    /** Problems found before verification (e.g. SEARCH blocks that did not apply). */
+    extraIssues?: RepairIssue[];
+    onAutofix?: (changes: AutofixChange[]) => void;
+}
+
+/**
+ * Finds packages imported by the code that are neither installed nor declared,
+ * checks them against the npm registry, and returns the ones that exist.
+ */
+export async function inferMissingDependencies(
+    files: Record<string, { code: string }>,
+    declared: Record<string, string>
+): Promise<Record<string, string>> {
+    const missing: Record<string, string> = {};
+    for (const pkg of collectBareImports(files)) {
+        if (pkg in declared || BUILTIN_SAFE_PACKAGES.has(pkg) || pkg in STARTER_KIT_DEPENDENCIES) continue;
+        missing[pkg] = "latest";
+    }
+    if (Object.keys(missing).length === 0) return {};
+    return validateDependencies(missing);
 }
 
 /**
@@ -127,6 +158,11 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
         contextLabel,
         onStatus,
         onRepairedFile,
+        protocol = "json",
+        repairModel,
+        isNewApp = false,
+        extraIssues = [],
+        onAutofix,
     } = options;
 
     const normalizedInput = normalizeFilePaths(files);
@@ -137,8 +173,26 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
         (!incomingAppCode?.trim() ||
             (requireCompleteApp && isEmergencyFallbackAppStub(incomingAppCode)));
 
-    const ensured = ensureStandardFiles(files, dependencies, title);
+    // On a new app, swap model-written copies of kit files back to the kit where provably compatible.
+    const restoredKit = !isPython && isNewApp ? restoreStarterKitFiles(normalizedInput) : null;
+    if (restoredKit && restoredKit.restored.length > 0) {
+        console.info(`[${contextLabel}] Restored starter-kit files: ${restoredKit.restored.join(", ")}`);
+    }
+    const kitInput = restoredKit ? restoredKit.files : files;
+    const withKit = isPython ? { files, added: [] as string[] } : ensureStarterKitFiles(kitInput, { isNewApp });
+    const kitDeps: Record<string, string> = {};
+    if (withKit.added.length > 0 || isNewApp) {
+        for (const [pkg, ver] of Object.entries(STARTER_KIT_DEPENDENCIES)) {
+            if (!(pkg in dependencies)) kitDeps[pkg] = ver;
+        }
+    }
+    const ensured = ensureStandardFiles(withKit.files, { ...kitDeps, ...dependencies }, title);
     let fullFiles = validateAndHydrateDesignFiles(ensured.files, designSpec);
+    const autofixed = isPython ? { files: fullFiles, changes: [] as AutofixChange[] } : runAutofixers(fullFiles);
+    fullFiles = autofixed.files;
+    if (autofixed.changes.length > 0) {
+        onAutofix?.(autofixed.changes);
+    }
     let fullDeps = { ...ensured.dependencies };
     if (fullFiles["/package.json"]) {
         try {
@@ -163,6 +217,9 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
 
     onStatus?.("Verifying build integrity…");
     let syntaxErrors = validateProjectSyntax(fullFiles);
+    for (const issue of extraIssues) {
+        syntaxErrors.push({ path: issue.path, message: issue.message, line: issue.line });
+    }
     if (missingRootBeforeEnsure) {
         syntaxErrors = [
             {
@@ -194,30 +251,44 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
         );
 
         try {
-            const includeSiblingContext =
-                missingRootBeforeEnsure || syntaxErrors.some((e) => e.path === "/src/App.jsx");
-            const repairPrompt = buildSyntaxRepairPrompt(syntaxErrors, fullFiles, {
-                userPrompt,
-                designGuidance,
-                includeSiblingContext,
-            });
+            const useTags = protocol === "tags" && !isPython;
+            let repairPrompt: string;
+            if (useTags) {
+                repairPrompt = buildRepairPromptV2(syntaxErrors, fullFiles, userPrompt);
+                if (missingRootBeforeEnsure && designGuidance) repairPrompt += `\n\n${designGuidance}`;
+            } else {
+                const includeSiblingContext =
+                    missingRootBeforeEnsure || syntaxErrors.some((e) => e.path === "/src/App.jsx");
+                repairPrompt = buildSyntaxRepairPrompt(syntaxErrors, fullFiles, {
+                    userPrompt,
+                    designGuidance,
+                    includeSiblingContext,
+                });
+            }
             const repairResult = await generateGeminiContentWithFallback({
                 client: aiModels,
-                preferredModel,
+                // Rebuilding a missing App is real generation work; small fixes go to the light model.
+                preferredModel: missingRootBeforeEnsure ? preferredModel : repairModel || preferredModel,
                 contents: [{ role: "user", parts: [{ text: repairPrompt }] }],
-                config: {
-                    systemInstruction: DIAGNOSTIC_FIX_SYSTEM_PROMPT,
-                    temperature: 0.15,
-                    maxOutputTokens: 65536,
-                    responseMimeType: "application/json",
-                },
+                config: useTags
+                    ? {
+                          systemInstruction: REPAIR_SYSTEM_PROMPT_V2,
+                          temperature: 0.15,
+                          maxOutputTokens: 65536,
+                      }
+                    : {
+                          systemInstruction: DIAGNOSTIC_FIX_SYSTEM_PROMPT,
+                          temperature: 0.15,
+                          maxOutputTokens: 65536,
+                          responseMimeType: "application/json",
+                      },
                 externalSignal,
             });
 
             const repairRaw = repairResult.text || "";
             if (!repairRaw.trim()) break;
 
-            const repairedParsed = parseLlmJson(repairRaw);
+            const repairedParsed = useTags ? parseTaggedOutput(repairRaw) : parseLlmJson(repairRaw);
             if (!repairedParsed.files || Object.keys(repairedParsed.files).length === 0) {
                 break;
             }
@@ -225,6 +296,11 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
             const reapplied = applyFileChanges(fullFiles, repairedParsed.files);
             const reEnsured = ensureStandardFiles(reapplied, fullDeps, title);
             fullFiles = validateAndHydrateDesignFiles(reEnsured.files, designSpec);
+            if (!isPython) {
+                const refixed = runAutofixers(fullFiles);
+                fullFiles = refixed.files;
+                if (refixed.changes.length > 0) onAutofix?.(refixed.changes);
+            }
             fullDeps = reEnsured.dependencies;
 
             for (const [repairedPath, repairedObj] of Object.entries(repairedParsed.files)) {

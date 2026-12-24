@@ -1,9 +1,11 @@
+import { ensureStarterKitFiles } from "@/lib/starter-kit";
 import * as babelParser from "@babel/parser";
 import { jsonrepair } from "jsonrepair";
 import {
     STANDARD_TAILWIND_CSS,
     STANDARD_VITE_CONFIG,
     ZEPHYRE_ERROR_BRIDGE_SCRIPT,
+    isStandardCompatibleViteConfig,
     mergeStandardPackageJson,
     normalizeCssForTailwindV4,
     stripTailwindCdnScript,
@@ -458,6 +460,10 @@ function resolveRelativeWorkspaceImport(
     specifier: string,
     workspaceKeys: Set<string>
 ): string | null {
+    // "@/x" is the Vite alias for "/src/x"
+    if (specifier.startsWith("@/")) {
+        return resolveRelativeWorkspaceImport("/src/index.js", `./${specifier.slice(2)}`, workspaceKeys);
+    }
     const dir = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/")) : "";
     const rawJoined = specifier.startsWith("./")
         ? `${dir}/${specifier.slice(2)}`
@@ -792,7 +798,11 @@ export function validateProjectSyntax(
         const reported = new Set<string>();
         for (const [sourcePath, info] of moduleMap.entries()) {
             for (const imp of info.imports) {
-                if (!imp.specifier.startsWith("./") && !imp.specifier.startsWith("../")) {
+                if (
+                    !imp.specifier.startsWith("./") &&
+                    !imp.specifier.startsWith("../") &&
+                    !imp.specifier.startsWith("@/")
+                ) {
                     continue;
                 }
                 if (IGNORED_ASSET_EXTENSION_RE.test(imp.specifier)) {
@@ -926,7 +936,8 @@ export function canAcceptPartialLlmFiles(
         }
     }
 
-    const scaffolded = ensureStandardFiles(codeOnlyFiles, {}, "App");
+    const withKit = ensureStarterKitFiles(codeOnlyFiles, { isNewApp: true }).files;
+    const scaffolded = ensureStandardFiles(withKit, {}, "App");
     const syntaxErrors = validateProjectSyntax(scaffolded.files);
 
     return !syntaxErrors.some(
@@ -1902,12 +1913,8 @@ export function ensureStandardFiles(
     const viteKey = Object.keys(updatedFiles).find(
         (k) => k === "/vite.config.js" || k === "/vite.config.ts"
     );
-    if (
-        !viteKey ||
-        !updatedFiles[viteKey].code.includes("allowedHosts: true") ||
-        !updatedFiles[viteKey].code.includes("usePolling") ||
-        !updatedFiles[viteKey].code.includes("@tailwindcss/vite")
-    ) {
+    if (!viteKey || !isStandardCompatibleViteConfig(updatedFiles[viteKey].code)) {
+        if (viteKey && viteKey !== "/vite.config.js") delete updatedFiles[viteKey];
         updatedFiles["/vite.config.js"] = {
             code: STANDARD_VITE_CONFIG,
         };

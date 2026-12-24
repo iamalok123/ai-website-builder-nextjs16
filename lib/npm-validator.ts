@@ -1,4 +1,4 @@
-const BUILTIN_SAFE_PACKAGES = new Set([
+export const BUILTIN_SAFE_PACKAGES: ReadonlySet<string> = new Set([
     "react",
     "react-dom",
     "lucide-react",

@@ -19,7 +19,14 @@ const mockWorkspaceFindFirst = vi.fn();
 const mockWorkspaceUpdate = vi.fn();
 const mockWorkspaceUpdateMany = vi.fn();
 const mockWorkspaceCreate = vi.fn();
-const mockTransaction = vi.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops));
+const mockTransaction = vi.fn(async (ops: unknown): Promise<unknown> => {
+  if (typeof ops === "function") {
+    // Interactive transaction: run the callback against the same mocked client.
+    const { db } = await import("@/lib/prisma");
+    return (ops as (tx: unknown) => Promise<unknown>)(db);
+  }
+  return Promise.all(ops as Array<Promise<unknown>>);
+});
 const mockStreamGemini = vi.fn();
 const mockGenerateGemini = vi.fn();
 const mockRunImproveAgent = vi.fn();
@@ -75,7 +82,7 @@ vi.mock("@/lib/e2b", () => ({
 
 vi.mock("@/lib/prisma", () => ({
   db: {
-    $transaction: (...args: unknown[]) => mockTransaction(args[0] as Array<Promise<unknown>>),
+    $transaction: (...args: unknown[]) => mockTransaction(args[0]),
     user: {
       findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
       updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
@@ -120,6 +127,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     vi.clearAllMocks();
     mockAjProtect.mockResolvedValue({ isDenied: () => false });
     mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    mockWorkspaceUpdateMany.mockResolvedValue({ count: 1 });
     mockDeleteSandboxFiles.mockResolvedValue(1);
     mockReadSandboxBackendError.mockResolvedValue(null);
   });
@@ -659,11 +667,11 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       (call) => Boolean((call[0] as { data?: { fileData?: unknown; messages?: unknown } })?.data?.fileData || (call[0] as { data?: { fileData?: unknown; messages?: unknown } })?.data?.messages)
     );
     expect(commitCalls).toHaveLength(0);
-    expect(mockWorkspaceUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: { activeRequestId: null },
-      })
-    );
+    // The pending marker is cleared and refunded together, only if it is still present.
+    expect(mockWorkspaceUpdateMany).toHaveBeenCalledWith({
+      where: { id: "ws_auth_1", userId: "db_user_a", activeRequestId: "pending:req-abort-1" },
+      data: { activeRequestId: null },
+    });
     expect(mockUserUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: { credits: { increment: 1 } },
@@ -916,6 +924,164 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(fileEvents[0]).toMatchObject({ path: "/src/components/Hero.jsx" });
     expect(fileEvents[1]).toMatchObject({ path: "/src/App.jsx" });
     expect(events.some((e) => e.type === "done" && e.workspaceId === "ws_stream_1")).toBe(true);
+  });
+
+  it("streams tagged-protocol files, adds the starter kit, and records the prompt version", async () => {
+    const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
+
+    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 5, plan: "free" });
+    mockUserUpdateMany.mockResolvedValueOnce({ count: 1 });
+    mockWorkspaceCreate.mockResolvedValue({ id: "ws_tags_1" });
+    mockWorkspaceUpdate.mockResolvedValue({ id: "ws_tags_1" });
+
+    const tagged = [
+      "<title>Tag Stream</title>",
+      '<file path="/src/components/Hero.jsx">',
+      'import { Button } from "@/components/ui/button";',
+      'import { Github } from "lucide-react";',
+      "export default function Hero() { return <section><Github /><Button>Go</Button></section>; }",
+      "</file>",
+      '<file path="/src/App.jsx">',
+      'import Hero from "./components/Hero";',
+      'import { Toaster } from "@/components/ui/toast";',
+      "export default function App() { const [open] = useState(false); return <main data-open={open}><Hero /><Toaster /></main>; }",
+      "</file>",
+      "<summary>",
+      "Built a hero page.",
+      "</summary>",
+    ].join("\n");
+
+    mockStreamGemini.mockImplementationOnce(async (opts: { onTextChunk?: (t: string) => void; config?: { responseMimeType?: string } }) => {
+      expect(opts.config?.responseMimeType).toBeUndefined();
+      const splitPoint = tagged.indexOf('<file path="/src/App.jsx">');
+      opts.onTextChunk?.(tagged.slice(0, splitPoint));
+      opts.onTextChunk?.(tagged);
+      return { text: tagged, modelUsed: "gemini-3.6-flash", finishReason: "STOP", recoveredPartial: false };
+    });
+
+    const res = await genPost(
+      new NextRequest("http://localhost/api/gen-ai-code", {
+        method: "POST",
+        body: JSON.stringify({
+          workspaceId: null,
+          userId: "db_user_a",
+          requestId: "req-tags-1",
+          messages: [{ role: "user", content: "Build a hero landing page" }],
+          fileData: null,
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(res.status).toBe(200);
+    const events = (await res.text())
+      .split("\n\n")
+      .filter((line) => line.startsWith("data: "))
+      .map((line) => JSON.parse(line.slice(6)));
+
+    const fileEvents = events.filter((e) => e.type === "file");
+    expect(fileEvents.map((e) => e.path)).toEqual(["/src/components/Hero.jsx", "/src/App.jsx"]);
+    const done = events.find((e) => e.type === "done");
+    expect(done).toBeTruthy();
+    const files = done.fileData.files as Record<string, { code: string }>;
+    expect(files["/src/components/ui/button.jsx"]).toBeTruthy();
+    expect(files["/server.js"].code).toContain("/api/:collection");
+    expect(files["/src/components/Hero.jsx"].code).toContain("Code2 as Github");
+    expect(files["/src/App.jsx"].code).toContain('import { useState } from "react";');
+    expect(files["/vite.config.js"].code).toContain("alias");
+    expect(done.assistantMessage).toContain("Built a hero page.");
+    expect(done.agentProcess.promptVersion).toMatch(/^v2\./);
+  });
+
+  it("applies tagged follow-up edits, repairs a failed SEARCH block on the light model, and uses Lite for small edits", async () => {
+    const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
+
+    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockUserFindUnique.mockResolvedValue({ id: "db_user_a", credits: 5, plan: "free" });
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    mockWorkspaceFindUnique.mockResolvedValue({
+      id: "ws_edit_1",
+      version: 3,
+      messages: [],
+      fileData: {
+        title: "Edit App",
+        dependencies: {},
+        files: {
+          "/src/App.jsx": { code: "export default function App() {\n  return <h1 className=\"text-xl\">Hello</h1>;\n}\n" },
+          "/src/components/Footer.jsx": { code: "export default function Footer() {\n  return <footer>Old footer</footer>;\n}\n" },
+        },
+      },
+    });
+    mockWorkspaceUpdate.mockResolvedValue({ id: "ws_edit_1" });
+
+    const tagged = [
+      '<edit path="/src/App.jsx">',
+      "<<<<<<< SEARCH",
+      '  return <h1 className="text-xl">Hello</h1>;',
+      "=======",
+      '  return <h1 className="text-4xl">Hello</h1>;',
+      ">>>>>>> REPLACE",
+      "</edit>",
+      '<edit path="/src/components/Footer.jsx">',
+      "<<<<<<< SEARCH",
+      "  return <footer>Missing text</footer>;",
+      "=======",
+      "  return <footer>New footer</footer>;",
+      ">>>>>>> REPLACE",
+      "</edit>",
+      "<summary>",
+      "Made the heading bigger.",
+      "</summary>",
+    ].join("\n");
+    mockStreamGemini.mockImplementationOnce(async () => ({
+      text: tagged,
+      modelUsed: "gemini-3.5-flash-lite",
+      finishReason: "STOP",
+      recoveredPartial: false,
+    }));
+    mockGenerateGemini.mockImplementationOnce(async () => ({
+      text: '<file path="/src/components/Footer.jsx">\nexport default function Footer() {\n  return <footer>New footer</footer>;\n}\n</file>\n<summary>Fixed footer.</summary>',
+      modelUsed: "gemini-3.5-flash-lite",
+    }));
+
+    const res = await genPost(
+      new NextRequest("http://localhost/api/gen-ai-code", {
+        method: "POST",
+        body: JSON.stringify({
+          workspaceId: "ws_edit_1",
+          userId: "db_user_a",
+          requestId: "req-edit-1",
+          messages: [{ role: "user", content: "make the heading bigger" }],
+          fileData: null,
+        }),
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    expect(res.status).toBe(200);
+    const events = (await res.text())
+      .split("\n\n")
+      .filter((line) => line.startsWith("data: "))
+      .map((line) => JSON.parse(line.slice(6)));
+    const errorEvent = events.find((e) => e.type === "error");
+    expect(errorEvent).toBeUndefined();
+    const done = events.find((e) => e.type === "done");
+    expect(done).toBeTruthy();
+
+    const streamArgs = mockStreamGemini.mock.calls[0][0] as { preferredModel: string; contents: Array<{ parts: Array<{ text?: string }> }> };
+    expect(streamArgs.preferredModel).toBe("gemini-3.5-flash-lite");
+    const lastText = streamArgs.contents.at(-1)!.parts.map((p) => p.text ?? "").join("");
+    expect(lastText).toContain('<file path="/src/components/Footer.jsx">');
+    expect(lastText).not.toContain("MANDATORY DOMAIN BLUEPRINT");
+
+    const repairArgs = mockGenerateGemini.mock.calls[0][0] as { preferredModel: string; contents: Array<{ parts: Array<{ text: string }> }> };
+    expect(repairArgs.preferredModel).toBe("gemini-3.5-flash-lite");
+    expect(repairArgs.contents[0].parts[0].text).toContain("did not match");
+
+    const files = done.fileData.files as Record<string, { code: string }>;
+    expect(files["/src/App.jsx"].code).toContain("text-4xl");
+    expect(files["/src/components/Footer.jsx"].code).toContain("New footer");
+    // Legacy projects don't get the generic server forced on them
+    expect(files["/server.js"]).toBeUndefined();
   });
 
   it("validates request payloads with Zod, skips historical binary image fetches to cap memory, and enables conditional search/URL tools", async () => {

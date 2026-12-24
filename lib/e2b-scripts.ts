@@ -288,9 +288,13 @@ export const STANDARD_VITE_CONFIG = `
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import path from 'node:path';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: { '@': path.resolve(import.meta.dirname, 'src') },
+  },
   server: {
     host: '0.0.0.0',
     port: 3000,
@@ -775,6 +779,21 @@ if (import.meta.hot) {
  * Rewrites hardcoded localhost:3001 backend URLs in client source files to relative /api
  * paths so browser previews route cleanly through Vite's /api proxy.
  */
+/**
+ * True when a vite config has every setting the sandbox relies on; otherwise it
+ * is replaced by STANDARD_VITE_CONFIG.
+ */
+export function isStandardCompatibleViteConfig(code: string): boolean {
+    return (
+        code.includes("allowedHosts: true") &&
+        code.includes("usePolling") &&
+        code.includes("clientPort: 443") &&
+        code.includes("database.json") &&
+        code.includes("@tailwindcss/vite") &&
+        /['"]@['"]\s*:/.test(code)
+    );
+}
+
 export function normalizeClientApiUrls(code: string): string {
     return code
         .replace(/https?:\/\/(?:localhost|127\.0\.0\.1):3001(?=\/api\b)/g, "")
