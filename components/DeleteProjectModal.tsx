@@ -63,7 +63,7 @@ export function DeleteProjectModal({
             <DialogTrigger
                 title={title}
                 className={cn(
-                    "p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer inline-flex items-center justify-center",
+                    "p-1.5 rounded-lg text-z-muted hover:text-z-bad hover:bg-z-bad/10 transition-colors cursor-pointer inline-flex items-center justify-center",
                     className
                 )}
                 onClick={(e: React.MouseEvent) => {
@@ -74,13 +74,13 @@ export function DeleteProjectModal({
             </DialogTrigger>
             <DialogContent
                 onClick={(e: React.MouseEvent) => e.stopPropagation()}
-                className="border-white/10 bg-surface-panel text-white sm:max-w-sm rounded-2xl shadow-2xl"
+                className="border-z-line bg-z-surface text-z-ink sm:max-w-sm rounded-2xl shadow-2xl"
             >
                 <DialogHeader>
-                    <DialogTitle className="text-base font-bold text-white">
+                    <DialogTitle className="text-base font-bold text-z-ink">
                         Delete Project?
                     </DialogTitle>
-                    <DialogDescription className="text-xs text-zinc-400 mt-1">
+                    <DialogDescription className="text-xs text-z-muted mt-1">
                         &ldquo;{project.title ?? "Untitled project"}&rdquo; will be
                         permanently deleted. This cannot be undone.
                     </DialogDescription>
@@ -96,7 +96,7 @@ export function DeleteProjectModal({
                             e.stopPropagation();
                             setOpen(false);
                         }}
-                        className="text-xs text-zinc-400 hover:text-white cursor-pointer"
+                        className="text-xs text-z-muted hover:text-z-ink cursor-pointer"
                     >
                         Cancel
                     </Button>
@@ -105,7 +105,7 @@ export function DeleteProjectModal({
                         size="sm"
                         onClick={handleDelete}
                         disabled={isPending}
-                        className="h-8 rounded-xl bg-red-600 hover:bg-red-500 px-4 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+                        className="h-8 rounded-xl bg-z-bad px-4 text-xs font-semibold text-z-canvas hover:bg-z-bad/85 disabled:opacity-50 cursor-pointer"
                     >
                         {isPending && <Loader2 className="mr-1.5 h-3 w-3 animate-spin" />}
                         Delete

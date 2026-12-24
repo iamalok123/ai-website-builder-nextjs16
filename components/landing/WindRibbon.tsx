@@ -17,7 +17,7 @@ function loop(cx: number, cy: number, turn: 1 | -1): Point[] {
  * Centre lines, in fractions of the canvas box. Wide screens get two open loops, one either side of
  * the prompt box. Narrower ones have no room beside the text, so the band weaves behind the box instead.
  */
-const PATHS: Record<"hero" | "close", { wide: Point[]; narrow: Point[] }> = {
+const PATHS: Record<"hero" | "close" | "projects", { wide: Point[]; narrow: Point[] }> = {
     hero: {
         wide: [
             [-0.08, 0.86], [0.06, 0.73], ...loop(0.115, 0.42, 1), [0.18, 0.67], [0.33, 0.68], [0.5, 0.62],
@@ -36,6 +36,11 @@ const PATHS: Record<"hero" | "close", { wide: Point[]; narrow: Point[] }> = {
         narrow: [
             [1.15, 0.5], [0.85, 0.56], [0.5, 0.62], [0.12, 0.68], [0.0, 0.8], [0.2, 0.88], [0.6, 0.9], [1.15, 0.82],
         ],
+    },
+    // One long wave behind the prompt box.
+    projects: {
+        wide: [[-0.08, 0.3], [0.1, 0.44], [0.24, 0.76], [0.42, 0.73], [0.6, 0.68], [0.78, 0.75], [0.92, 0.5], [1.08, 0.3]],
+        narrow: [[-0.15, 0.5], [0.15, 0.62], [0.5, 0.72], [0.85, 0.8], [1.15, 0.72]],
     },
 };
 
