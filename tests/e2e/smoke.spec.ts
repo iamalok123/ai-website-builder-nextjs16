@@ -267,6 +267,28 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         expect(overlaps).toBe(0);
         await page.setViewportSize(desktopSize);
 
+        // The line between chat and code: drag to resize, stop at 45%, drag left to hide
+        const divider = page.getByRole("separator", { name: "Resize chat" });
+        const composer = page.locator("textarea").first();
+        const dragDivider = async (x: number) => {
+            const box = (await divider.boundingBox())!;
+            await page.mouse.move(box.x, 300);
+            await page.mouse.down();
+            await page.mouse.move(x, 300, { steps: 8 });
+            await page.mouse.up();
+        };
+        const dividerX = async () => Math.round((await divider.boundingBox())!.x);
+        await dragDivider(500);
+        await expect.poll(dividerX).toBe(500);
+        await dragDivider(desktopSize.width - 40);
+        await expect.poll(dividerX).toBe(Math.round(desktopSize.width * 0.45));
+        await dragDivider(20);
+        await expect.poll(dividerX).toBe(0);
+        await expect(composer).toBeHidden();
+        await dragDivider(420);
+        await expect.poll(dividerX).toBe(420);
+        await expect(composer).toBeVisible();
+
         // The workspace follows the same light/dark choice as the landing page
         const html = page.locator("html");
         const wasDark = /\bdark\b/.test((await html.getAttribute("class")) ?? "");
