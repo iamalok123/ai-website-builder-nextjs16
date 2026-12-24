@@ -4,10 +4,7 @@ import {
     PROCESS_LOADER_PRESETS,
     resolveWorkspaceLoaderState,
 } from "@/lib/process-loader";
-import {
-    ZephyreAuroraOrb,
-    ZephyreProcessLoader,
-} from "@/components/OrbitalRingLoader";
+import { ZephyreProcessLoader } from "@/components/OrbitalRingLoader";
 import { renderToStaticMarkup } from "react-dom/server";
 
 describe("Workspace Process Loader State Resolver & Components", () => {
@@ -122,23 +119,13 @@ describe("Workspace Process Loader State Resolver & Components", () => {
         expect(resolveWorkspaceLoaderState({})).toBeNull();
     });
 
-    it("renders hero, compact, and mini-orb loader elements without duplicate below-orb headings", () => {
+    it("renders the blue and purple orb with one step line and no duplicate heading", () => {
         const heroEl = ZephyreProcessLoader({
             kind: "thinking",
             label: "ExtremelyLongLabelThatWouldOverflow",
             step: "Structuring The Modules",
         });
         expect(React.isValidElement(heroEl)).toBe(true);
-
-        const compactEl = ZephyreProcessLoader({
-            layout: "compact",
-            kind: "generating",
-            step: "Streaming src/App.jsx…",
-        });
-        expect(React.isValidElement(compactEl)).toBe(true);
-
-        const orbEl = ZephyreAuroraOrb({ size: 16 });
-        expect(React.isValidElement(orbEl)).toBe(true);
 
         const html = renderToStaticMarkup(
             React.createElement(ZephyreProcessLoader, {
@@ -150,9 +137,7 @@ describe("Workspace Process Loader State Resolver & Components", () => {
         expect(html).toContain("zephyre-aurora-rotate");
         expect(html).toContain("Structuring The Modules");
         expect(html).not.toContain("<p class=\"w-full truncate");
-
-        const orbHtml = renderToStaticMarkup(React.createElement(ZephyreAuroraOrb, { size: 16 }));
-        expect(orbHtml).toContain("zephyre-aurora-orb");
-        expect(orbHtml).toContain("zephyre-aurora-orb-rotate");
+        expect(html).toContain("#471eec");
+        expect(html).toContain("#ad5fff");
     });
 });

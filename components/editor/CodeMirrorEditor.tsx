@@ -12,8 +12,11 @@ import {
     CodeBlockFooter,
 } from "@/components/ui/code-block";
 import { Separator } from "@/components/ui/separator";
-import { ZephyreAuroraOrb, ZephyreProcessLoader } from "@/components/OrbitalRingLoader";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import type { ProcessLoaderState } from "@/lib/process-loader";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
     shadcnCodeTheme,
@@ -147,8 +150,16 @@ export function CodeMirrorEditor({
         [filePath]
     );
 
+    const statusLabel = isStreamingFile
+        ? "Writing"
+        : isSyncing
+          ? "Syncing"
+          : processState
+            ? processState.ringLabel
+            : null;
+
     return (
-        <CodeBlock className="flex-1 h-full rounded-lg border border-border bg-z-surface  shadow-xs select-none">
+        <CodeBlock className="flex-1 h-full rounded-lg border border-border bg-z-surface select-none">
             {/* ── shadcn CodeBlock Header Bar ── */}
             <CodeBlockHeader className="h-10 px-3.5 py-0 border-b border-border/60 bg-muted/15 justify-between">
                 <CodeBlockTitle className="gap-2 font-sans text-xs sm:text-[13px] font-medium text-z-ink">
@@ -158,26 +169,16 @@ export function CodeMirrorEditor({
 
                 <CodeBlockActions className="gap-2.5">
                     {/* Live Process / Streaming / Sandbox Sync Status */}
-                    {isStreamingFile ? (
-                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-[11px] font-medium text-z-ink">
-                            <ZephyreAuroraOrb size={13} />
-                            <span>Streaming…</span>
-                        </div>
-                    ) : isSyncing ? (
-                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-[11px] font-medium text-z-muted">
-                            <ZephyreAuroraOrb size={13} />
-                            <span>Syncing…</span>
-                        </div>
-                    ) : processState ? (
-                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-[11px] font-medium text-z-ink">
-                            <ZephyreAuroraOrb size={13} />
-                            <span>{processState.ringLabel}…</span>
-                        </div>
+                    {statusLabel ? (
+                        <Badge variant="secondary">
+                            <Spinner data-icon="inline-start" />
+                            {statusLabel}
+                        </Badge>
                     ) : (
-                        <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground font-normal">
-                            <span className="size-1.5 rounded-full bg-z-good/90 shrink-0" />
-                            <span className="hidden sm:inline">Synced to Sandbox</span>
-                        </div>
+                        <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                            <span className="size-1.5 shrink-0 rounded-full bg-z-good" />
+                            <span className="hidden @xl:inline">Saved</span>
+                        </span>
                     )}
 
                     {/* Copy File Content Button */}
@@ -207,42 +208,22 @@ export function CodeMirrorEditor({
                     onUpdate={handleUpdate}
                     readOnly={readOnly}
                     basicSetup={basicSetupConfig}
-                    placeholder="// Select a file from the explorer on the left..."
+                    placeholder="Choose a file to read or edit it"
                 />
 
-                {/* Blocking hero aurora loader when thinking or no code rendered yet */}
-                {processState &&
-                    !isStreamingFile &&
-                    (!value ||
-                        processState.kind === "thinking" ||
-                        processState.kind === "restoring" ||
-                        processState.kind === "auditing") && (
-                        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-z-surface/88 backdrop-blur-xs p-6 text-center animate-in fade-in duration-200">
-                            <ZephyreProcessLoader
-                                kind={processState.kind}
-                                label={processState.ringLabel}
-                                step={processState.step}
-                                size={164}
-                            />
-                        </div>
-                    )}
-
-                {/* Non-blocking aurora badge when streaming code live into editor */}
-                {processState &&
-                    (isStreamingFile ||
-                        (Boolean(value) &&
-                            processState.kind !== "thinking" &&
-                            processState.kind !== "restoring" &&
-                            processState.kind !== "auditing")) && (
-                        <div className="pointer-events-none absolute bottom-3 right-3 z-20 max-w-[calc(100%-1.5rem)] animate-in fade-in slide-in-from-bottom-1 duration-200">
-                            <ZephyreProcessLoader
-                                layout="compact"
-                                kind={processState.kind}
-                                label={processState.ringLabel}
-                                step={processState.step}
-                            />
-                        </div>
-                    )}
+                {/* Nothing to show yet: the shape of code instead of an empty editor */}
+                {processState && !isStreamingFile && !value && (
+                    <div role="status" className="absolute inset-0 z-20 flex flex-col gap-3 bg-z-surface p-5">
+                        <span className="shimmer text-[13px] text-muted-foreground motion-reduce:shimmer-none">
+                            {processState.step || processState.ringLabel}
+                        </span>
+                        {["w-1/3", "w-1/2", "w-2/5", "ml-6 w-3/5", "ml-6 w-1/2", "ml-12 w-2/5", "ml-12 w-1/2", "ml-6 w-1/4", "w-1/5"].map(
+                            (width, i) => (
+                                <Skeleton key={i} className={cn("h-3.5 max-w-lg", width)} />
+                            )
+                        )}
+                    </div>
+                )}
             </div>
 
             {/* ── shadcn CodeBlock Footer Status Bar ── */}

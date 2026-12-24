@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowUp, Bot, Loader2 } from "lucide-react";
+import { ArrowUpIcon, WandSparklesIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { Spinner } from "@/components/ui/spinner";
 
 interface ImproveDrawerProps {
     showImproveInput: boolean;
@@ -24,47 +25,40 @@ export function ImproveDrawer({
     isImproving,
 }: ImproveDrawerProps) {
     return (
-        <div className="border-t border-border bg-z-surface px-3.5 py-2">
+        <div className="flex h-11 shrink-0 items-center border-t bg-card px-2">
             {showImproveInput ? (
-                <div className="flex items-center gap-2">
-                    <Input
-                        type="text"
+                <InputGroup className="h-8">
+                    <InputGroupInput
+                        autoFocus
                         value={improveInput}
-                        onChange={(e) => onChangeInput(e.target.value)}
-                        onKeyDown={(e) => e.key === "Enter" && onSubmit()}
-                        placeholder="Describe what you want AI to improve (e.g. 'Add dark mode toggle')..."
-                        className="h-8 flex-1 rounded-md border-border/80 bg-background/70 px-3 text-xs text-foreground placeholder:text-muted-foreground"
+                        onChange={(event) => onChangeInput(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key === "Enter" && !event.nativeEvent.isComposing) onSubmit();
+                            if (event.key === "Escape") onClose();
+                        }}
+                        aria-label="What should be improved"
+                        placeholder="What should be improved?"
                     />
-                    <Button
-                        size="sm"
-                        onClick={onSubmit}
-                        disabled={isImproving || !improveInput.trim()}
-                        className="h-8 rounded-md px-2.5 text-xs font-medium cursor-pointer"
-                    >
-                        {isImproving ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                            <ArrowUp className="h-3.5 w-3.5" />
-                        )}
-                    </Button>
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={onClose}
-                        className="h-8 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-                    >
-                        Cancel
-                    </Button>
-                </div>
+                    <InputGroupAddon align="inline-end" className="gap-0.5">
+                        <InputGroupButton size="icon-xs" aria-label="Cancel" onClick={onClose}>
+                            <XIcon />
+                        </InputGroupButton>
+                        <InputGroupButton
+                            size="icon-xs"
+                            variant="default"
+                            aria-label="Improve"
+                            onClick={onSubmit}
+                            disabled={isImproving || !improveInput.trim()}
+                        >
+                            {isImproving ? <Spinner /> : <ArrowUpIcon />}
+                        </InputGroupButton>
+                    </InputGroupAddon>
+                </InputGroup>
             ) : (
-                <button
-                    type="button"
-                    onClick={onOpen}
-                    className="flex items-center gap-2 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-                >
-                    <Bot className="h-3.5 w-3.5" />
-                    <span>Ask AI to improve this project...</span>
-                </button>
+                <Button variant="ghost" size="sm" onClick={onOpen} className="font-normal text-muted-foreground">
+                    <WandSparklesIcon data-icon="inline-start" />
+                    Improve the whole project
+                </Button>
             )}
         </div>
     );

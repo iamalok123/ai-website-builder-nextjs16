@@ -2,17 +2,19 @@
 
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { ChatPanel } from "./ChatPanel";
+import { ChatResizer } from "./ChatResizer";
 import dynamic from "next/dynamic";
 
 const CodePanel = dynamic(() => import("./CodePanel").then((mod) => mod.CodePanel), {
     ssr: false,
     loading: () => (
-        <div className="flex flex-1 items-center justify-center bg-z-canvas text-xs font-mono text-z-muted">
-            Loading workspace…
+        <div className="flex flex-1 flex-col">
+            <Skeleton className="h-12 rounded-none" />
         </div>
     ),
 });
 
+import { Skeleton } from "@/components/ui/skeleton";
 import { MIN_CREDITS_TO_GENERATE } from "@/lib/constants";
 import { toast } from "sonner";
 import { extractThoughtSectionDetail } from "@/lib/agent-trace";
@@ -21,6 +23,7 @@ import type {
     AgentPlanData,
     AgentProcessData,
     AgentRunMode,
+    CodePanelTab,
     Message,
     FileData,
     StatusStep,
@@ -173,6 +176,9 @@ export function WorkspaceClient({
     }, []);
     const [mobileView, setMobileView] = useState<"chat" | "preview">("chat");
     const [isChatOpen, setIsChatOpen] = useState(true);
+    const layoutRef = useRef<HTMLDivElement>(null);
+    const chatPaneRef = useRef<HTMLDivElement>(null);
+    const [codeTab, setCodeTab] = useState<CodePanelTab>("preview");
     const [selectedTarget, setSelectedTarget] = useState<string | null>(null);
 
     // AbortController refs — used to cancel in-flight streams
@@ -1022,6 +1028,17 @@ export function WorkspaceClient({
         setMobileView((prev) => (prev === "chat" ? "preview" : "chat"));
     }, [setMobileView]);
 
+    const openCodePanel = useCallback((tab: CodePanelTab) => {
+        setCodeTab(tab);
+        setMobileView("preview");
+    }, []);
+
+    const lastRun = useMemo(
+        () => messages.findLast((message) => message.agentProcess)?.agentProcess ?? null,
+        [messages]
+    );
+    const currentVersion = snapshots.length > 0 ? Math.max(...snapshots.map((s) => s.version)) : undefined;
+
     const workspaceFilePaths = useMemo(
         () => (fileData?.files ? Object.keys(fileData.files).slice(0, 40) : undefined),
         [fileData]
@@ -1030,42 +1047,57 @@ export function WorkspaceClient({
     return (
         <>
             {/* Workspace — Responsive layout (stacked on mobile, side-by-side on desktop) */}
-            <div className="relative flex h-screen max-h-dvh w-full overflow-hidden bg-z-canvas">
-                <div 
-                    className={`absolute inset-0 z-10 flex w-full flex-col shrink-0 h-full min-h-0 overflow-hidden transition-all duration-300 ease-in-out md:relative md:z-auto md:translate-x-0 md:flex-col ${
+            <div
+                ref={layoutRef}
+                className="group/workspace relative flex h-screen max-h-dvh w-full overflow-hidden bg-z-canvas [--chat-default:22rem] has-[[data-dragging]]:cursor-col-resize has-[[data-dragging]]:select-none lg:[--chat-default:25rem] xl:[--chat-default:27rem] [&:has([data-dragging])_iframe]:pointer-events-none"
+            >
+                <div
+                    ref={chatPaneRef}
+                    className={`absolute inset-0 z-10 flex w-full flex-col shrink-0 h-full min-h-0 overflow-hidden transition-all duration-300 ease-in-out group-has-[[data-dragging]]/workspace:transition-none md:relative md:z-auto md:translate-x-0 md:flex-col ${
                         mobileView === "chat" ? "translate-x-0" : "-translate-x-full"
                     } ${
                         isChatOpen
-                            ? "md:w-87.5 lg:w-95 md:opacity-100"
-                            : "md:w-0 md:opacity-0 md:pointer-events-none"
+                            ? "md:w-[clamp(18rem,var(--chat-width,var(--chat-default)),max(18rem,45%))] md:opacity-100"
+                            : "md:invisible md:w-0 md:opacity-0"
                     }`}
                 >
-                    <ChatPanel
-                        messages={messages}
-                        isGenerating={isGenerating}
-                        isImproving={isImproving}
-                        statusLog={statusLog}
-                        livePlan={livePlan}
-                        liveReasoning={liveReasoning}
-                        liveRunMode={liveRunMode}
-                        credits={credits}
-                        initialPrompt={initialPrompt}
-                        onGenerate={handleGenerate}
-                        onStop={handleStop}
-                        userId={userId}
-                        workspaceId={workspaceId}
-                        appTitle={fileData?.title ?? workspace?.title ?? null}
-                        onToggleView={toggleMobileView}
-                        onToggleCollapse={() => setIsChatOpen(false)}
-                        selectedTarget={selectedTarget}
-                        onClearTarget={() => setSelectedTarget(null)}
-                        isProUser={plan === "pro"}
-                        workspaceFilePaths={workspaceFilePaths}
-                    />
+                    {/* Never narrower than the smallest chat, so text is not squashed while the pane closes. */}
+                    <div className="flex min-h-0 flex-1 flex-col md:min-w-72">
+                        <ChatPanel
+                            messages={messages}
+                            isGenerating={isGenerating}
+                            isImproving={isImproving}
+                            statusLog={statusLog}
+                            livePlan={livePlan}
+                            liveReasoning={liveReasoning}
+                            liveRunMode={liveRunMode}
+                            credits={credits}
+                            initialPrompt={initialPrompt}
+                            onGenerate={handleGenerate}
+                            onStop={handleStop}
+                            userId={userId}
+                            workspaceId={workspaceId}
+                            appTitle={fileData?.title ?? workspace?.title ?? null}
+                            onToggleView={toggleMobileView}
+                            onToggleCollapse={() => setIsChatOpen(false)}
+                            onOpenPreview={() => openCodePanel("preview")}
+                            onOpenCode={() => openCodePanel("code")}
+                            files={fileData?.files}
+                            currentVersion={currentVersion}
+                            selectedTarget={selectedTarget}
+                            onClearTarget={() => setSelectedTarget(null)}
+                            isProUser={plan === "pro"}
+                            workspaceFilePaths={workspaceFilePaths}
+                        />
+                    </div>
                 </div>
                 
-                {/* Desktop vertical divider */}
-                {isChatOpen && <div className="hidden md:block w-px shrink-0 bg-z-line" />}
+                <ChatResizer
+                    containerRef={layoutRef}
+                    chatRef={chatPaneRef}
+                    isOpen={isChatOpen}
+                    onOpenChange={setIsChatOpen}
+                />
 
                 <div 
                     className={`absolute inset-0 z-10 flex w-full flex-col h-full min-h-0 min-w-0 flex-1 overflow-hidden transition-transform duration-300 ease-in-out md:relative md:z-auto md:flex-1 md:translate-x-0 md:flex-col ${
@@ -1073,6 +1105,10 @@ export function WorkspaceClient({
                     }`}
                 >
                     <CodePanel
+                        activeTab={codeTab}
+                        onTabChange={setCodeTab}
+                        lastRun={lastRun}
+                        currentVersion={currentVersion}
                         workspaceId={workspaceId}
                         workspaceSandboxId={workspaceSandboxId}
                         fileData={visualFileData}

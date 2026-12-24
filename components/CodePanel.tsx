@@ -2,52 +2,29 @@
 
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import dynamic from "next/dynamic";
-import {
-    Eye,
-    Code2,
-    Download,
-    Loader2,
-    MessageSquare,
-    ExternalLink,
-    Copy,
-    Check,
-    RefreshCw,
-    Smartphone,
-    Tablet,
-    Monitor,
-    PanelLeftOpen,
-    Crosshair,
-    History,
-    RotateCcw,
-    Sparkles,
-} from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuGroup,
-    DropdownMenuItem,
-    DropdownMenuLabel,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { MIN_CREDITS_TO_GENERATE } from "@/lib/constants";
 import { resolveWorkspaceLoaderState } from "@/lib/process-loader";
-import type { FileData, StatusStep, WorkspaceSnapshotSummary } from "@/types/workspace";
+import { appendPreviewLog, readPreviewLog, type PreviewLogEntry } from "@/lib/preview-log";
+import type { AgentProcessData, CodePanelTab, FileData, StatusStep, WorkspaceSnapshotSummary } from "@/types/workspace";
 import { getFileIcon } from "@/components/ui/file-icons";
 import {
     ErrorInfo,
     parseRawError,
     buildErrorFixPrompt,
     formatErrorFixDisplay,
+    isPreviewNoise,
 } from "@/lib/error-fixer";
 import { isTrustedPreviewOrigin } from "@/lib/security";
 import { useSandbox } from "@/hooks/useSandbox";
+import { CodeToolbar } from "@/components/code-panel/CodeToolbar";
 import { ErrorRecoveryBanner } from "@/components/code-panel/ErrorRecoveryBanner";
 import { FileExplorer } from "@/components/code-panel/FileExplorer";
+import { LogsPane } from "@/components/code-panel/LogsPane";
+import { StatusStrip, type StripState } from "@/components/code-panel/StatusStrip";
 import { PreviewPane, type Viewport } from "@/components/code-panel/PreviewPane";
 import { ImproveDrawer } from "@/components/code-panel/ImproveDrawer";
 
@@ -55,17 +32,16 @@ const CodeMirrorEditor = dynamic(
     () => import("@/components/editor/CodeMirrorEditor").then((mod) => mod.CodeMirrorEditor),
     {
         ssr: false,
-        loading: () => (
-            <div className="flex flex-1 items-center justify-center bg-z-canvas text-xs font-mono text-z-muted">
-                Loading code editor…
-            </div>
-        ),
+        loading: () => <Skeleton className="flex-1 rounded-lg" />,
     }
 );
 
-type ActiveTab = "preview" | "code";
-
 interface CodePanelProps {
+    activeTab: CodePanelTab;
+    onTabChange: (tab: CodePanelTab) => void;
+    /** Details of the newest finished run, for the status line and the Logs tab. */
+    lastRun?: AgentProcessData | null;
+    currentVersion?: number;
     workspaceId?: string | null;
     workspaceSandboxId?: string | null;
     fileData: FileData | null;
@@ -93,6 +69,10 @@ interface CodePanelProps {
 }
 
 export function CodePanel({
+    activeTab,
+    onTabChange,
+    lastRun,
+    currentVersion,
     workspaceId,
     workspaceSandboxId,
     fileData,
@@ -118,7 +98,6 @@ export function CodePanel({
     onRevertSnapshot,
     isRevertingSnapshot = false,
 }: CodePanelProps) {
-    const [activeTab, setActiveTab] = useState<ActiveTab>("preview");
     const [viewport, setViewport] = useState<Viewport>("desktop");
     const [selectedFile, setSelectedFile] = useState<string>("/src/App.jsx");
     const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
@@ -133,6 +112,7 @@ export function CodePanel({
     const [searchQuery, setSearchQuery] = useState("");
     const [manualOverrideRunId, setManualOverrideRunId] = useState<number | null>(null);
     const [isPolishingUi, setIsPolishingUi] = useState(false);
+    const [previewLogs, setPreviewLogs] = useState<PreviewLogEntry[]>([]);
 
     const realFileData = authoritativeFileData !== undefined ? authoritativeFileData : fileData;
 
@@ -196,7 +176,20 @@ export function CodePanel({
             if (!event.data || typeof event.data !== "object") return;
 
             if (event.data.source === "zephyre-preview-error") {
-                setPreviewError(parseRawError(event.data));
+                if (isPreviewNoise(event.data.message)) return;
+                const error = parseRawError(event.data);
+                setPreviewError(error);
+                setPreviewLogs((entries) =>
+                    appendPreviewLog(entries, {
+                        level: "error",
+                        text: `${error.file ? `${error.file}${error.line ? `:${error.line}` : ""}  ` : ""}${error.message}`,
+                    })
+                );
+            } else if (event.data.source === "zephyre-preview-console") {
+                const entry = readPreviewLog(event.data);
+                if (entry && !isPreviewNoise(entry.text)) {
+                    setPreviewLogs((entries) => appendPreviewLog(entries, entry));
+                }
             } else if (event.data.source === "zephyre-preview-clear") {
                 clearPostFixReloadTimer();
                 setPreviewError(null);
@@ -413,11 +406,20 @@ export function CodePanel({
         scheduleManualSync(updatedFiles, targetKey, newCode);
     };
 
-    const handleTabChange = (val: string) => {
-        if (val === "preview") {
-            flushPendingSync();
-        }
-        setActiveTab(val as ActiveTab);
+    // Edits are sent in batches; send what is waiting before the preview is looked at.
+    const flushPendingSyncRef = useRef(flushPendingSync);
+    useEffect(() => {
+        flushPendingSyncRef.current = flushPendingSync;
+    }, [flushPendingSync]);
+    useEffect(() => {
+        if (activeTab === "preview") flushPendingSyncRef.current();
+    }, [activeTab]);
+
+    const handleReloadPreview = () => {
+        const frame = iframeRef.current;
+        if (!frame || !previewUrl) return;
+        setIsIframeLoading(true);
+        frame.src = previewUrl;
     };
 
     const handleToggleFolder = (folderPath: string) => {
@@ -440,10 +442,10 @@ export function CodePanel({
                 : previewUrl;
             await navigator.clipboard.writeText(absoluteUrl);
             setCopied(true);
-            toast.success("Live URL copied to clipboard!");
+            toast.success("Preview link copied");
             setTimeout(() => setCopied(false), 2000);
         } catch {
-            toast.error("Failed to copy URL");
+            toast.error("Could not copy the link");
         }
     };
 
@@ -571,274 +573,77 @@ export function CodePanel({
         ]
     );
 
+    const lineCount = useMemo(
+        () => Object.values(files).reduce((total, file) => total + file.code.split("\n").length, 0),
+        [files]
+    );
+    const errorCount = activeError ? 1 : 0;
+    const isBusy = isGenerating || isImproving || isPolishingUi || isRevertingSnapshot || isStartingSandbox;
+
+    const stripState: StripState = codeProcessState
+        ? { tone: "working", label: codeProcessState.step || codeProcessState.ringLabel }
+        : isStartingSandbox
+          ? { tone: "working", label: "Starting the preview" }
+          : isSyncing
+            ? { tone: "working", label: "Syncing changes" }
+            : activeError
+              ? { tone: "error", label: "Needs a fix" }
+              : previewUrl
+                ? { tone: "live", label: "Live" }
+                : { tone: "idle", label: fileList.length > 0 ? "Preview is off" : "No app yet" };
+    const stack = files["/main.py"] || files["/app.py"]
+        ? "Python"
+        : fileList.length > 0
+          ? files["/server.js"]
+              ? "React, Vite, Express"
+              : "React, Vite"
+          : null;
+
     return (
         <div className="@container flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
             <Tabs
                 value={activeTab}
-                onValueChange={handleTabChange}
+                onValueChange={(value) => onTabChange(value as CodePanelTab)}
                 className="flex h-full w-full flex-col gap-0 overflow-hidden"
             >
-                {/* Header Toolbar */}
-                <div className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-z-surface px-2 sm:px-3.5 gap-1.5 sm:gap-2">
-                    <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-                        {onToggleChat && !isChatOpen && (
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={onToggleChat}
-                                title="Open Chat"
-                                className="hidden md:flex h-8 w-8 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0 transition-colors"
-                            >
-                                <PanelLeftOpen className="h-4 w-4" />
-                            </Button>
-                        )}
-
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={onToggleView}
-                            className="h-8 gap-1 px-2 text-xs font-medium text-muted-foreground hover:text-foreground md:hidden"
-                        >
-                            <MessageSquare className="h-3.5 w-3.5" />
-                            <span className="sr-only">Chat</span>
-                        </Button>
-
-                        <TabsList className="h-8 bg-muted/50 p-0.5 border border-border/60 rounded-lg">
-                            <TabsTrigger
-                                value="preview"
-                                aria-label="Preview"
-                                className="h-7 gap-1.5 rounded-md px-2.5 sm:px-3 text-xs font-medium text-muted-foreground data-active:bg-background data-active:text-foreground data-active:border-border/80 data-active:shadow-xs"
-                            >
-                                <Eye className="h-3.5 w-3.5" />
-                                <span className="hidden @md:inline">Preview</span>
-                            </TabsTrigger>
-                            <TabsTrigger
-                                value="code"
-                                aria-label="Code"
-                                className="h-7 gap-1.5 rounded-md px-2.5 sm:px-3 text-xs font-medium text-muted-foreground data-active:bg-background data-active:text-foreground data-active:border-border/80 data-active:shadow-xs"
-                            >
-                                <Code2 className="h-3.5 w-3.5" />
-                                <span className="hidden @md:inline">Code</span>
-                            </TabsTrigger>
-                        </TabsList>
-                    </div>
-
-                    <div className="flex flex-1 items-center justify-center min-w-0 px-1 sm:px-2">
-                        {activeTab === "preview" && previewUrl ? (
-                            <div className="flex items-center gap-1 sm:gap-1.5 w-full max-w-lg justify-center min-w-0">
-                                <div className="hidden @3xl:flex items-center gap-0.5 p-0.5 bg-muted/50 border border-border/60 rounded-lg shrink-0">
-                                    <button
-                                        onClick={() => setViewport("desktop")}
-                                        title="Desktop view"
-                                        className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                                            viewport === "desktop"
-                                                ? "bg-background text-foreground shadow-xs"
-                                                : "text-muted-foreground hover:text-foreground"
-                                        }`}
-                                    >
-                                        <Monitor className="h-3.5 w-3.5" />
-                                    </button>
-                                    <button
-                                        onClick={() => setViewport("tablet")}
-                                        title="Tablet view (768px)"
-                                        className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                                            viewport === "tablet"
-                                                ? "bg-background text-foreground shadow-xs"
-                                                : "text-muted-foreground hover:text-foreground"
-                                        }`}
-                                    >
-                                        <Tablet className="h-3.5 w-3.5" />
-                                    </button>
-                                    <button
-                                        onClick={() => setViewport("mobile")}
-                                        title="Mobile view (375px)"
-                                        className={`p-1.5 rounded-md transition-colors cursor-pointer ${
-                                            viewport === "mobile"
-                                                ? "bg-background text-foreground shadow-xs"
-                                                : "text-muted-foreground hover:text-foreground"
-                                        }`}
-                                    >
-                                        <Smartphone className="h-3.5 w-3.5" />
-                                    </button>
-                                </div>
-
-                                <button
-                                    onClick={handleToggleInspector}
-                                    title={
-                                        isInspectorActive
-                                            ? "Click any element in preview to target it (Active)"
-                                            : "Inspect element to target in prompt"
-                                    }
-                                    className={cn(
-                                        "p-1.5 rounded-md border transition-all shrink-0 cursor-pointer flex items-center gap-1",
-                                        isInspectorActive
-                                            ? "border-z-accent/50 bg-z-accent/15 text-z-accent-text shadow-xs"
-                                            : "border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted"
-                                    )}
-                                >
-                                    <Crosshair
-                                        className={`h-3.5 w-3.5 ${isInspectorActive ? "animate-spin text-z-accent-text" : ""}`}
-                                    />
-                                    <span className="hidden @5xl:inline text-[10px] font-mono font-medium">
-                                        Inspect
-                                    </span>
-                                </button>
-
-                                <div className="hidden @4xl:flex items-center gap-2 px-3 py-1 bg-background/70 border border-border/70 rounded-md text-xs font-mono text-z-muted min-w-0 flex-1 max-w-xs sm:max-w-sm">
-                                    <span className="h-1.5 w-1.5 rounded-full bg-z-good animate-pulse shrink-0" />
-                                    <span className="truncate select-all text-[11px] text-z-muted">
-                                        {previewUrl}
-                                    </span>
-                                </div>
-
-                                <a
-                                    href={previewUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    title="Open in new tab"
-                                    className="p-1.5 rounded-md border border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0 cursor-pointer"
-                                >
-                                    <ExternalLink className="h-3.5 w-3.5" />
-                                </a>
-                            </div>
-                        ) : null}
-                    </div>
-
-                    <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-                        {previewUrl && (
-                            <>
-                                {sandboxId && workspaceId && (
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={handlePolishUi}
-                                        disabled={Boolean(
-                                            isGenerating ||
-                                                isImproving ||
-                                                isPolishingUi ||
-                                                isRevertingSnapshot ||
-                                                isStartingSandbox
-                                        )}
-                                        title="Run AI Visual QA & Polish UI across desktop and mobile viewports"
-                                        aria-label="Polish UI"
-                                        className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs font-medium text-z-muted hover:text-foreground hover:bg-muted/60 disabled:opacity-50 cursor-pointer"
-                                    >
-                                        {isPolishingUi ? (
-                                            <Loader2 className="h-3.5 w-3.5 animate-spin text-z-accent-text" />
-                                        ) : (
-                                            <Sparkles className="h-3.5 w-3.5 text-z-accent-text" />
-                                        )}
-                                        <span className="hidden @4xl:inline">
-                                            {isPolishingUi ? "Auditing…" : "Polish UI"}
-                                        </span>
-                                    </Button>
-                                )}
-
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => realFileData && startSandbox(realFileData, sandboxId)}
-                                    title="Restart cloud sandbox container"
-                                    className="hidden @lg:inline-flex h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer"
-                                >
-                                    <RefreshCw className="h-3.5 w-3.5" />
-                                    <span className="hidden @4xl:inline">Restart</span>
-                                </Button>
-
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={handleCopyUrl}
-                                    title="Share live URL"
-                                    aria-label="Share URL"
-                                    className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs font-medium border-border/80 bg-background/60 text-z-ink hover:bg-muted hover:text-z-ink cursor-pointer"
-                                >
-                                    {copied ? (
-                                        <Check className="h-3.5 w-3.5 text-z-good" />
-                                    ) : (
-                                        <Copy className="h-3.5 w-3.5 text-muted-foreground" />
-                                    )}
-                                    <span className="hidden @3xl:inline">Share URL</span>
-                                </Button>
-                            </>
-                        )}
-
-                        {workspaceId && snapshots.length > 0 && onRevertSnapshot && (
-                            <DropdownMenu>
-                                <DropdownMenuTrigger
-                                    disabled={Boolean(isGenerating || isImproving || isRevertingSnapshot)}
-                                    title="Restore a previous AI checkpoint"
-                                    aria-label="History"
-                                    className="inline-flex items-center justify-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-md text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 disabled:opacity-50 disabled:pointer-events-none cursor-pointer transition-colors"
-                                >
-                                    {isRevertingSnapshot ? (
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-foreground" />
-                                    ) : (
-                                        <History className="h-3.5 w-3.5" />
-                                    )}
-                                    <span className="hidden @3xl:inline">History</span>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent
-                                    align="end"
-                                    className="w-72 border-border bg-popover text-popover-foreground shadow-xl"
-                                >
-                                    <DropdownMenuGroup>
-                                        <DropdownMenuLabel className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                            <span>Saved Checkpoints</span>
-                                            <span className="text-[10px] font-mono text-z-muted">Latest 5</span>
-                                        </DropdownMenuLabel>
-                                        <DropdownMenuSeparator />
-                                        {snapshots.map((snap) => {
-                                            const ts = new Date(snap.createdAt);
-                                            const timeLabel = Number.isNaN(ts.getTime())
-                                                ? ""
-                                                : ts.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-                                            return (
-                                                <DropdownMenuItem
-                                                    key={snap.id}
-                                                    onClick={() => onRevertSnapshot(snap.id)}
-                                                    className="flex flex-col items-start gap-1 py-2 px-2.5 cursor-pointer"
-                                                >
-                                                    <div className="flex w-full items-center justify-between gap-2">
-                                                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                                                            <RotateCcw className="h-3 w-3 text-muted-foreground" />
-                                                            v{snap.version} · {snap.source}
-                                                        </span>
-                                                        <span className="text-[10px] font-mono text-muted-foreground">
-                                                            {timeLabel}
-                                                        </span>
-                                                    </div>
-                                                    {snap.summary && (
-                                                        <span className="line-clamp-1 w-full text-[11px] text-muted-foreground">
-                                                            {snap.summary}
-                                                        </span>
-                                                    )}
-                                                </DropdownMenuItem>
-                                            );
-                                        })}
-                                    </DropdownMenuGroup>
-                                </DropdownMenuContent>
-                            </DropdownMenu>
-                        )}
-
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={handleExportZip}
-                            disabled={isExporting || fileList.length === 0}
-                            title="Export ZIP"
-                            aria-label="Export ZIP"
-                            className="h-8 gap-1.5 px-2 sm:px-2.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 cursor-pointer"
-                        >
-                            {isExporting ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                                <Download className="h-3.5 w-3.5" />
-                            )}
-                            <span className="hidden @3xl:inline">Export ZIP</span>
-                        </Button>
-                    </div>
-                </div>
+                <CodeToolbar
+                    activeTab={activeTab}
+                    isChatOpen={isChatOpen}
+                    onOpenChat={onToggleChat}
+                    onShowChatOnPhone={onToggleView}
+                    previewUrl={previewUrl}
+                    onReload={handleReloadPreview}
+                    copied={copied}
+                    onCopyUrl={handleCopyUrl}
+                    viewport={viewport}
+                    onViewportChange={setViewport}
+                    isInspecting={isInspectorActive}
+                    onToggleInspect={handleToggleInspector}
+                    canPolish={Boolean(previewUrl && sandboxId && workspaceId)}
+                    isPolishing={isPolishingUi}
+                    onPolish={handlePolishUi}
+                    onRestart={() => realFileData && startSandbox(realFileData, sandboxId)}
+                    isBusy={isBusy}
+                    snapshots={workspaceId ? snapshots : []}
+                    onRevert={onRevertSnapshot}
+                    isReverting={isRevertingSnapshot}
+                    canExport={fileList.length > 0}
+                    isExporting={isExporting}
+                    onExport={handleExportZip}
+                />
+                <StatusStrip
+                    state={stripState}
+                    errorCount={errorCount}
+                    version={currentVersion}
+                    fileCount={fileList.length}
+                    lineCount={lineCount}
+                    packageCount={Object.keys(realFileData?.dependencies ?? {}).length}
+                    stack={stack}
+                    sandboxId={sandboxId}
+                    lastRun={isGenerating || isImproving ? null : lastRun}
+                    onOpenCode={() => onTabChange("code")}
+                    onOpenLogs={() => onTabChange("logs")}
+                />
 
                 {/* Preview Tab */}
                 <TabsContent
@@ -896,7 +701,6 @@ export function CodePanel({
                         streamingPaths={streamingPaths}
                         activeStreamingFile={activeStreamingFile}
                         isProcessing={Boolean(codeProcessState)}
-                        processingLabel={codeProcessState ? `${codeProcessState.ringLabel}…` : null}
                     />
 
                     <div className="relative flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
@@ -918,7 +722,7 @@ export function CodePanel({
                             getFileIcon={getFileIcon}
                         />
 
-                        {activeError && (
+                        {activeError && !codeProcessState && (
                             <ErrorRecoveryBanner
                                 activeError={activeError}
                                 fallbackTitle="Syntax Error"
@@ -930,6 +734,17 @@ export function CodePanel({
                             />
                         )}
                     </div>
+                </TabsContent>
+
+                <TabsContent value="logs" className="m-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+                    <LogsPane
+                        steps={isGenerating || isImproving ? statusLog : lastRun?.steps ?? []}
+                        isRunning={isGenerating || isImproving}
+                        entries={previewLogs}
+                        onClear={() => setPreviewLogs([])}
+                        lastRun={lastRun}
+                        dependencies={realFileData?.dependencies ?? {}}
+                    />
                 </TabsContent>
             </Tabs>
 

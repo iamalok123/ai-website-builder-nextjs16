@@ -19,6 +19,23 @@ export function normalizePath(path: string): string {
 }
 
 /**
+ * Messages from the dev server's own live-reload connection. They appear when a
+ * sandbox restarts or a proxy closes a socket, and say nothing about the app.
+ */
+const PREVIEW_NOISE = [
+    /websocket (?:is )?closed (?:without opened|before the connection)/i,
+    /failed to connect to websocket/i,
+    /\[vite\].*(?:connecting|connected|server connection lost|polling for restart)/i,
+    /^ResizeObserver loop/i,
+];
+
+export function isPreviewNoise(message: unknown): boolean {
+    const text = typeof message === "string" ? message.trim() : "";
+    const firstLine = text.split("\n")[0].replace(/^(?:uncaught\s+)?(?:\w*error:\s*)+/i, "").trim();
+    return PREVIEW_NOISE.some((pattern) => pattern.test(firstLine));
+}
+
+/**
  * Parses raw error strings or objects into a structured ErrorInfo object.
  * Robustly matches Vite compile/Babel errors, runtime stack traces, and standard error messages.
  */

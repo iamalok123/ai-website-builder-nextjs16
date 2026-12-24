@@ -1,10 +1,12 @@
 "use client";
 
 import type { RefObject } from "react";
-import { AlertTriangle, Bot, RefreshCw, Sparkles } from "lucide-react";
+import { AppWindowIcon, CircleAlertIcon, RefreshCwIcon, WrenchIcon } from "lucide-react";
 import { ZephyreProcessLoader } from "@/components/OrbitalRingLoader";
 import { resolveWorkspaceLoaderState } from "@/lib/process-loader";
 import { Button } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Spinner } from "@/components/ui/spinner";
 import type { StatusStep } from "@/types/workspace";
 import type { ErrorInfo } from "@/lib/error-fixer";
 import { ErrorRecoveryBanner } from "@/components/code-panel/ErrorRecoveryBanner";
@@ -83,13 +85,13 @@ export function PreviewPane({
                     viewport === "desktop"
                         ? "max-w-full"
                         : viewport === "tablet"
-                        ? "max-w-3xl border-x border-border shadow-2xl"
-                        : "max-w-93.75 border-x border-border shadow-2xl"
+                        ? "max-w-3xl border-x border-border"
+                        : "max-w-93.75 border-x border-border"
                 }`}
             >
                 <div className="relative flex-1 w-full min-h-0 bg-background">
                     {isIframeLoading && (
-                        <div className="absolute top-0 left-0 right-0 h-0.5 bg-linear-to-r from-[#ffcf3f] via-[#ff7a26] to-[#2f7fcb] animate-pulse z-10" />
+                        <div className="absolute inset-x-0 top-0 z-10 h-0.5 animate-pulse bg-z-accent" />
                     )}
                     <iframe
                         ref={iframeRef}
@@ -101,7 +103,7 @@ export function PreviewPane({
                     />
 
                     {processState && (
-                        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-z-canvas/85 backdrop-blur-sm p-6 text-center animate-in fade-in duration-200">
+                        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-background/90 backdrop-blur-sm p-6 text-center animate-in fade-in duration-200">
                             <ZephyreProcessLoader
                                 kind={processState.kind}
                                 label={processState.ringLabel}
@@ -111,7 +113,7 @@ export function PreviewPane({
                         </div>
                     )}
 
-                    {activeError && (
+                    {activeError && !processState && (
                         <ErrorRecoveryBanner
                             activeError={activeError}
                             fallbackTitle="Runtime Error"
@@ -151,47 +153,39 @@ export function PreviewPane({
     }
 
     if (sandboxError) {
+        const busy = isGenerating || isImproving || isFixingError;
         return (
-            <div className="flex flex-col items-center justify-center text-center p-6 max-w-md">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-z-bad/30 bg-z-bad/10 text-z-bad mb-4">
-                    <AlertTriangle className="h-6 w-6" />
-                </div>
-                <h3 className="text-base font-bold text-z-ink mb-1">Sandbox Execution Failed</h3>
-                <p className="text-xs text-z-muted mb-4">{sandboxError}</p>
-                <div className="flex gap-2">
-                    <Button
-                        size="sm"
-                        disabled={!hasFiles}
-                        onClick={onRetryStart}
-                        className="h-8 text-xs cursor-pointer"
-                    >
-                        <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-                        Retry Boot
+            <Empty>
+                <EmptyHeader>
+                    <EmptyMedia variant="icon" className="bg-destructive/10 text-destructive">
+                        <CircleAlertIcon />
+                    </EmptyMedia>
+                    <EmptyTitle>The preview did not start</EmptyTitle>
+                    <EmptyDescription className="wrap-anywhere">{sandboxError}</EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent className="flex-row flex-wrap justify-center gap-2">
+                    <Button disabled={!hasFiles || busy} onClick={onRetryStart}>
+                        <RefreshCwIcon data-icon="inline-start" />
+                        Try again
                     </Button>
-                    <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={isGenerating || isImproving || isFixingError}
-                        onClick={onFixError}
-                        className="h-8 text-xs border-z-bad/30 text-z-bad hover:bg-z-bad/10 cursor-pointer"
-                    >
-                        <Bot className="h-3.5 w-3.5 mr-1.5" />
-                        {isFixingError ? "Fixing…" : "Fix with AI"}
+                    <Button variant="outline" disabled={busy} onClick={onFixError}>
+                        {isFixingError ? <Spinner data-icon="inline-start" /> : <WrenchIcon data-icon="inline-start" />}
+                        {isFixingError ? "Fixing" : "Fix with AI"}
                     </Button>
-                </div>
-            </div>
+                </EmptyContent>
+            </Empty>
         );
     }
 
     return (
-        <div className="flex flex-col items-center justify-center text-center p-6 text-muted-foreground">
-            <div className="mb-3 flex size-11 items-center justify-center rounded-xl border border-border bg-muted/40 text-z-muted">
-                <Sparkles className="size-5" />
-            </div>
-            <p className="text-sm font-medium text-z-ink">Your live application will appear here</p>
-            <p className="text-xs text-z-muted mt-1 max-w-xs">
-                Enter a prompt in the chat panel to generate your full-stack app.
-            </p>
-        </div>
+        <Empty>
+            <EmptyHeader>
+                <EmptyMedia variant="icon">
+                    <AppWindowIcon />
+                </EmptyMedia>
+                <EmptyTitle>Your app will run here</EmptyTitle>
+                <EmptyDescription>Describe it in the chat to start building.</EmptyDescription>
+            </EmptyHeader>
+        </Empty>
     );
 }

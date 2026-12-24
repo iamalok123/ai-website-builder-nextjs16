@@ -345,6 +345,8 @@ export const ZEPHYRE_ERROR_BRIDGE_SCRIPT = `
   var lastErrorKey = '';
   function sendError(data) {
     if (!data || !data.message) return;
+    // Vite's own live-reload messages say nothing about the app
+    if (/websocket (is )?closed (without opened|before the connection)|failed to connect to websocket|resizeobserver loop/i.test(String(data.message).split('\\n')[0])) return;
     window.__zephyre_last_error = data.message;
     window.__zephyre_error_caught = true;
     var key = (data.file || '') + ':' + (data.line || '') + ':' + data.message;
@@ -578,6 +580,28 @@ export const ZEPHYRE_ERROR_BRIDGE_SCRIPT = `
       message: msg,
       stack: msg
     });
+  });
+
+  // 3a. Copy console output to the workspace Logs tab
+  var consoleCount = 0;
+  ['log', 'info', 'warn', 'error'].forEach(function(level) {
+    var original = console[level];
+    if (typeof original !== 'function') return;
+    console[level] = function() {
+      var args = Array.prototype.slice.call(arguments);
+      original.apply(console, args);
+      if (consoleCount >= 200) return;
+      consoleCount++;
+      try {
+        var text = args.map(function(a) {
+          if (a && a.stack) return String(a.stack);
+          if (a && typeof a === 'object') { try { return JSON.stringify(a); } catch (jsonErr) { return Object.prototype.toString.call(a); } }
+          return String(a);
+        }).join(' ').slice(0, 1000);
+        if (/^\\[vite\\]/.test(text) || /React DevTools/.test(text)) return;
+        window.parent.postMessage({ source: 'zephyre-preview-console', level: level, text: text }, '*');
+      } catch (postErr) {}
+    };
   });
 
   // 3b. Intercept console.error for React 19 component render failures

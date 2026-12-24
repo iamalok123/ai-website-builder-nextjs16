@@ -116,10 +116,12 @@ const POST_STREAM_GENERATION_STEP_REGEX =
 export function resolveWorkspaceLoaderState(
     flags: WorkspaceProcessFlags
 ): ProcessLoaderState | null {
-    const latestStepLabel =
-        flags.statusLog && flags.statusLog.length > 0
-            ? flags.statusLog[flags.statusLog.length - 1]?.label?.trim()
-            : "";
+    // Model switches are for the logs; here the last real step says more.
+    const latestStepLabel = (
+        flags.statusLog?.findLast((step) => !/^switching to/i.test(step.label ?? ""))?.label ?? ""
+    )
+        .trim()
+        .replace(/ \/(?=[\w.])/, " ");
     const activeFile = formatCompactFileName(flags.activeStreamingFile);
 
     if (flags.isRevertingSnapshot) {

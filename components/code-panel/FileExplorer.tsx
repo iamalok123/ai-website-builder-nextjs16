@@ -3,8 +3,9 @@
 import { useMemo } from "react";
 import { ChevronDown, ChevronRight, FolderTree, Search, X } from "lucide-react";
 import { FolderIcon, getFileIcon } from "@/components/ui/file-icons";
-import { ZephyreAuroraOrb } from "@/components/OrbitalRingLoader";
-import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
@@ -174,20 +175,11 @@ function FileTreeNodeItem({
                 <span className="truncate">{node.name}</span>
             </span>
             {isStreaming && (
-                <span
-                    className="relative flex h-2 w-2 shrink-0"
-                    title={isActivelyTyping ? "Streaming code…" : "Queued to stream"}
-                >
-                    {isActivelyTyping && (
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-z-good opacity-75" />
-                    )}
-                    <span
-                        className={cn(
-                            "relative inline-flex h-2 w-2 rounded-full",
-                            isActivelyTyping ? "bg-z-good" : "bg-z-good/50"
-                        )}
-                    />
-                </span>
+                isActivelyTyping ? (
+                    <Spinner aria-label="Writing" className="size-3 shrink-0" />
+                ) : (
+                    <span title="Waiting" className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+                )
             )}
         </button>
     );
@@ -204,7 +196,6 @@ interface FileExplorerProps {
     streamingPaths?: Set<string>;
     activeStreamingFile?: string | null;
     isProcessing?: boolean;
-    processingLabel?: string | null;
 }
 
 export function FileExplorer({
@@ -218,7 +209,6 @@ export function FileExplorer({
     streamingPaths,
     activeStreamingFile,
     isProcessing = false,
-    processingLabel,
 }: FileExplorerProps) {
     const fileTree = useMemo(() => buildFileTree(filteredFileList), [filteredFileList]);
 
@@ -234,7 +224,7 @@ export function FileExplorer({
                 </div>
                 <Badge
                     variant="secondary"
-                    className="h-5 rounded-md px-1.5 font-mono text-[10px] font-medium text-muted-foreground bg-muted/60 border border-border/50 tabular-nums"
+                    className="h-5 rounded-md px-1.5 font-mono text-[11px] font-medium text-muted-foreground bg-muted/60 border border-border/50 tabular-nums"
                 >
                     {filteredFileList.length} {filteredFileList.length === 1 ? "file" : "files"}
                 </Badge>
@@ -242,27 +232,25 @@ export function FileExplorer({
 
             {/* File Filter Search */}
             <div className="p-2 border-b border-border/50">
-                <div className="relative flex items-center">
-                    <Search className="absolute left-2.5 size-3.5 text-muted-foreground pointer-events-none" />
-                    <Input
-                        type="text"
+                <InputGroup className="h-8">
+                    <InputGroupAddon>
+                        <Search />
+                    </InputGroupAddon>
+                    <InputGroupInput
                         value={searchQuery}
-                        onChange={(e) => onSearchChange(e.target.value)}
-                        placeholder="Search code"
-                        aria-label="Filter files"
-                        className="h-8 pl-8 pr-7 text-xs font-sans bg-background/60 border-border/70 text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
+                        onChange={(event) => onSearchChange(event.target.value)}
+                        placeholder="Find a file"
+                        aria-label="Find a file"
+                        className="h-7 text-[13px] md:text-[13px]"
                     />
-                    {searchQuery && (
-                        <button
-                            type="button"
-                            onClick={() => onSearchChange("")}
-                            aria-label="Clear search"
-                            className="absolute right-1.5 p-1 rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors cursor-pointer"
-                        >
-                            <X className="size-3" />
-                        </button>
-                    )}
-                </div>
+                    {searchQuery ? (
+                        <InputGroupAddon align="inline-end">
+                            <InputGroupButton size="icon-xs" aria-label="Clear search" onClick={() => onSearchChange("")}>
+                                <X />
+                            </InputGroupButton>
+                        </InputGroupAddon>
+                    ) : null}
+                </InputGroup>
             </div>
 
             {/* File Tree */}
@@ -281,22 +269,18 @@ export function FileExplorer({
                             activeStreamingFile={activeStreamingFile}
                         />
                     ))}
-                    {filteredFileList.length === 0 && (
-                        <div className="px-3 py-8 flex flex-col items-center justify-center gap-2 text-center text-xs text-muted-foreground">
-                            {searchQuery.trim() ? (
-                                <span>No files matching &quot;{searchQuery}&quot;</span>
-                            ) : isProcessing ? (
-                                <>
-                                    <ZephyreAuroraOrb size={20} />
-                                    <span className="text-z-muted font-medium">
-                                        {processingLabel || "Generating…"}
-                                    </span>
-                                </>
-                            ) : (
-                                <span>No files yet</span>
-                            )}
-                        </div>
-                    )}
+                    {filteredFileList.length === 0 &&
+                        (searchQuery.trim() || !isProcessing ? (
+                            <p className="px-3 py-8 text-center text-[13px] wrap-anywhere text-muted-foreground">
+                                {searchQuery.trim() ? `No file matches "${searchQuery}"` : "No files yet"}
+                            </p>
+                        ) : (
+                            <div role="status" aria-label="Waiting for the first files" className="flex flex-col gap-2 p-1">
+                                {["w-2/5", "w-3/5", "w-1/2", "w-2/3", "w-2/5", "w-3/5"].map((width, i) => (
+                                    <Skeleton key={i} className={cn("h-5", width)} />
+                                ))}
+                            </div>
+                        ))}
                 </div>
             </ScrollArea>
         </aside>

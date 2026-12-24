@@ -129,3 +129,5 @@ export interface WorkspaceUser {
     credits: number;
     plan: string;
 }
+
+export type CodePanelTab = "preview" | "code" | "logs";
