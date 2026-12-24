@@ -23,6 +23,7 @@ import {
     normalizeCssForTailwindV4,
     prepareBackendServerFiles,
     stripTailwindCdnScript,
+    upgradeErrorBridge,
 } from "@/lib/e2b-scripts";
 
 export const E2B_SANDBOX_TIMEOUT_MS = 5 * 60 * 1000; // 5-minute active idle window before auto-pausing to $0
@@ -372,7 +373,7 @@ export async function writeFilesToSandbox(
         } else {
             indexHtml = stripTailwindCdnScript(indexHtml);
             if (indexHtml.includes('id="zephyre-error-bridge"')) {
-                indexHtml = indexHtml.replace(/<script id="zephyre-error-bridge">[\s\S]*?<\/script>/, ZEPHYRE_ERROR_BRIDGE_SCRIPT);
+                indexHtml = upgradeErrorBridge(indexHtml);
             } else if (indexHtml.includes("</head>")) {
                 indexHtml = indexHtml.replace("</head>", `${ZEPHYRE_ERROR_BRIDGE_SCRIPT}\n</head>`);
             } else {

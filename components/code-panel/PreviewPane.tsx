@@ -16,6 +16,8 @@ export type Viewport = "desktop" | "tablet" | "mobile";
 interface PreviewPaneProps {
     previewUrl: string | null;
     viewport: Viewport;
+    /** Frame size correction for browser device simulators. Usually 1. */
+    frameScale?: number;
     iframeRef: RefObject<HTMLIFrameElement | null>;
     isIframeLoading: boolean;
     onIframeLoad: () => void;
@@ -42,6 +44,7 @@ interface PreviewPaneProps {
 export function PreviewPane({
     previewUrl,
     viewport,
+    frameScale = 1,
     iframeRef,
     isIframeLoading,
     onIframeLoad,
@@ -89,7 +92,7 @@ export function PreviewPane({
                         : "max-w-93.75 border-x border-border"
                 }`}
             >
-                <div className="relative flex-1 w-full min-h-0 bg-background">
+                <div className="relative flex-1 w-full min-h-0 overflow-hidden bg-background">
                     {isIframeLoading && (
                         <div className="absolute inset-x-0 top-0 z-10 h-0.5 animate-pulse bg-z-accent" />
                     )}
@@ -98,7 +101,8 @@ export function PreviewPane({
                         src={previewUrl}
                         onLoad={onIframeLoad}
                         title={appTitle || "Zephyre Preview"}
-                        className="h-full w-full border-0 bg-white"
+                        className="absolute top-0 left-0 h-full w-full border-0 bg-white"
+                        style={frameScale === 1 ? undefined : { width: `${frameScale * 100}%`, height: `${frameScale * 100}%` }}
                         allow="accelerometer; camera; encrypted-media; geolocation; gyroscope; microphone; midi; clipboard-read; clipboard-write"
                     />
 

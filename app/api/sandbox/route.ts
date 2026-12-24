@@ -21,7 +21,7 @@ import {
     buildViteSupervisorCommand,
     buildPythonSupervisorCommand,
 } from "@/lib/e2b";
-import { buildSyncNpmInstallCommand } from "@/lib/e2b-scripts";
+import { buildSyncNpmInstallCommand, upgradeErrorBridge } from "@/lib/e2b-scripts";
 import { db } from "@/lib/prisma";
 import { sanitizeSandboxPath } from "@/lib/security";
 import { toSandboxRelativePath } from "@/lib/workspace-paths";
@@ -379,6 +379,10 @@ export async function POST(req: NextRequest) {
                     if (cleanPath.startsWith("src/")) {
                         codeToWrite = normalizeClientApiUrls(codeToWrite);
                     }
+                }
+
+                if (cleanPath === "index.html") {
+                    codeToWrite = upgradeErrorBridge(codeToWrite);
                 }
 
                 if (cleanPath.startsWith("vite.config")) {
