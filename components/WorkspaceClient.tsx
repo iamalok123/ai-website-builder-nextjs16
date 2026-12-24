@@ -38,6 +38,8 @@ import { buildErrorFixPrompt, formatErrorFixDisplay, parseRawError } from "@/lib
 import { SUBSCRIPTION_UPDATED_EVENT } from "@/lib/subscription-sync";
 import { sanitizeMessagesForPersistence } from "@/lib/message-sanitizer";
 import { useStreamingFileReveal } from "@/hooks/useStreamingFileReveal";
+import { waitForRunOutcome } from "@/lib/run-state";
+import { createRunTimer } from "@/lib/client-timing";
 
 
 
@@ -403,6 +405,7 @@ export function WorkspaceClient({
             userStoppedRef.current = false;
             const abortController = new AbortController();
             generateAbortRef.current = abortController;
+            const runTimer = createRunTimer();
 
             try {
                 const useWebSearch = Boolean(options?.useWebSearch);
@@ -429,6 +432,7 @@ export function WorkspaceClient({
                     signal: abortController.signal,
                     body: JSON.stringify(payload),
                 });
+                runTimer.mark("response");
 
                 if (res.status === 402) {
                     toast.error("You're out of credits. Upgrade your plan to continue generating.");
@@ -483,6 +487,7 @@ export function WorkspaceClient({
                             } catch {
                                 continue; // skip malformed SSE lines
                             }
+                            runTimer.markOnce("firstEvent");
 
                             if (event.type === "workspace_created" && typeof event.workspaceId === "string") {
                                 workspaceIdRef.current = event.workspaceId;
@@ -511,6 +516,7 @@ export function WorkspaceClient({
                                 typeof event.code === "string"
                             ) {
                                 isManualEditRef.current = false;
+                                runTimer.markOnce("firstFile");
                                 enqueueStreamedFile(event.path, event.code);
                                 pushStep(`Writing ${event.path}`, "file", {
                                     filePath: event.path,
@@ -518,6 +524,8 @@ export function WorkspaceClient({
                                 });
                             } else if (event.type === "done") {
                                 receivedDone = true;
+                                runTimer.mark("done");
+                                runTimer.flush({ workspaceId: event.workspaceId, requestId });
                                 try {
                                     sessionStorage.removeItem("zephyre_pending_project");
                                 } catch {}
@@ -594,30 +602,30 @@ export function WorkspaceClient({
                     // Mobile connection dropped mid-stream: check if the server already saved this requestId
                     if (currentWorkspaceId && !userStoppedRef.current) {
                         try {
-                            const recRes = await fetch(`/api/workspace/${encodeURIComponent(currentWorkspaceId)}`, {
-                                cache: "no-store",
-                            });
-                            if (recRes.ok) {
-                                const recData = await recRes.json();
-                                if (recData?.workspace?.activeRequestId === requestId) {
-                                    isManualEditRef.current = false;
-                                    setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
-                                    snapToAuthoritative(parseFileData(recData.workspace.fileData));
-                                    if (typeof recData.workspace.version === "number") {
-                                        workspaceVersionRef.current = recData.workspace.version;
-                                    }
-                                    if (Array.isArray(recData.workspace.snapshots)) {
-                                        setSnapshots(recData.workspace.snapshots);
-                                    }
-                                    if (typeof recData.workspace.sandboxId === "string" || recData.workspace.sandboxId === null) {
-                                        setWorkspaceSandboxId(recData.workspace.sandboxId);
-                                    }
-                                    if (typeof recData.credits === "number") {
-                                        setCredits(recData.credits);
-                                    }
-                                    toast.success("Reconnected — your changes were saved.");
-                                    return;
+                            const recData = await waitForRunOutcome(async () => {
+                                const recRes = await fetch(`/api/workspace/${encodeURIComponent(currentWorkspaceId)}`, {
+                                    cache: "no-store",
+                                });
+                                return recRes.ok ? recRes.json() : null;
+                            }, requestId);
+                            if (recData) {
+                                isManualEditRef.current = false;
+                                setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
+                                snapToAuthoritative(parseFileData(recData.workspace.fileData));
+                                if (typeof recData.workspace.version === "number") {
+                                    workspaceVersionRef.current = recData.workspace.version;
                                 }
+                                if (Array.isArray(recData.workspace.snapshots)) {
+                                    setSnapshots(recData.workspace.snapshots);
+                                }
+                                if (typeof recData.workspace.sandboxId === "string" || recData.workspace.sandboxId === null) {
+                                    setWorkspaceSandboxId(recData.workspace.sandboxId);
+                                }
+                                if (typeof recData.credits === "number") {
+                                    setCredits(recData.credits);
+                                }
+                                toast.success("Reconnected — your changes were saved.");
+                                return;
                             }
                         } catch {
                             // Fall through to standard error recovery message
@@ -890,32 +898,33 @@ export function WorkspaceClient({
                     if (streamErr instanceof Error && streamErr.name === "AbortError") {
                         throw streamErr;
                     }
-                    if (workspaceIdRef.current && !userStoppedRef.current) {
+                    const recoveryWorkspaceId = workspaceIdRef.current;
+                    if (recoveryWorkspaceId && !userStoppedRef.current) {
                         try {
-                            const recRes = await fetch(`/api/workspace/${encodeURIComponent(workspaceIdRef.current)}`, {
-                                cache: "no-store",
-                            });
-                            if (recRes.ok) {
-                                const recData = await recRes.json();
-                                if (recData?.workspace?.activeRequestId === requestId) {
-                                    isManualEditRef.current = false;
-                                    setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
-                                    snapToAuthoritative(parseFileData(recData.workspace.fileData));
-                                    if (typeof recData.workspace.version === "number") {
-                                        workspaceVersionRef.current = recData.workspace.version;
-                                    }
-                                    if (Array.isArray(recData.workspace.snapshots)) {
-                                        setSnapshots(recData.workspace.snapshots);
-                                    }
-                                    if (typeof recData.workspace.sandboxId === "string" || recData.workspace.sandboxId === null) {
-                                        setWorkspaceSandboxId(recData.workspace.sandboxId);
-                                    }
-                                    if (typeof recData.credits === "number") {
-                                        setCredits(recData.credits);
-                                    }
-                                    toast.success("Reconnected — improvements were saved.");
-                                    return;
+                            const recData = await waitForRunOutcome(async () => {
+                                const recRes = await fetch(`/api/workspace/${encodeURIComponent(recoveryWorkspaceId)}`, {
+                                    cache: "no-store",
+                                });
+                                return recRes.ok ? recRes.json() : null;
+                            }, requestId);
+                            if (recData) {
+                                isManualEditRef.current = false;
+                                setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
+                                snapToAuthoritative(parseFileData(recData.workspace.fileData));
+                                if (typeof recData.workspace.version === "number") {
+                                    workspaceVersionRef.current = recData.workspace.version;
                                 }
+                                if (Array.isArray(recData.workspace.snapshots)) {
+                                    setSnapshots(recData.workspace.snapshots);
+                                }
+                                if (typeof recData.workspace.sandboxId === "string" || recData.workspace.sandboxId === null) {
+                                    setWorkspaceSandboxId(recData.workspace.sandboxId);
+                                }
+                                if (typeof recData.credits === "number") {
+                                    setCredits(recData.credits);
+                                }
+                                toast.success("Reconnected — improvements were saved.");
+                                return;
                             }
                         } catch {}
                     }
@@ -1021,7 +1030,7 @@ export function WorkspaceClient({
     return (
         <>
             {/* Workspace — Responsive layout (stacked on mobile, side-by-side on desktop) */}
-            <div className="relative flex h-screen max-h-dvh w-full overflow-hidden bg-[#0a0a0a]">
+            <div className="relative flex h-screen max-h-dvh w-full overflow-hidden bg-surface-canvas">
                 <div 
                     className={`absolute inset-0 z-10 flex w-full flex-col shrink-0 h-full min-h-0 overflow-hidden transition-all duration-300 ease-in-out md:relative md:z-auto md:translate-x-0 md:flex-col ${
                         mobileView === "chat" ? "translate-x-0" : "-translate-x-full"

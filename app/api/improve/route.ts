@@ -1,4 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
+import { pendingRunMarker } from "@/lib/run-state";
+import { settleUnsavedRun } from "@/lib/run-reconcile";
 import { NextRequest } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { db } from "@/lib/prisma";
@@ -22,7 +24,6 @@ import {
 import {
     checkArcjetProtection,
     lockAtomicCredit,
-    refundReservedCredit,
     reserveUserCredit,
 } from "@/lib/ai-route-guard";
 import {
@@ -207,15 +208,19 @@ export async function POST(request: NextRequest) {
             }, 2500);
 
             let creditCommitted = false;
+            let runMarkerWritten = false;
             const improveStartedAt = Date.now();
 
             try {
-                await db.workspace
-                    .update({
+                try {
+                    await db.workspace.update({
                         where: { id_userId: { id: workspaceId, userId } },
-                        data: { activeRequestId: requestId ?? null },
-                    })
-                    .catch(() => null);
+                        data: { activeRequestId: pendingRunMarker(requestId) },
+                    });
+                    runMarkerWritten = true;
+                } catch {
+                    // Best effort: without a marker, cleanup refunds directly.
+                }
                 const promptUrls = extractSafePromptUrls(userRequest);
                 const hasWebResearch = Boolean((useWebSearch || promptUrls.length > 0) && isTavilyConfigured());
                 const traceCollector = new AgentTraceCollector(
@@ -475,13 +480,14 @@ export async function POST(request: NextRequest) {
             } finally {
                 request.signal.removeEventListener("abort", onRequestAbort);
                 if (!creditCommitted) {
-                    await db.workspace
-                        .update({
-                            where: { id_userId: { id: workspaceId, userId } },
-                            data: { activeRequestId: null },
-                        })
-                        .catch(() => null);
-                    await refundReservedCredit(userId, clerkId, "improve");
+                    await settleUnsavedRun({
+                        workspaceId,
+                        userId,
+                        clerkId,
+                        requestId,
+                        markerWritten: runMarkerWritten,
+                        contextLabel: "improve",
+                    });
                 }
                 clearInterval(pingInterval);
                 closeStream();
