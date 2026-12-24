@@ -4,107 +4,123 @@ import { Show, SignInButton, SignUpButton, UserButton } from '@clerk/nextjs'
 import Image from 'next/image'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+import { NAV_LINKS } from '@/lib/data'
+import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { UserCreditBadge } from './UserCreditBadge'
 import { MobileHeaderMenu } from './MobileHeaderMenu'
+import { ThemeToggle } from './ThemeToggle'
+
+/** Tracks whether the page has scrolled and which landing section is being read. */
+function useScrollState(isLanding: boolean) {
+    const [scrolled, setScrolled] = useState(false)
+    const [activeId, setActiveId] = useState<string | null>(null)
+
+    useEffect(() => {
+        let frame = 0
+        const read = () => {
+            frame = 0
+            setScrolled(window.scrollY > 12)
+            if (!isLanding) return
+            const line = window.innerHeight * 0.4
+            const current = NAV_LINKS.map(({ id }) => document.getElementById(id)).filter((el) => {
+                if (!el) return false
+                const rect = el.getBoundingClientRect()
+                return rect.top <= line && rect.bottom > line
+            })
+            setActiveId(current[0]?.id ?? null)
+        }
+        const onScroll = () => {
+            if (!frame) frame = requestAnimationFrame(read)
+        }
+        onScroll()
+        window.addEventListener('scroll', onScroll, { passive: true })
+        return () => {
+            cancelAnimationFrame(frame)
+            window.removeEventListener('scroll', onScroll)
+        }
+    }, [isLanding])
+
+    return { scrolled, activeId: isLanding ? activeId : null }
+}
 
 const Header = () => {
-    const pathname = usePathname();
+    const pathname = usePathname()
+    const { scrolled, activeId } = useScrollState(pathname === '/')
 
     if (pathname?.startsWith('/workspace')) {
-        return null;
+        return null
     }
 
     return (
-        <header className='fixed w-full top-3 sm:top-4 inset-x-0 z-50 px-3 sm:px-6 lg:px-8 pointer-events-none'>
-            <nav className='relative mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8 rounded-2xl border border-white/12 bg-[#08090e]/85 backdrop-blur-2xl shadow-[0_10px_30px_rgba(0,0,0,0.8)] pointer-events-auto transition-all duration-300 hover:border-white/20'>
-                <div className="flex items-center">
-                    <Link
-                        href="/"
-                        aria-label="Zephyre Home"
-                        className="flex items-center group transition-transform hover:scale-105 active:scale-95"
-                    >
-                        <Image
-                            src="/logo.svg"
-                            alt="Zephyre"
-                            width={68}
-                            height={26}
-                            className='h-7 sm:h-8 w-auto object-contain drop-shadow-[0_0_14px_rgba(234,179,8,0.4)] group-hover:drop-shadow-[0_0_18px_rgba(234,179,8,0.6)] transition-all'
-                            priority
-                        />
-                    </Link>
+        <header
+            className={cn(
+                'fixed inset-x-0 top-0 z-50 border-b font-text transition-colors duration-300',
+                scrolled ? 'border-z-line bg-z-canvas' : 'border-transparent bg-transparent'
+            )}
+        >
+            <nav
+                aria-label="Main"
+                className="mx-auto flex h-16 max-w-330 items-center justify-between gap-6 px-5 sm:px-8"
+            >
+                <Link href="/" aria-label="Zephyre home" className="shrink-0 rounded-md">
+                    <Image
+                        src="/logo.svg"
+                        alt="Zephyre"
+                        width={68}
+                        height={26}
+                        className="h-7 w-auto"
+                        loading="eager"
+                    />
+                </Link>
+
+                <ul className="hidden items-center gap-1 lg:flex">
+                    {NAV_LINKS.map(({ id, label }) => (
+                        <li key={id}>
+                            <Link
+                                href={`/#${id}`}
+                                aria-current={activeId === id ? 'true' : undefined}
+                                className="z-nav-link relative block rounded-md px-3 py-2 text-[15px] text-z-muted transition-colors hover:text-z-ink aria-[current=true]:text-z-ink"
+                            >
+                                {label}
+                            </Link>
+                        </li>
+                    ))}
+                </ul>
+
+                <div className="flex items-center gap-2">
+                    <ThemeToggle />
+                    <div className="hidden items-center gap-2 lg:flex" suppressHydrationWarning>
+                        <Show when="signed-in">
+                            <Link
+                                href="/projects"
+                                className="rounded-lg px-3 py-2 text-[15px] text-z-ink transition-colors hover:bg-z-sunken"
+                            >
+                                Projects
+                            </Link>
+                            <UserCreditBadge />
+                            <UserButton />
+                        </Show>
+
+                        <Show when="signed-out">
+                            <SignInButton mode="modal">
+                                <Button
+                                    variant="ghost"
+                                    className="h-10 rounded-lg px-4 text-[15px] font-normal text-z-ink hover:bg-z-sunken hover:text-z-ink dark:hover:bg-z-sunken"
+                                >
+                                    Log in
+                                </Button>
+                            </SignInButton>
+                            <SignUpButton mode="modal">
+                                <Button className="h-10 rounded-lg bg-z-ink px-4 text-[15px] text-z-canvas hover:bg-z-ink/85">
+                                    Start free
+                                </Button>
+                            </SignUpButton>
+                        </Show>
+                    </div>
+                    <MobileHeaderMenu />
                 </div>
-
-                {/* Centered Navigation Points (Desktop) */}
-                <div className="absolute left-1/2 -translate-x-1/2 hidden md:flex items-center gap-5 lg:gap-7 text-xs sm:text-sm font-medium">
-                    <Link
-                        href="/#hero"
-                        className="text-zinc-400 hover:text-white transition-colors duration-200"
-                    >
-                        Overview
-                    </Link>
-                    <Link
-                        href="/#demo"
-                        className="text-zinc-400 hover:text-white transition-colors duration-200"
-                    >
-                        Mockup
-                    </Link>
-                    <Link
-                        href="/#features"
-                        className="text-zinc-400 hover:text-white transition-colors duration-200"
-                    >
-                        Features
-                    </Link>
-                    <Link
-                        href="/#how-it-works"
-                        className="text-zinc-400 hover:text-white transition-colors duration-200 whitespace-nowrap"
-                    >
-                        How it works
-                    </Link>
-                    <Link
-                        href="/#pricing"
-                        className="text-zinc-400 hover:text-white transition-colors duration-200"
-                    >
-                        Pricing
-                    </Link>
-                    <Link
-                        href="/#faq"
-                        className="text-zinc-400 hover:text-white transition-colors duration-200"
-                    >
-                        FAQ
-                    </Link>
-                </div>
-
-                {/* Desktop Account & Action Buttons */}
-                <div className='hidden md:flex items-center gap-4' suppressHydrationWarning>
-                    <Show when="signed-in">
-                        <Link
-                            href={"/projects"}
-                            className='text-xs font-medium text-zinc-300 transition-colors hover:text-white bg-white/5 border border-white/10 hover:bg-white/10 px-3.5 py-1.5 rounded-full'
-                        >
-                            Projects
-                        </Link>
-                        <UserCreditBadge />
-                        <UserButton />
-                    </Show>
-
-                    <Show when="signed-out">
-                        <SignInButton mode="modal">
-                            <Button variant="secondary" className="text-xs text-zinc-300 hover:text-white hover:bg-white/10 rounded-full px-4 h-9">
-                                Log in
-                            </Button>
-                        </SignInButton>
-                        <SignUpButton mode="modal">
-                            <Button className="text-xs font-semibold bg-white text-black hover:bg-zinc-200 rounded-full px-4 py-1.5 h-9 shadow-md shadow-white/10 transition-all hover:scale-105 active:scale-95">
-                                Start free
-                            </Button>
-                        </SignUpButton>
-                    </Show>
-                </div>
-
-                {/* Mobile Menu with Triple Dots (Mobile View) */}
-                <MobileHeaderMenu />
             </nav>
         </header>
     )

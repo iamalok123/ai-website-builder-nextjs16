@@ -43,7 +43,7 @@ export function UserCreditBadge() {
         return (
             <span
                 aria-hidden="true"
-                className="inline-flex h-8 w-28 items-center rounded-full border border-purple-500/20 bg-purple-500/5 px-3.5 animate-pulse"
+                className="inline-flex h-8 w-28 items-center rounded-lg bg-z-sunken px-3.5 animate-pulse"
             />
         );
     }
@@ -53,9 +53,9 @@ export function UserCreditBadge() {
     return (
         <PricingModal>
             <span
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-purple-500/30 bg-purple-500/10 px-3.5 text-xs font-medium text-purple-300 hover:text-white hover:bg-purple-500/20 hover:border-purple-500/50 transition-all duration-200 cursor-pointer shadow-sm shadow-purple-500/10"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-z-sunken px-3 text-sm tabular-nums text-z-ink transition-colors hover:bg-z-line cursor-pointer"
             >
-                <Zap className="h-3.5 w-3.5 fill-purple-400 text-purple-400" />
+                <Zap className="h-3.5 w-3.5 text-z-accent-text" />
                 <span>{user.credits}</span>
                 <span>/ {PLANS[user.plan as Plan]?.credits || 10} Credits</span>
             </span>

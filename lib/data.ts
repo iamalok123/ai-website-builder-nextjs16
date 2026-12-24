@@ -1,111 +1,139 @@
-import { Sparkles, Zap, Code2, Eye, Package, ImageIcon } from "lucide-react";
+import { PLANS } from "./constants";
 
-export const SUGGESTIONS = [
-    { text: "A modern SaaS analytics dashboard with interactive metrics & charts", tag: "Dashboard", icon: "📊" },
-    { text: "A kanban task board with drag & drop and analytics", tag: "Productivity", icon: "📋" },
-    { text: "A weather app with 3D animated radar & forecast cards", tag: "Dashboard", icon: "⛅" },
-    { text: "A personal finance tracker with monthly budget breakdowns", tag: "Finance", icon: "💰" },
-    { text: "A recipe finder with AI nutrition macro calculation", tag: "Health", icon: "🍳" },
-    { text: "A pomodoro productivity timer with focus sprints and daily stats", tag: "Tools", icon: "⏱️" },
-    { text: "An AI landing page builder with live theme toggle", tag: "AI App", icon: "🚀" },
-    { text: "A ChatGPT clone with custom system prompts & model picker", tag: "AI App", icon: "🤖" },
-    { text: "A real-time crypto & stock market portfolio dashboard", tag: "Finance", icon: "📈" },
-    { text: "A habit streak tracker with GitHub-style heatmaps", tag: "Productivity", icon: "🧘" },
-    { text: "An e-commerce storefront with cart & instant checkout", tag: "E-Commerce", icon: "🛒" },
-    { text: "A retro pixel arcade game with high scores & leaderboards", tag: "Gaming", icon: "🎮" },
-    { text: "A markdown note-taking app with split-screen live preview", tag: "Developer", icon: "📝" },
-    { text: "A customer feedback board with feature voting & roadmap", tag: "Product", icon: "💡" },
-    { text: "A travel itinerary planner & real-time flight search", tag: "Travel", icon: "✈️" },
-    { text: "An interactive canvas whiteboard with drawing & export", tag: "Design", icon: "🎨" },
-];
+export const NAV_LINKS = [
+    { id: "demo", label: "Demo" },
+    { id: "features", label: "Features" },
+    { id: "how-it-works", label: "How it works" },
+    { id: "examples", label: "Examples" },
+    { id: "pricing", label: "Pricing" },
+    { id: "faq", label: "FAQ" },
+] as const;
 
-export const FEATURES = [
-    {
-        icon: Zap,
-        label: "Instant generation",
-        desc: "Describe your app in plain English. Gemini AI returns production-ready React, Tailwind, and backend code in seconds.",
-    },
-    {
-        icon: Eye,
-        label: "Live preview",
-        desc: "Your app boots instantly in an isolated cloud sandbox with live Vite HMR — no local setup required.",
-    },
-    {
-        icon: Code2,
-        label: "Full source code",
-        desc: "Browse every generated file. Edit directly in the built-in editor and watch the preview update in real time.",
-    },
-    {
-        icon: Package,
-        label: "Smart packages",
-        desc: "AI picks the right npm packages. We validate them against the npm registry and filter hallucinated ones silently.",
-    },
-    {
-        icon: Sparkles,
-        label: "AI error recovery",
-        desc: "When your preview throws an error, a banner appears. One click sends the error to AI and auto-fixes the code.",
-    },
-    {
-        icon: ImageIcon,
-        label: "Image-aware prompts",
-        desc: "Attach screenshots or mockups to your prompt. The AI reads them and generates code that matches your design.",
-    },
-];
-
-export const STEPS = [
-    {
-        number: "01",
-        label: "Describe your app",
-        desc: "Type a prompt or pick a suggestion. Add screenshots for extra context.",
-    },
-    {
-        number: "02",
-        label: "AI generates code",
-        desc: "Gemini writes React + Tailwind components, picks dependencies, and structures your files.",
-    },
-    {
-        number: "03",
-        label: "Preview & refine",
-        desc: "See your app live instantly. Keep chatting to iterate — AI remembers the full conversation.",
-    },
-    {
-        number: "04",
-        label: "Export and deploy",
-        desc: "Preview live in your cloud sandbox, download the full project as a ZIP archive, or deploy anywhere.",
-    },
-];
+/** Short label for the button, full prompt for the box. */
+export const STARTERS = [
+    { label: "Finance tracker", prompt: "A personal finance tracker with monthly budget breakdowns" },
+    { label: "Online store", prompt: "An e-commerce storefront with cart & instant checkout" },
+    { label: "Habit tracker", prompt: "A habit streak tracker with GitHub-style heatmaps" },
+    { label: "Analytics dashboard", prompt: "A modern SaaS analytics dashboard with interactive metrics & charts" },
+    { label: "Arcade game", prompt: "A retro pixel arcade game with high scores & leaderboards" },
+    { label: "Notes app", prompt: "A markdown note-taking app with split-screen live preview" },
+] as const;
 
 export const PLACEHOLDERS = [
     "A task manager with priority labels and drag-and-drop…",
-    "A crypto portfolio tracker with live charts…",
+    "A booking page for a two-chair barber shop…",
     "A markdown notes app with live preview…",
     "An expense tracker with monthly breakdowns…",
     "A habit tracker with streaks and heatmaps…",
 ];
 
+/**
+ * Apps Zephyre generated from exactly these prompts (see evals/). Images are screenshots of the
+ * running result, and file names and line counts are the real ones.
+ */
+export const BUILDS = [
+    {
+        id: "florist-landing",
+        name: "Flores de Lisboa",
+        kind: "Florist",
+        prompt: "A landing page for a boutique florist in Lisbon with a seasonal bouquet showcase and an order enquiry form",
+        fileCount: 26,
+        files: [
+            { path: "src/App.jsx", lines: 588 },
+            { path: "src/components/OrderModal.jsx", lines: 168 },
+            { path: "src/components/CustomArrangementDialog.jsx", lines: 156 },
+            { path: "src/components/BouquetCard.jsx", lines: 102 },
+            { path: "src/data/seed.json", lines: 97 },
+        ],
+    },
+    {
+        id: "kanban",
+        name: "Taskflow Board",
+        kind: "Kanban board",
+        prompt: "A kanban task board with columns, priorities, due dates and the ability to add and move tasks",
+        fileCount: 21,
+        files: [
+            { path: "src/App.jsx", lines: 317 },
+            { path: "src/components/TaskModal.jsx", lines: 184 },
+            { path: "src/components/TaskCard.jsx", lines: 114 },
+            { path: "src/data/seed.json", lines: 71 },
+            { path: "src/index.css", lines: 69 },
+        ],
+    },
+    {
+        id: "recipe-site",
+        name: "Savoria",
+        kind: "Recipe site",
+        prompt: "Recipe collection site with search, filters by cuisine and a recipe detail view",
+        fileCount: 23,
+        files: [
+            { path: "src/App.jsx", lines: 279 },
+            { path: "src/components/CreateRecipeModal.jsx", lines: 242 },
+            { path: "src/data/seed.json", lines: 215 },
+            { path: "src/components/RecipeDetailModal.jsx", lines: 188 },
+            { path: "src/components/RecipeCard.jsx", lines: 99 },
+        ],
+    },
+    {
+        id: "saas-pricing",
+        name: "Vantage",
+        kind: "SaaS site",
+        prompt: "Marketing site for a B2B analytics SaaS with hero, features, pricing tiers and FAQ",
+        fileCount: 23,
+        files: [
+            { path: "src/App.jsx", lines: 398 },
+            { path: "src/components/motion/floating-navbar.jsx", lines: 99 },
+            { path: "src/components/motion/animated-number-ticker.jsx", lines: 71 },
+            { path: "src/components/motion/bento-grid.jsx", lines: 62 },
+            { path: "src/index.css", lines: 59 },
+        ],
+    },
+] as const;
+
+export type Build = (typeof BUILDS)[number];
+
+export const STEPS = [
+    {
+        label: "Describe your app",
+        desc: "Type a prompt or start from an example. Attach a screenshot or mockup if you have one, and turn on Search when the content needs current facts.",
+    },
+    {
+        label: "Zephyre writes the code",
+        desc: "Gemini plans the project, then writes React and Tailwind components, sample data and styles. You see each file as it arrives.",
+    },
+    {
+        label: "Preview and refine",
+        desc: "The app starts in its own cloud sandbox. Ask for changes in chat or edit the source, and go back to an earlier version whenever you like.",
+    },
+    {
+        label: "Export it",
+        desc: "Download the whole project as a ZIP and host it wherever you want.",
+    },
+];
+
 export const FAQS = [
-  {
-    question: "Do I need design or coding skills to use this?",
-    answer: "No. Zephyre AI is designed for both beginners and professionals. You can start with AI-generated structures and customize them visually or hand them off to designers and developers."
-  },
-  {
-    question: "How does the AI website builder work?",
-    answer: "Zephyre AI analyzes your prompt to generate complete file trees, modular React & Tailwind or Python apps, and instant live cloud previews tailored to your idea in seconds."
-  },
-  {
-    question: "What are credits and how do they work?",
-    answer: "Credits let you generate and iterate on applications with AI. Free accounts receive 10 starter credits upon sign up, while Standard (25 credits) and Pro (40 credits + AI Improve Agent) expand your build quota."
-  },
-  {
-    question: "Can I collaborate with my team?",
-    answer: "Yes! Every project saves automatically to your workspace history so you can revisit, refine in the code editor, and export complete packages anytime."
-  },
-  {
-    question: "Can I export my projects to other tools?",
-    answer: "Absolutely. You can download your full React + Tailwind or Python project as a ready-to-run ZIP archive or inspect and copy individual source files directly."
-  },
-  {
-    question: "Is my data private and secure?",
-    answer: "Yes. We take security seriously. All generated code and uploaded assets are privately encrypted and never sold or shared with third parties."
-  }
+    {
+        question: "Do I need design or coding skills?",
+        answer: "No. Describe what you want in plain language and keep asking for changes until it looks right. If you do write code, every file is open for you to edit.",
+    },
+    {
+        question: "What does Zephyre actually build?",
+        answer: "Complete React and Tailwind projects, or Python apps, with components, styles and sample data. They run in a cloud sandbox so you can click through them straight away.",
+    },
+    {
+        question: "What are credits?",
+        answer: `One credit is one generation. A free account comes with ${PLANS.free.credits}. Standard gives you ${PLANS.standard.credits} a month, and Pro gives you ${PLANS.pro.credits} plus the Zephyre Pro agent.`,
+    },
+    {
+        question: "Are my projects saved?",
+        answer: "Yes. Each project is saved to your account with its chat and version history, so you can come back, restore an earlier version or keep building.",
+    },
+    {
+        question: "Can I take my project elsewhere?",
+        answer: "Yes. Download the full project as a ZIP, or copy individual files from the editor. It is ordinary code with no Zephyre runtime to keep paying for.",
+    },
+    {
+        question: "Who can see what I make?",
+        answer: "Projects belong to your account and only open when you are signed in to it. A running preview has its own web address, and anyone you give that address to can open it while the preview is live.",
+    },
 ];

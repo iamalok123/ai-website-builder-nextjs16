@@ -1,0 +1,186 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useAuth } from "@clerk/nextjs";
+import { ArrowUp, FileCode, Globe, Loader2, X } from "lucide-react";
+import { toast } from "sonner";
+import { AttachmentPlusMenu } from "@/components/AttachmentPlusMenu";
+import { PLACEHOLDERS } from "@/lib/data";
+import {
+    formatFileSize,
+    MAX_ATTACHMENTS_PER_REQUEST,
+    processFileAttachment,
+    validateAttachment,
+} from "@/lib/file-attachments";
+import { updateLandingPrompt, useLandingPrompt } from "@/lib/landing-prompt";
+import { getSupabaseClient } from "@/lib/supabase-client";
+import { cn } from "@/lib/utils";
+import { useStartProject } from "./useStartProject";
+
+interface PromptComposerProps {
+    /** The hero box also takes attachments and has the web search switch. */
+    full?: boolean;
+    className?: string;
+}
+
+export function PromptComposer({ full = false, className }: PromptComposerProps) {
+    const { isSignedIn, userId } = useAuth();
+    const { prompt, webSearch, files } = useLandingPrompt();
+    const { start, waiting } = useStartProject();
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const [isAttaching, setIsAttaching] = useState(false);
+    const [isFocused, setIsFocused] = useState(false);
+    const [placeholderIndex, setPlaceholderIndex] = useState(0);
+
+    useEffect(() => {
+        if (isFocused || prompt) return;
+        const timer = setInterval(
+            () => setPlaceholderIndex((index) => (index + 1) % PLACEHOLDERS.length),
+            3200
+        );
+        return () => clearInterval(timer);
+    }, [isFocused, prompt]);
+
+    useEffect(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.style.height = "auto";
+        el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+    }, [prompt]);
+
+    const submit = () => {
+        if (!start()) textareaRef.current?.focus();
+    };
+
+    const handleFilesSelected = async (selected: File[]) => {
+        if (!selected.length) return;
+        if (files.length + selected.length > MAX_ATTACHMENTS_PER_REQUEST) {
+            toast.error(`You can attach up to ${MAX_ATTACHMENTS_PER_REQUEST} files.`);
+            return;
+        }
+
+        setIsAttaching(true);
+        const supabase = isSignedIn ? getSupabaseClient() : null;
+        for (const file of selected) {
+            const check = validateAttachment(file);
+            if (!check.valid) {
+                toast.error(check.error);
+                continue;
+            }
+            try {
+                const processed = await processFileAttachment(file, {
+                    supabaseClient: supabase,
+                    userId: userId ?? undefined,
+                    workspaceId: "home",
+                });
+                updateLandingPrompt((prev) => ({ files: [...prev.files, processed] }));
+            } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Failed to process file");
+            }
+        }
+        setIsAttaching(false);
+    };
+
+    return (
+        <div
+            className={cn(
+                "rounded-2xl border border-z-line bg-z-surface p-3 text-left shadow-[0_18px_50px_-18px_rgb(13_27_46/0.28)] transition-[border-color] duration-200 focus-within:border-z-ink/50 dark:shadow-[0_18px_50px_-12px_rgb(0_0_0/0.7)]",
+                className
+            )}
+        >
+            <textarea
+                ref={textareaRef}
+                value={prompt}
+                onChange={(event) => updateLandingPrompt({ prompt: event.target.value })}
+                onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        submit();
+                    }
+                }}
+                onFocus={() => setIsFocused(true)}
+                onBlur={() => setIsFocused(false)}
+                aria-label="Describe the app you want to build"
+                placeholder={PLACEHOLDERS[placeholderIndex]}
+                rows={2}
+                className="block min-h-16 w-full resize-none bg-transparent px-2 pt-1.5 text-base leading-relaxed text-z-ink caret-z-accent outline-none placeholder:text-z-muted sm:text-lg"
+            />
+
+            {files.length > 0 && (
+                <ul className="flex flex-wrap gap-2 px-1 pt-2">
+                    {files.map((file, index) => {
+                        const isImage =
+                            file.type.startsWith("image/") ||
+                            /\.(png|jpe?g|webp|svg|gif)$/i.test(file.name);
+                        const thumbnail =
+                            file.url || (file.base64 ? `data:${file.type};base64,${file.base64}` : null);
+                        return (
+                            <li
+                                key={`${file.name}-${index}`}
+                                className="flex items-center gap-2 rounded-lg bg-z-sunken p-1.5 text-sm text-z-ink"
+                            >
+                                {isImage && thumbnail ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img src={thumbnail} alt="" className="size-7 rounded object-cover" />
+                                ) : (
+                                    <FileCode className="ml-1 size-4 shrink-0 text-z-accent-text" />
+                                )}
+                                <span className="max-w-32 truncate">{file.name}</span>
+                                <span className="text-xs text-z-muted">{formatFileSize(file.size)}</span>
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        updateLandingPrompt((prev) => ({
+                                            files: prev.files.filter((_, i) => i !== index),
+                                        }))
+                                    }
+                                    aria-label={`Remove ${file.name}`}
+                                    className="grid size-7 cursor-pointer place-items-center rounded text-z-muted hover:bg-z-line hover:text-z-ink"
+                                >
+                                    <X className="size-3.5" />
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+
+            <div className="flex items-center gap-2 pt-2">
+                {full && (
+                    <>
+                        <AttachmentPlusMenu
+                            onSelectFiles={handleFilesSelected}
+                            disabled={isAttaching}
+                            isUploading={isAttaching}
+                            direction="down"
+                            buttonClassName="size-10 dark:border-z-line dark:bg-z-sunken dark:hover:bg-z-line"
+                        />
+                        <button
+                            type="button"
+                            onClick={() => updateLandingPrompt({ webSearch: !webSearch })}
+                            aria-pressed={webSearch}
+                            title="Look up current facts with Google Search before building"
+                            className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-z-line px-3 text-sm text-z-muted transition-colors hover:text-z-ink aria-pressed:border-z-accent aria-pressed:bg-z-accent/15 aria-pressed:text-z-accent-text"
+                        >
+                            <Globe className="size-4" />
+                            Search
+                        </button>
+                    </>
+                )}
+                <button
+                    type="button"
+                    onClick={submit}
+                    aria-busy={waiting}
+                    className="group ml-auto inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-z-accent pr-3 pl-4 text-[15px] font-medium text-z-accent-ink transition-colors hover:bg-z-accent-hover"
+                >
+                    Generate
+                    {waiting ? (
+                        <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                        <ArrowUp className="size-4 transition-transform duration-300 ease-out-expo group-hover:-translate-y-0.5" />
+                    )}
+                </button>
+            </div>
+        </div>
+    );
+}

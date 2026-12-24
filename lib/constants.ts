@@ -61,7 +61,7 @@ export const PRICING_PLANS = [
             "150 Generations / Month",
             "Priority AI (Faster AI Response)",
             "Live Preview",
-            "Export to Zip",
+            "Export to ZIP",
             "Image Uploads",
             "Access to Zephyre Pro Agent",
         ],
