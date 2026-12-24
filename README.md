@@ -2,7 +2,7 @@
 
 ![Next.js](https://img.shields.io/badge/Next.js-16.2.10-black?style=for-the-badge&logo=next.js)
 ![React](https://img.shields.io/badge/React-19.2.4-blue?style=for-the-badge&logo=react)
-![Node.js](https://img.shields.io/badge/Node.js-22.14.0-339933?style=for-the-badge&logo=node.js)
+![Node.js](https://img.shields.io/badge/Node.js-22.24.0-339933?style=for-the-badge&logo=node.js)
 ![E2B Sandbox](https://img.shields.io/badge/E2B-Cloud_MicroVM_Sandbox-orange?style=for-the-badge)
 ![CodeMirror](https://img.shields.io/badge/CodeMirror-v6-black?style=for-the-badge)
 ![Vitest](https://img.shields.io/badge/Vitest-Verified_Suite-brightgreen?style=for-the-badge)
@@ -97,7 +97,7 @@ graph TD
 | :--- | :--- | :--- | :--- |
 | **Framework** | Next.js | `16.2.10` | App Router, Server Actions, Dynamic Streaming |
 | **Frontend Library** | React / React DOM | `19.2.4` | React Concurrent Features & Hooks |
-| **Runtime Engine** | Node.js | `>=22.12.0 <25.0.0` | Node 22 LTS (`22.14.0` in `.node-version`) |
+| **Runtime Engine** | Node.js | `>=22.19.0 <25.0.0` | Node 22 LTS (`22.24.0` in `.node-version`) |
 | **AI Model & SDK** | Google GenAI (`@google/genai`) | `^2.12.0` | Streaming generation, native chat tool-calling, Web Search/URL tools, Interactions |
 | **Cloud Sandbox** | E2B (`e2b`) | `^2.62.0` | Pre-warmed Firecracker microVM execution & proxy |
 | **Code Editor** | CodeMirror 6 (`@uiw/react-codemirror`) | `^4.25.12` | Pure black IDE editor with multi-language syntax highlighting |
@@ -190,7 +190,7 @@ ai_website_builder_nextjs_16/
 │   └── security/                    # Proxy routing & SSRF security tests
 ├── types/                           # TypeScript Interfaces & Contract Definitions
 │   └── workspace.ts                 # Workspace, FileData, AttachedFile & LiveError types
-├── .node-version                    # Node engine specification (22.14.0)
+├── .node-version                    # Node engine specification (22.24.0)
 └── package.json                     # Node dependencies & build scripts
 ```
 
@@ -237,7 +237,7 @@ NEXT_PUBLIC_CLERK_PRO_PLAN_ID=cplan_...
 ## 🚀 Getting Started
 
 ### 1. System Requirements
-- **Node.js:** `v22.12.0` or higher (v22.14.0 recommended)
+- **Node.js:** `v22.19.0` or higher (v22.24.0 recommended)
 - **NPM / PNPM / Yarn:** Package manager of your choice
 - **PostgreSQL Database:** Supabase or local PostgreSQL instance
 
@@ -323,7 +323,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser to start bui
 ### Deploying to Render
 1. Connect your repository to **Render**.
 2. Render automatically detects `render.yaml` blueprint.
-3. Node engine is pinned via `.node-version` (`22.14.0`).
+3. Node engine is pinned via `.node-version` (`22.24.0`).
 4. Health checks run against `/api/health`.
 5. Set required secret environment variables (`GEMINI_API_KEY`, `DATABASE_URL`, `CLERK_SECRET_KEY`, `ARCJET_KEY`) in the Render Dashboard.
 

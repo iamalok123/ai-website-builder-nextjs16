@@ -10,7 +10,7 @@ services:
     startCommand: NODE_OPTIONS=--max-old-space-size=384 npm start
     envVars:
       - key: NODE_VERSION
-        value: 22.14.0
+        value: 22.24.0
       - key: NODE_ENV
         value: production
       - key: ARCJET_ENV
