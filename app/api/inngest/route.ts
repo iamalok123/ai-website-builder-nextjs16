@@ -28,6 +28,16 @@ function guarded(handler: Handler): Handler {
                 { status: 503 }
             );
         }
+        // Inngest always signs its requests. Answer unsigned ones (someone opening the
+        // URL in a browser, scanners) with the same 401 the SDK would send, minus its stack trace log.
+        if (
+            process.env.INNGEST_SIGNING_KEY &&
+            !isInngestDevMode() &&
+            req.method === "GET" &&
+            !req.headers.get("x-inngest-signature")
+        ) {
+            return Response.json({ message: "Unauthorized" }, { status: 401 });
+        }
         return handler(req, ctx);
     };
 }

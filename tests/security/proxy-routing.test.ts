@@ -64,6 +64,23 @@ describe("Proxy Quota Protection & Auth Routing (proxy.ts)", () => {
     expect(mockAjProtect).toHaveBeenCalledTimes(1);
   });
 
+  it("skips Arcjet in production for internal requests without a client IP", async () => {
+    const { default: middleware } = await import("@/proxy");
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      await middleware(new NextRequest("http://localhost/"), {} as never);
+      expect(mockAjProtect).not.toHaveBeenCalled();
+
+      await middleware(
+        new NextRequest("http://localhost/", { headers: { "x-forwarded-for": "203.0.113.7" } }),
+        {} as never
+      );
+      expect(mockAjProtect).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("still enforces Clerk redirectToSignIn for unauthenticated /workspace and /projects requests", async () => {
     const { default: middleware } = await import("@/proxy");
     mockClerkAuth.mockResolvedValueOnce({

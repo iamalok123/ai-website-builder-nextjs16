@@ -21,6 +21,17 @@ const aj = arcjet({
 
 let hasWarnedMissingArcjetKey = false;
 
+const CLIENT_IP_HEADERS = ["x-forwarded-for", "x-real-ip", "true-client-ip", "cf-connecting-ip", "x-client-ip"];
+
+/**
+ * Render's edge always adds X-Forwarded-For to public traffic. A production request
+ * without any client-IP header comes from inside Render's network (startup or
+ * health probes); Arcjet cannot fingerprint it and would only log an error.
+ */
+export function hasClientIp(headers: Headers): boolean {
+    return CLIENT_IP_HEADERS.some((name) => Boolean(headers.get(name)?.trim()));
+}
+
 export default clerkMiddleware(async (auth, req) => {
     const pathname = req.nextUrl.pathname;
 
@@ -40,7 +51,9 @@ export default clerkMiddleware(async (auth, req) => {
         req.headers.get("next-router-prefetch") === "1" ||
         req.headers.get("purpose") === "prefetch";
 
-    if (!isApiRoute && !isPrefetch) {
+    const isInternalProbe = process.env.NODE_ENV === "production" && !hasClientIp(req.headers);
+
+    if (!isApiRoute && !isPrefetch && !isInternalProbe) {
         if (process.env.ARCJET_KEY) {
             try {
                 const decision = await aj.protect(req);
