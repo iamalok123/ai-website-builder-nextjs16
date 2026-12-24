@@ -440,3 +440,30 @@ header :is(a, button):focus-visible {
     transform: scaleY(0);
   }
 }
+
+/* Browser device simulators only (hooks/usePreviewScale.ts). The empty box widens the
+   page's viewport so the whole preview is drawn; the body stays the size of the screen,
+   so menus, dialogs and toasts keep their place. */
+html[data-preview-scale] {
+  touch-action: none;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+}
+
+html[data-preview-scale]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: calc(var(--preview-scale) * 100vw);
+  height: calc(var(--preview-scale) * 100vh);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+html[data-preview-scale] > body {
+  contain: layout;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}

@@ -319,6 +319,11 @@ export default defineConfig({
 });
 `.trim();
 
+/** Projects are saved with the bridge of their day. Swap it for the current one. */
+export function upgradeErrorBridge(html: string): string {
+    return html.replace(/<script id="zephyre-error-bridge">[\s\S]*?<\/script>/, () => ZEPHYRE_ERROR_BRIDGE_SCRIPT.trim());
+}
+
 export const ZEPHYRE_ERROR_BRIDGE_SCRIPT = `
 <script id="zephyre-error-bridge">
 (function() {
@@ -341,6 +346,16 @@ export const ZEPHYRE_ERROR_BRIDGE_SCRIPT = `
       Object.defineProperty(window, 'localStorage', { value: _memStorage, configurable: true });
     } catch (e2) {}
   }
+
+  // Tell the workspace what size this page was given, so it can correct a wrong one
+  function reportSize() {
+    try {
+      window.parent.postMessage({ source: 'zephyre-preview-size', width: window.innerWidth, height: window.innerHeight }, '*');
+    } catch(e) {}
+  }
+  window.addEventListener('resize', reportSize);
+  window.addEventListener('load', reportSize);
+  reportSize();
 
   var lastErrorKey = '';
   function sendError(data) {

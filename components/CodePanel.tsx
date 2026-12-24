@@ -19,6 +19,7 @@ import {
     isPreviewNoise,
 } from "@/lib/error-fixer";
 import { isTrustedPreviewOrigin } from "@/lib/security";
+import { usePreviewScale } from "@/hooks/usePreviewScale";
 import { useSandbox } from "@/hooks/useSandbox";
 import { CodeToolbar } from "@/components/code-panel/CodeToolbar";
 import { ErrorRecoveryBanner } from "@/components/code-panel/ErrorRecoveryBanner";
@@ -166,6 +167,8 @@ export function CodePanel({
         startSandboxRef.current = startSandbox;
     }, [startSandbox]);
 
+    const { scale: frameScale, reportSize: reportPreviewSize } = usePreviewScale(iframeRef);
+
     // Listen for live compile & runtime error events and inspector selections
     useEffect(() => {
         const handleMessage = (event: MessageEvent) => {
@@ -190,6 +193,8 @@ export function CodePanel({
                 if (entry && !isPreviewNoise(entry.text)) {
                     setPreviewLogs((entries) => appendPreviewLog(entries, entry));
                 }
+            } else if (event.data.source === "zephyre-preview-size") {
+                reportPreviewSize(event.data);
             } else if (event.data.source === "zephyre-preview-clear") {
                 clearPostFixReloadTimer();
                 setPreviewError(null);
@@ -217,7 +222,7 @@ export function CodePanel({
 
         window.addEventListener("message", handleMessage);
         return () => window.removeEventListener("message", handleMessage);
-    }, [onInspectElement, clearPostFixReloadTimer, setIsIframeLoading, iframeRef]);
+    }, [onInspectElement, clearPostFixReloadTimer, setIsIframeLoading, iframeRef, reportPreviewSize]);
 
     const handleToggleInspector = useCallback(() => {
         setIsInspectorActive((prev) => {
@@ -657,6 +662,7 @@ export function CodePanel({
                     <PreviewPane
                         previewUrl={previewUrl}
                         viewport={viewport}
+                        frameScale={frameScale}
                         iframeRef={iframeRef}
                         isIframeLoading={isIframeLoading}
                         onIframeLoad={() => setIsIframeLoading(false)}
