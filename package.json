@@ -14,7 +14,8 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "eval": "vitest run --config vitest.eval.config.mts"
   },
   "dependencies": {
     "@arcjet/next": "^1.8.0",
@@ -34,10 +35,11 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "e2b": "^2.62.0",
+    "inngest": "^4.28.1",
     "jsonrepair": "^3.15.0",
     "jszip": "^3.10.1",
     "lucide-react": "^1.24.0",
-    "next": "16.2.10",
+    "next": "^16.5.3",
     "next-themes": "^0.4.6",
     "pg": "^8.22.0",
     "prisma": "^7.8.0",
@@ -58,11 +60,14 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.10",
+    "eslint-config-next": "^16.5.3",
     "shadcn": "^4.13.0",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vite": "^8.3.5",
     "vitest": "^5.0.5"
+  },
+  "overrides": {
+    "@opentelemetry/auto-instrumentations-node": "0.84.1"
   }
 }
