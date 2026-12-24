@@ -13,7 +13,7 @@ const codeBlockVariants = cva(
         variants: {
             variant: {
                 default:
-                    "border border-input bg-card text-foreground has-[>[data-slot=code-block-content]:focus-visible]:border-ring dark:bg-surface-raised",
+                    "border border-input bg-card text-foreground has-[>[data-slot=code-block-content]:focus-visible]:border-ring dark:bg-z-surface",
                 destructive:
                     "border border-destructive/30 text-destructive dark:border-destructive/40",
             },
@@ -128,7 +128,7 @@ function CodeBlockCopyButton({
                 {...props}
             >
                 {copied ? (
-                    <Check className="size-3.5 text-emerald-400" />
+                    <Check className="size-3.5 text-z-good" />
                 ) : (
                     <Copy className="size-3.5" />
                 )}

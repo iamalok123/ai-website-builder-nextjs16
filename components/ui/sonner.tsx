@@ -39,6 +39,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: "cn-toast",
+          success: "[&_[data-icon]]:text-z-good",
+          error: "[&_[data-icon]]:text-z-bad",
+          warning: "[&_[data-icon]]:text-z-accent-text",
         },
       }}
       {...props}

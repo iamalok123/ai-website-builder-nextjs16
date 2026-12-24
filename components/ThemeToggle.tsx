@@ -1,19 +1,15 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
 
 /**
- * Light/dark switch for the landing page. Both icons are always rendered and CSS shows the right
+ * Light/dark switch, shown on every page. Both icons are always rendered and CSS shows the right
  * one, so the server markup never depends on the visitor's saved theme.
  */
 export function ThemeToggle({ className }: { className?: string }) {
-    const pathname = usePathname();
     const { resolvedTheme, setTheme } = useTheme();
-
-    if (pathname !== "/") return null;
 
     const toggle = () => {
         const next = resolvedTheme === "dark" ? "light" : "dark";

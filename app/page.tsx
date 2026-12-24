@@ -1,4 +1,3 @@
-import type { Viewport } from "next";
 import { HeroSection } from "@/components/landing/HeroSection";
 import { BuildDemo } from "@/components/landing/BuildDemo";
 import { FeaturesSection } from "@/components/landing/FeaturesSection";
@@ -8,13 +7,6 @@ import { PricingSection } from "@/components/landing/PricingSection";
 import { FaqSection } from "@/components/landing/FaqSection";
 import { CtaAndFooterSection } from "@/components/landing/CtaAndFooterSection";
 import { FloatingPrompt } from "@/components/landing/FloatingPrompt";
-
-export const viewport: Viewport = {
-    themeColor: [
-        { media: "(prefers-color-scheme: light)", color: "#edf3f9" },
-        { media: "(prefers-color-scheme: dark)", color: "#000000" },
-    ],
-};
 
 export default function Home() {
     return (
