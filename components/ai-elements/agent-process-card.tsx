@@ -42,21 +42,21 @@ function getStepIcon(kind: AgentEventKind | undefined, isRunning: boolean) {
   }
   switch (kind) {
     case "design":
-      return <PaletteIcon className="text-orange-300/80" />
+      return <PaletteIcon className="text-z-accent-text" />
     case "search":
-      return <SearchIcon className="text-amber-300/80" />
+      return <SearchIcon className="text-z-accent-text" />
     case "read_url":
-      return <GlobeIcon className="text-sky-300/80" />
+      return <GlobeIcon className="text-z-muted" />
     case "thought":
-      return <BrainIcon className="text-purple-300/80" />
+      return <BrainIcon className="text-z-muted" />
     case "file":
-      return <FileCode2Icon className="text-emerald-300/80" />
+      return <FileCode2Icon className="text-z-good" />
     case "repair":
-      return <WrenchIcon className="text-rose-300/80" />
+      return <WrenchIcon className="text-z-bad" />
     case "verify":
-      return <ShieldCheckIcon className="text-emerald-300/85" />
+      return <ShieldCheckIcon className="text-z-good" />
     default:
-      return <CheckCircle2Icon className="text-white/45" />
+      return <CheckCircle2Icon className="text-z-muted" />
   }
 }
 
@@ -134,7 +134,7 @@ export function AgentProcessCard({
     <div
       data-slot="agent-process-card"
       className={cn(
-        "flex flex-col gap-2.5 rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2.5 text-xs transition-colors hover:border-white/14",
+        "flex flex-col gap-2.5 rounded-xl border border-z-line bg-z-surface px-3 py-2.5 text-xs transition-colors hover:border-z-ink/30",
         className
       )}
     >
@@ -151,7 +151,7 @@ export function AgentProcessCard({
                 isStreaming ? (
                   <ZephyreAuroraOrb size={13} />
                 ) : (
-                  <RouteIcon className="text-orange-300/80" />
+                  <RouteIcon className="text-z-accent-text" />
                 )
               }
             >
@@ -185,18 +185,18 @@ export function AgentProcessCard({
                     ) : planStep.status === "error" ? (
                       <AlertCircleIcon className="text-destructive" />
                     ) : planStep.status === "pending" ? (
-                      <CircleIcon className="text-white/25" />
+                      <CircleIcon className="text-z-muted" />
                     ) : (
-                      <CheckCircle2Icon className="text-emerald-400/80" />
+                      <CheckCircle2Icon className="text-z-good" />
                     )}
                   </TraceIcon>
                   <TraceTitle
                     className={cn(
                       planStep.status === "done"
-                        ? "text-white/75"
+                        ? "text-z-ink"
                         : planStep.status === "running"
-                          ? "text-white/95"
-                          : "text-white/40"
+                          ? "text-z-ink"
+                          : "text-z-muted"
                     )}
                   >
                     {planStep.title}
@@ -217,7 +217,7 @@ export function AgentProcessCard({
               isStreaming ? (
                 <ZephyreAuroraOrb size={13} />
               ) : (
-                <BrainIcon className="text-purple-300/80" />
+                <BrainIcon className="text-z-muted" />
               )
             }
             description={
@@ -268,12 +268,12 @@ export function AgentProcessCard({
                   {hasDetailBody ? (
                     <div className="space-y-2 py-0.5">
                       {step.meta?.design ? (
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-white/65">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-z-ink">
                           <span className="inline-flex items-center gap-1">
                             {step.meta.design.palette.map((hex, pIdx) => (
                               <span
                                 key={pIdx}
-                                className="h-2.5 w-2.5 rounded-full border border-white/25"
+                                className="h-2.5 w-2.5 rounded-full border border-z-line"
                                 style={{ backgroundColor: hex }}
                                 title={hex}
                               />
@@ -282,7 +282,7 @@ export function AgentProcessCard({
                           <span>{step.meta.design.fonts.join(" + ")}</span>
                           <Badge
                             variant="outline"
-                            className="h-4 border-white/15 px-1.5 text-[10px] capitalize text-white/70"
+                            className="h-4 border-z-line px-1.5 text-[10px] capitalize text-z-ink"
                           >
                             {step.meta.design.themeMode}
                           </Badge>
@@ -312,8 +312,8 @@ export function AgentProcessCard({
                       {step.meta?.detail?.trim() ? (
                         <div
                           className={cn(
-                            "max-h-40 overflow-y-auto rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 text-[11.5px] leading-[1.6] text-white/75 whitespace-pre-wrap wrap-break-word",
-                            "[scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.16)_transparent]"
+                            "max-h-40 overflow-y-auto rounded-lg border border-z-line bg-z-surface px-2.5 py-2 text-[11.5px] leading-[1.6] text-z-ink whitespace-pre-wrap wrap-break-word",
+                            "[scrollbar-width:thin] [scrollbar-color:var(--z-line)_transparent]"
                           )}
                         >
                           {step.meta.detail.trim()}
@@ -328,15 +328,15 @@ export function AgentProcessCard({
             {/* Fallback consolidated Gemini Reasoning step if reasoningText wasn't attached to a step */}
             {!hasThoughtDetailStep && processData.reasoningText?.trim() ? (
               <ChainOfThoughtStep
-                icon={<BrainIcon className="text-purple-300/80" />}
+                icon={<BrainIcon className="text-z-muted" />}
                 label="Gemini thinking process"
                 status={isStreaming ? "active" : "complete"}
                 defaultDetailOpen={isStreaming}
               >
                 <div
                   className={cn(
-                    "max-h-48 overflow-y-auto rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 text-[11.5px] leading-[1.6] text-white/75 whitespace-pre-wrap wrap-break-word",
-                    "[scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.16)_transparent]"
+                    "max-h-48 overflow-y-auto rounded-lg border border-z-line bg-z-surface px-2.5 py-2 text-[11.5px] leading-[1.6] text-z-ink whitespace-pre-wrap wrap-break-word",
+                    "[scrollbar-width:thin] [scrollbar-color:var(--z-line)_transparent]"
                   )}
                 >
                   {processData.reasoningText.trim()}
@@ -351,7 +351,7 @@ export function AgentProcessCard({
                   <Badge
                     key={f.path}
                     variant="secondary"
-                    className="h-5 rounded-md bg-white/6 px-1.5 font-mono text-[10.5px] text-white/70"
+                    className="h-5 rounded-md bg-z-sunken px-1.5 font-mono text-[10.5px] text-z-ink"
                   >
                     {f.path.replace(/^\//, "")}
                     {f.lineCount ? ` (${f.lineCount}L)` : ""}
@@ -363,7 +363,7 @@ export function AgentProcessCard({
             {/* Model & token telemetry */}
             {!isStreaming &&
             (processData.modelUsed || typeof processData.thoughtsTokenCount === "number") ? (
-              <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10.5px] text-white/40">
+              <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10.5px] text-z-muted">
                 {processData.modelUsed ? (
                   <TraceDescription className="font-mono text-[10.5px]">
                     {processData.modelUsed}

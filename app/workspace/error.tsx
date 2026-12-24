@@ -2,7 +2,6 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
-import { AlertTriangle, RefreshCcw, LayoutGrid, Home } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 interface WorkspaceErrorProps {
@@ -12,79 +11,37 @@ interface WorkspaceErrorProps {
 
 export default function WorkspaceError({ error, reset }: WorkspaceErrorProps) {
     useEffect(() => {
-        // Log the error to diagnostics / console
         console.error("Workspace error caught by boundary:", error);
     }, [error]);
 
     return (
-        <div className="flex min-h-screen w-full items-center justify-center p-4 sm:p-6 bg-black text-white selection:bg-orange-500/30 selection:text-orange-200">
-            {/* Ambient Background Glow */}
-            <div className="fixed top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 h-80 w-80 rounded-full bg-orange-600/15 blur-[120px] pointer-events-none" />
-
-            <div className="relative z-10 w-full max-w-md rounded-2xl border border-white/10 bg-[#09090e]/90 p-6 sm:p-8 backdrop-blur-2xl shadow-2xl text-center">
-                {/* Warning Icon Badge */}
-                <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-orange-500/30 bg-orange-500/10 text-orange-400 shadow-lg shadow-orange-500/10">
-                    <AlertTriangle className="h-7 w-7" />
-                </div>
-
-                {/* Title & Description */}
-                <h2 className="mb-2 text-xl sm:text-2xl font-extrabold tracking-tight text-white">
-                    Workspace encountered an issue
-                </h2>
-                <p className="mb-6 text-xs sm:text-sm text-zinc-400 font-normal leading-relaxed">
-                    An unexpected error occurred while loading or rendering the workspace preview. Your project files and messages are saved.
+        <div className="z-page grid min-h-dvh place-items-center bg-z-canvas p-5 text-z-ink">
+            <div className="w-full max-w-lg">
+                <h1 className="font-display text-3xl font-medium tracking-[-0.03em] text-balance sm:text-4xl">
+                    This workspace could not open
+                </h1>
+                <p className="mt-3 text-lg leading-relaxed text-z-muted">
+                    Your project files and messages are saved. Try again, or open it from your projects.
                 </p>
 
-                {/* Error snippet and digest */}
-                <div className="mb-6 rounded-xl border border-white/5 bg-white/4 p-3 text-left font-mono text-[11px] text-zinc-400 leading-relaxed">
-                    {error?.digest && (
-                        <p className="font-semibold text-orange-400 mb-1">
-                            Error Digest: {error.digest}
-                        </p>
-                    )}
-                    <p className="break-all">{error?.message || "An unexpected error occurred."}</p>
-                    {error?.message?.includes("Server Components render") && (
-                        <p className="mt-2 text-[10px] text-zinc-500 border-t border-white/5 pt-2">
-                            Note: Next.js masks Server Component errors in production. Check your server terminal or database connection (e.g. Supabase status/DATABASE_URL).
-                        </p>
-                    )}
+                <div className="mt-6 rounded-xl border border-z-line bg-z-surface p-4 font-mono text-xs leading-relaxed text-z-muted">
+                    <p className="wrap-anywhere">{error?.message || "An unexpected error occurred."}</p>
+                    {error?.digest && <p className="mt-2 text-z-ink">Reference: {error.digest}</p>}
                 </div>
 
-                {/* Action Buttons */}
-                <div className="flex flex-col gap-2.5">
+                <div className="mt-6 flex flex-wrap gap-2">
                     <Button
                         onClick={() => reset()}
-                        className="h-10 w-full rounded-xl font-bold bg-linear-to-r from-amber-500 via-orange-500 to-red-500 hover:brightness-110 text-white shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 border-0"
+                        className="h-11 cursor-pointer rounded-lg px-5 text-base"
                     >
-                        <RefreshCcw className="h-4 w-4" />
                         Try again
                     </Button>
-
-                    <Button
-                        variant="secondary"
-                        onClick={() => window.location.reload()}
-                        className="h-10 w-full rounded-xl text-xs font-semibold text-zinc-300 hover:text-white hover:bg-white/10 border border-white/10 bg-white/5 cursor-pointer"
+                    <Link
+                        href="/projects"
+                        className="inline-flex h-11 items-center rounded-lg border border-z-line px-5 text-base font-medium transition-colors hover:border-z-ink/50 hover:bg-z-sunken"
                     >
-                        Reload full page
-                    </Button>
-
-                    <div className="mt-2 flex items-center justify-center gap-4 text-xs font-medium text-zinc-500">
-                        <Link
-                            href="/projects"
-                            className="inline-flex items-center gap-1.5 hover:text-orange-400 transition-colors"
-                        >
-                            <LayoutGrid className="h-3.5 w-3.5" />
-                            My Projects
-                        </Link>
-                        <span>•</span>
-                        <Link
-                            href="/"
-                            className="inline-flex items-center gap-1.5 hover:text-orange-400 transition-colors"
-                        >
-                            <Home className="h-3.5 w-3.5" />
-                            Return Home
-                        </Link>
-                    </div>
+                        Your projects
+                    </Link>
                 </div>
             </div>
         </div>

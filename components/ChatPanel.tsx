@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useUser } from "@clerk/nextjs";
 import {
+    ArrowLeft,
     ArrowUp,
     Loader2,
     X,
@@ -33,6 +34,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { PricingModal } from "@/components/PricingModal";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import type {
     AgentPlanData,
     AgentRunMode,
@@ -49,6 +51,7 @@ import {
 import { AttachmentPlusMenu } from "@/components/AttachmentPlusMenu";
 import { getSupabaseClient } from "@/lib/supabase-client";
 import Image from "next/image";
+import Link from "next/link";
 import { toast } from "sonner";
 
 interface DiagnosticDetails {
@@ -148,18 +151,18 @@ function DiagnosticCard({ msg }: { msg: Message }) {
     const details = getDiagnosticDetails(msg);
 
     return (
-        <div className="w-full min-w-0 overflow-hidden rounded-2xl rounded-br-sm border border-rose-500/30 bg-[#160c10]/95 backdrop-blur-md shadow-xl text-left">
+        <div className="w-full min-w-0 overflow-hidden rounded-2xl rounded-br-sm border border-z-bad/30 bg-z-surface backdrop-blur-md shadow-xl text-left">
             {/* Header */}
-            <div className="flex items-center justify-between gap-2 border-b border-rose-500/15 bg-rose-950/30 px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-z-bad/15 bg-z-bad/10 px-3.5 py-2.5">
                 <div className="flex items-center gap-2 min-w-0">
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-rose-500/20 text-rose-400">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-z-bad/20 text-z-bad">
                         <Wrench className="h-3 w-3" />
                     </span>
-                    <span className="text-xs font-semibold tracking-wide text-rose-200 truncate">
+                    <span className="text-xs font-semibold tracking-wide text-z-bad truncate">
                         Auto-Fix Request
                     </span>
                 </div>
-                <span className="shrink-0 rounded-full border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-rose-300">
+                <span className="shrink-0 rounded-full border border-z-bad/30 bg-z-bad/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-z-bad">
                     {details.category}
                 </span>
             </div>
@@ -167,25 +170,25 @@ function DiagnosticCard({ msg }: { msg: Message }) {
             {/* Content Body */}
             <div className="p-3 sm:p-3.5 space-y-2.5 min-w-0">
                 {/* File & Line row */}
-                <div className="flex items-center justify-between gap-2 rounded-lg bg-black/50 border border-white/5 px-2.5 py-1.5 min-w-0">
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-z-sunken border border-z-line px-2.5 py-1.5 min-w-0">
                     <div className="flex items-center gap-1.5 min-w-0">
-                        <FileCode className="h-3.5 w-3.5 shrink-0 text-rose-400/80" />
-                        <span className="font-mono text-xs text-white/90 truncate" title={details.filePath}>
+                        <FileCode className="h-3.5 w-3.5 shrink-0 text-z-bad" />
+                        <span className="font-mono text-xs text-z-ink truncate" title={details.filePath}>
                             {details.filePath}
                         </span>
                     </div>
                     {details.lineCol && (
-                        <span className="shrink-0 font-mono text-[11px] font-semibold text-rose-300 bg-rose-500/15 border border-rose-500/25 rounded px-1.5 py-0.5">
+                        <span className="shrink-0 font-mono text-[11px] font-semibold text-z-bad bg-z-bad/15 border border-z-bad/25 rounded px-1.5 py-0.5">
                             {details.lineCol}
                         </span>
                     )}
                 </div>
 
                 {/* Error message block */}
-                <div className="rounded-lg bg-black/60 border border-rose-500/20 p-2.5 min-w-0">
+                <div className="rounded-lg bg-z-sunken border border-z-bad/20 p-2.5 min-w-0">
                     <div className="flex items-start gap-2 min-w-0">
-                        <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400 mt-0.5" />
-                        <p className="font-mono text-[12px] leading-relaxed text-rose-200/95 wrap-break-word select-text min-w-0 flex-1">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0 text-z-bad mt-0.5" />
+                        <p className="font-mono text-[12px] leading-relaxed text-z-bad wrap-break-word select-text min-w-0 flex-1">
                             {details.message}
                         </p>
                     </div>
@@ -195,12 +198,12 @@ function DiagnosticCard({ msg }: { msg: Message }) {
                 <div className="flex items-center justify-between pt-0.5 text-[11px]">
                     <div className="flex items-center gap-1.5 min-w-0">
                         <span className="relative flex h-2 w-2 shrink-0">
-                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75"></span>
-                            <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-500"></span>
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-z-bad opacity-75"></span>
+                            <span className="relative inline-flex h-2 w-2 rounded-full bg-z-bad"></span>
                         </span>
-                        <span className="text-white/60 truncate">AI auto-repair in progress…</span>
+                        <span className="text-z-muted truncate">AI auto-repair in progress…</span>
                     </div>
-                    <span className="shrink-0 font-mono text-[10px] uppercase text-rose-400/70 font-medium">
+                    <span className="shrink-0 font-mono text-[10px] uppercase text-z-bad font-medium">
                         Auto Recovery
                     </span>
                 </div>
@@ -558,20 +561,30 @@ export function ChatPanel({
         input.trim().length > 0 && !isGenerating && !isImproving && !isResearching && !noCredits;
 
     return (
-        <div className="flex h-full w-full shrink-0 flex-col border-b border-white/6 bg-surface-canvas md:border-b-0">
+        <div className="flex h-full w-full shrink-0 flex-col border-b border-z-line bg-z-canvas md:border-b-0">
             {/* Header */}
-            <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/6 px-3.5 sm:px-4">
-                <h2 className="font-semibold text-white tracking-tight truncate text-sm sm:text-[15px]">
-                    {appTitle || "Zephyre Project"}
-                </h2>
+            <div className="flex h-12 shrink-0 items-center justify-between border-b border-z-line px-3.5 sm:px-4">
+                <div className="flex min-w-0 items-center gap-2">
+                    <Link
+                        href="/projects"
+                        aria-label="Back to your projects"
+                        title="Your projects"
+                        className="-ml-1.5 grid size-8 shrink-0 place-items-center rounded-lg text-z-muted transition-colors hover:bg-z-sunken hover:text-z-ink"
+                    >
+                        <ArrowLeft className="size-4" />
+                    </Link>
+                    <h2 className="truncate font-display text-base font-medium tracking-[-0.01em] text-z-ink">
+                        {appTitle || "New project"}
+                    </h2>
+                </div>
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                     <PricingModal reason={noCredits ? "credits" : "upgrade"}>
                         <span
                             className={cn(
                                 "rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
                                 noCredits
-                                    ? "bg-red-500/15 text-red-400/80 hover:bg-red-500/25"
-                                    : "bg-white/6 text-white/40 hover:bg-white/10 hover:text-white/60"
+                                    ? "bg-z-bad/15 text-z-bad hover:bg-z-bad/25"
+                                    : "bg-z-sunken text-z-muted hover:bg-z-sunken hover:text-z-muted"
                             )}
                         >
                             {noCredits
@@ -579,11 +592,13 @@ export function ChatPanel({
                                 : `${credits} credit${credits !== 1 ? "s" : ""}`}
                         </span>
                     </PricingModal>
+                    <ThemeToggle className="size-8" />
                     <Button
                         variant="ghost"
                         size="icon"
+                        aria-label="Show preview"
                         onClick={onToggleView}
-                        className="h-8 w-8 text-white/80 hover:bg-white/10 md:hidden"
+                        className="h-8 w-8 text-z-ink hover:bg-z-sunken md:hidden"
                     >
                         <ExternalLink className="h-4 w-4" />
                     </Button>
@@ -593,7 +608,7 @@ export function ChatPanel({
                             size="icon"
                             onClick={onToggleCollapse}
                             title="Collapse Chat"
-                            className="hidden md:flex h-8 w-8 text-zinc-400 hover:text-white hover:bg-white/10 rounded-lg shrink-0 transition-colors"
+                            className="hidden md:flex h-8 w-8 text-z-muted hover:text-z-ink hover:bg-z-sunken rounded-lg shrink-0 transition-colors"
                         >
                             <PanelLeftClose className="h-4 w-4" />
                         </Button>
@@ -609,7 +624,7 @@ export function ChatPanel({
             >
                 {messages.length === 0 && !isGenerating && (
                     <div className="flex h-full items-center justify-center">
-                        <p className="text-center text-xs text-white/20">
+                        <p className="text-center text-xs text-z-muted">
                             Describe what you want to build…
                         </p>
                     </div>
@@ -643,16 +658,16 @@ export function ChatPanel({
                                                                     key={idx}
                                                                     src={imgSrc}
                                                                     alt={file.name}
-                                                                    className="max-h-36 max-w-xs rounded-lg object-cover border border-white/10"
+                                                                    className="max-h-36 max-w-xs rounded-lg object-cover border border-z-line"
                                                                 />
                                                             ) : (
                                                                 <div
                                                                     key={idx}
-                                                                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/10 border border-white/10 text-xs text-white/90 font-mono"
+                                                                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-z-sunken border border-z-line text-xs text-z-ink font-mono"
                                                                 >
-                                                                    <FileCode className="h-3.5 w-3.5 text-orange-400 shrink-0" />
+                                                                    <FileCode className="h-3.5 w-3.5 text-z-accent-text shrink-0" />
                                                                     <span className="truncate max-w-35">{file.name}</span>
-                                                                    <span className="text-[10px] text-white/40">({formatFileSize(file.size)})</span>
+                                                                    <span className="text-[10px] text-z-muted">({formatFileSize(file.size)})</span>
                                                                 </div>
                                                             );
                                                         })}
@@ -669,8 +684,8 @@ export function ChatPanel({
                                                 {isDiag ? (
                                                     <DiagnosticCard msg={msg} />
                                                 ) : (
-                                                    <div className="rounded-2xl rounded-br-sm bg-white/10 px-4 py-3 sm:px-4 sm:py-3">
-                                                        <p className="text-[14px] sm:text-[15px] leading-relaxed text-white/90 wrap-break-word">
+                                                    <div className="rounded-2xl rounded-br-sm bg-z-sunken px-4 py-3 sm:px-4 sm:py-3">
+                                                        <p className="text-[14px] sm:text-[15px] leading-relaxed text-z-ink wrap-break-word">
                                                             {msg.displayContent || msg.content}
                                                         </p>
                                                     </div>
@@ -684,7 +699,7 @@ export function ChatPanel({
                                                     className="mt-0.5 h-7 w-7 sm:h-7.5 sm:w-7.5 shrink-0 rounded-full"
                                                 />
                                             ) : (
-                                                <div className="mt-0.5 flex h-7 w-7 sm:h-7.5 sm:w-7.5 shrink-0 items-center justify-center rounded-full bg-white/10 text-xs font-semibold text-white/60">
+                                                <div className="mt-0.5 flex h-7 w-7 sm:h-7.5 sm:w-7.5 shrink-0 items-center justify-center rounded-full bg-z-sunken text-xs font-semibold text-z-muted">
                                                     {user?.firstName?.[0] ?? "U"}
                                                 </div>
                                             )}
@@ -701,7 +716,7 @@ export function ChatPanel({
                                                 height={28}
                                                 className="mt-0.5 h-7 w-7 sm:h-7.5 sm:w-7.5 shrink-0 rounded-md"
                                             />
-                                            <div className="min-w-0 flex-1 space-y-2.5 rounded-2xl rounded-tl-sm bg-white/5 px-4 py-3 sm:px-4 sm:py-3">
+                                            <div className="min-w-0 flex-1 space-y-2.5 rounded-2xl rounded-tl-sm bg-z-surface px-4 py-3 sm:px-4 sm:py-3">
                                                 {isLiveStream ? (
                                                     <div className="space-y-2.5">
                                                         <AgentProcessCard
@@ -714,9 +729,9 @@ export function ChatPanel({
                                                             }}
                                                         />
                                                         {msg.content ? (
-                                                            <p className="text-[13px] sm:text-sm leading-relaxed text-white/60 wrap-break-word whitespace-pre-wrap">
+                                                            <p className="text-[13px] sm:text-sm leading-relaxed text-z-muted wrap-break-word whitespace-pre-wrap">
                                                                 {msg.content}
-                                                                <span className="ml-0.5 inline-block h-3.5 w-0.5 animate-[blink_1s_ease-in-out_infinite] bg-white/70 align-middle" />
+                                                                <span className="ml-0.5 inline-block h-3.5 w-0.5 animate-[blink_1s_ease-in-out_infinite] bg-z-accent align-middle" />
                                                             </p>
                                                         ) : null}
                                                     </div>
@@ -727,7 +742,7 @@ export function ChatPanel({
                                                                 processData={msg.agentProcess}
                                                             />
                                                         ) : null}
-                                                        <div className="prose prose-sm prose-invert max-w-none wrap-break-word text-[14px] sm:text-[15px] leading-relaxed text-white/95 [&_code]:rounded [&_code]:bg-white/10 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-white [&_code]:text-[13px] [&_code]:break-all [&_li]:my-1 [&_p]:my-1.5 [&_pre]:overflow-x-auto! [&_pre]:whitespace-pre-wrap! [&_ul]:my-1.5">
+                                                        <div className="prose prose-sm dark:prose-invert max-w-none wrap-break-word text-[14px] sm:text-[15px] leading-relaxed text-z-ink [&_code]:rounded [&_code]:bg-z-sunken [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-z-ink [&_code]:text-[13px] [&_code]:break-all [&_li]:my-1 [&_p]:my-1.5 [&_pre]:overflow-x-auto! [&_pre]:whitespace-pre-wrap! [&_ul]:my-1.5">
                                                             <ReactMarkdown>{msg.content}</ReactMarkdown>
                                                         </div>
                                                     </>
@@ -749,7 +764,7 @@ export function ChatPanel({
                                 height={28}
                                 className="mt-0.5 h-7 w-7 sm:h-7.5 sm:w-7.5 shrink-0 rounded-md"
                             />
-                            <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-white/5 px-3.5 py-3 sm:px-4 sm:py-3.5">
+                            <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm bg-z-surface px-3.5 py-3 sm:px-4 sm:py-3.5">
                                 <AgentProcessCard
                                     isStreaming
                                     processData={{
@@ -767,12 +782,12 @@ export function ChatPanel({
 
             {/* No-credits upgrade banner */}
             {noCredits && (
-                <div className="mx-3 mb-2 rounded-xl border border-red-500/15 bg-red-950/40 px-4 py-3">
-                    <p className="mb-2 text-[12px] font-medium text-red-400/80">
+                <div className="mx-3 mb-2 rounded-xl border border-z-bad/15 bg-z-bad/10 px-4 py-3">
+                    <p className="mb-2 text-[12px] font-medium text-z-bad">
                         You&apos;ve used all your credits
                     </p>
                     <PricingModal reason="credits">
-                        <span className="inline-flex h-8 items-center gap-1.5 rounded-full text-xs active:scale-95 cursor-pointer bg-white text-black px-3">
+                        <span className="inline-flex h-8 items-center gap-1.5 rounded-full text-xs active:scale-95 cursor-pointer bg-z-accent text-z-accent-ink px-3">
                             <Sparkles className="h-3 w-3" />
                             Upgrade plan
                         </span>
@@ -781,19 +796,19 @@ export function ChatPanel({
             )}
 
             {/* Input */}
-            <div className="border-t border-white/6 p-3 sm:p-3.5 shrink-0 bg-surface-canvas">
+            <div className="border-t border-z-line p-3 sm:p-3.5 shrink-0 bg-z-canvas">
 
                 {/* Target Element Selected Chip */}
                 {selectedTarget && (
                     <div className="flex items-center gap-1.5 mb-2.5">
-                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-orange-500/15 border border-orange-500/30 text-xs font-mono text-orange-300">
-                            <Crosshair className="h-3.5 w-3.5 text-orange-400" />
-                            <span className="font-semibold text-orange-200">Targeting:</span>
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-z-accent/15 border border-z-accent/30 text-xs font-mono text-z-accent-text">
+                            <Crosshair className="h-3.5 w-3.5 text-z-accent-text" />
+                            <span className="font-semibold text-z-accent-text">Targeting:</span>
                             <span className="max-w-50 truncate">{selectedTarget}</span>
                             <button
                                 type="button"
                                 onClick={onClearTarget}
-                                className="ml-1 p-0.5 rounded hover:bg-orange-500/20 text-orange-300 hover:text-white transition-colors cursor-pointer"
+                                className="ml-1 p-0.5 rounded hover:bg-z-accent/20 text-z-accent-text hover:text-z-ink transition-colors cursor-pointer"
                                 title="Remove target"
                             >
                                 <X className="h-3 w-3" />
@@ -813,7 +828,7 @@ export function ChatPanel({
                             return (
                                 <div
                                     key={idx}
-                                    className="relative group flex items-center gap-1.5 p-1.5 pr-2.5 rounded-lg bg-white/8 border border-white/10 text-xs font-mono text-white/90"
+                                    className="relative group flex items-center gap-1.5 p-1.5 pr-2.5 rounded-lg bg-z-sunken border border-z-line text-xs font-mono text-z-ink"
                                 >
                                     {isImageFile && thumbSrc ? (
                                         // eslint-disable-next-line @next/next/no-img-element
@@ -823,14 +838,14 @@ export function ChatPanel({
                                             className="h-7 w-7 rounded object-cover"
                                         />
                                     ) : (
-                                        <FileCode className="h-4 w-4 text-orange-400 shrink-0 ml-1" />
+                                        <FileCode className="h-4 w-4 text-z-accent-text shrink-0 ml-1" />
                                     )}
                                     <span className="max-w-30 truncate">{file.name}</span>
-                                    <span className="text-[10px] text-white/40">({formatFileSize(file.size)})</span>
+                                    <span className="text-[10px] text-z-muted">({formatFileSize(file.size)})</span>
                                     <button
                                         type="button"
                                         onClick={() => removePendingFile(idx)}
-                                        className="ml-1 p-0.5 rounded text-white/40 hover:text-white hover:bg-white/10 transition-colors"
+                                        className="ml-1 p-0.5 rounded text-z-muted hover:text-z-ink hover:bg-z-sunken transition-colors"
                                         title="Remove file"
                                     >
                                         <X className="h-3 w-3" />
@@ -845,9 +860,9 @@ export function ChatPanel({
 
                 {/* Live Deep Research Progress Card */}
                 {isResearching && researchProgress && (
-                    <div className="mb-2.5 rounded-xl border border-amber-500/25 bg-amber-500/8 px-3 py-2.5 text-xs">
+                    <div className="mb-2.5 rounded-xl border border-z-accent/25 bg-z-accent/8 px-3 py-2.5 text-xs">
                         <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 text-amber-200 font-medium">
+                            <div className="flex items-center gap-2 text-z-accent-text font-medium">
                                 <ZephyreAuroraOrb size={15} />
                                 <span>
                                     {researchDepth === "max" ? "Deep Research Max" : "Deep Research"}
@@ -856,13 +871,13 @@ export function ChatPanel({
                             <button
                                 type="button"
                                 onClick={handleDeepResearch}
-                                className="text-[11px] text-amber-300/80 hover:text-white transition-colors cursor-pointer"
+                                className="text-[11px] text-z-accent-text hover:text-z-ink transition-colors cursor-pointer"
                             >
                                 Cancel
                             </button>
                         </div>
                         {researchProgress.latestThought && (
-                            <p className="mt-1.5 text-[11px] leading-relaxed text-white/75 line-clamp-2">
+                            <p className="mt-1.5 text-[11px] leading-relaxed text-z-ink line-clamp-2">
                                 {researchProgress.latestThought}
                             </p>
                         )}
@@ -872,13 +887,13 @@ export function ChatPanel({
                                     {(researchProgress.searchQueries ?? []).slice(-3).map((q, idx) => (
                                         <span
                                             key={idx}
-                                            className="inline-flex items-center rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-white/70 truncate max-w-45"
+                                            className="inline-flex items-center rounded bg-z-sunken px-1.5 py-0.5 text-[10px] text-z-ink truncate max-w-45"
                                         >
                                             Search: {q}
                                         </span>
                                     ))}
                                     {(researchProgress.fetchedUrls?.length ?? 0) > 0 && (
-                                        <span className="inline-flex items-center rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-amber-200/80">
+                                        <span className="inline-flex items-center rounded bg-z-sunken px-1.5 py-0.5 text-[10px] text-z-accent-text">
                                             {researchProgress.fetchedUrls?.length} URLs read
                                         </span>
                                     )}
@@ -889,7 +904,7 @@ export function ChatPanel({
 
                 {/* Grounded Research Citations Indicator */}
                 {researchSources.length > 0 && !isResearching && (
-                    <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-white/4 px-2.5 py-1.5 text-[11px] text-white/65">
+                    <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-z-line bg-z-surface px-2.5 py-1.5 text-[11px] text-z-ink">
                         <span className="truncate">
                             {researchSources.length} verified source
                             {researchSources.length === 1 ? "" : "s"} attached to prompt
@@ -897,7 +912,7 @@ export function ChatPanel({
                         <button
                             type="button"
                             onClick={() => setResearchSources([])}
-                            className="text-white/40 hover:text-white cursor-pointer shrink-0"
+                            className="text-z-muted hover:text-z-ink cursor-pointer shrink-0"
                             title="Clear sources badge"
                         >
                             <X className="h-3 w-3" />
@@ -908,12 +923,12 @@ export function ChatPanel({
                 {/* Text Input Field */}
                 <div
                     className={cn(
-                        "rounded-xl border bg-white/4 transition-colors",
+                        "rounded-xl border bg-z-surface transition-colors",
                         isGenerating || isImproving
-                            ? "border-white/4"
+                            ? "border-z-line"
                             : noCredits
-                                ? "border-white/4 opacity-60"
-                                : "border-white/8 hover:border-white/12"
+                                ? "border-z-line opacity-60"
+                                : "border-z-line hover:border-z-ink/30"
                     )}
                 >
                     <textarea
@@ -934,7 +949,7 @@ export function ChatPanel({
                                             : "Ask AI to modify…"
                         }
                         rows={1}
-                        className="w-full resize-none bg-transparent px-4 pb-2.5 pt-3.5 text-base sm:text-[15px] text-white placeholder:text-white/40 focus:outline-none leading-relaxed overflow-y-auto no-scrollbar scrollbar-none [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+                        className="w-full resize-none bg-transparent px-4 pb-2.5 pt-3.5 text-base sm:text-[15px] text-z-ink placeholder:text-z-muted focus:outline-none leading-relaxed overflow-y-auto no-scrollbar scrollbar-none [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
                         style={{ maxHeight: 180, scrollbarWidth: "none", msOverflowStyle: "none" }}
                     />
 
@@ -956,8 +971,8 @@ export function ChatPanel({
                                 className={cn(
                                     "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer shrink-0 border disabled:opacity-50",
                                     webSearchEnabled
-                                        ? "border-orange-500/40 bg-orange-500/15 text-orange-300"
-                                        : "border-white/8 bg-white/4 text-white/55 hover:text-white hover:bg-white/8"
+                                        ? "border-z-accent/40 bg-z-accent/15 text-z-accent-text"
+                                        : "border-z-line bg-z-surface text-z-muted hover:text-z-ink hover:bg-z-sunken"
                                 )}
                             >
                                 <Globe className="h-3.5 w-3.5" />
@@ -978,12 +993,12 @@ export function ChatPanel({
                                         className={cn(
                                             "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-l-lg text-xs font-medium transition-colors cursor-pointer border border-r-0 disabled:opacity-40 disabled:pointer-events-none",
                                             isResearching
-                                                ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
-                                                : "border-white/8 bg-white/4 text-white/55 hover:text-white hover:bg-white/8"
+                                                ? "border-z-accent/40 bg-z-accent/15 text-z-accent-text"
+                                                : "border-z-line bg-z-surface text-z-muted hover:text-z-ink hover:bg-z-sunken"
                                         )}
                                     >
                                         {isResearching ? (
-                                            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin text-z-accent-text" />
                                         ) : (
                                             <Compass className="h-3.5 w-3.5" />
                                         )}
@@ -1003,14 +1018,14 @@ export function ChatPanel({
                                             className={cn(
                                                 "inline-flex items-center justify-center h-8 w-6 rounded-r-lg border transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none",
                                                 isResearching
-                                                    ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
-                                                    : "border-white/8 bg-white/4 text-white/45 hover:text-white hover:bg-white/8"
+                                                    ? "border-z-accent/40 bg-z-accent/15 text-z-accent-text"
+                                                    : "border-z-line bg-z-surface text-z-muted hover:text-z-ink hover:bg-z-sunken"
                                             )}
                                         >
                                             <ChevronDown className="h-3 w-3" />
                                         </DropdownMenuTrigger>
-                                        <DropdownMenuContent align="start" side="top" className="w-56 bg-surface-raised border-white/10 text-white">
-                                            <DropdownMenuLabel className="text-[11px] text-white/50">
+                                        <DropdownMenuContent align="start" side="top" className="w-56 bg-z-surface border-z-line text-z-ink">
+                                            <DropdownMenuLabel className="text-[11px] text-z-muted">
                                                 Tavily Web Research
                                             </DropdownMenuLabel>
                                             <DropdownMenuItem
@@ -1018,14 +1033,14 @@ export function ChatPanel({
                                                 className="text-xs flex items-center justify-between cursor-pointer"
                                             >
                                                 <span>Standard (Fast Search)</span>
-                                                {researchDepth === "standard" && <Check className="h-3.5 w-3.5 text-amber-400" />}
+                                                {researchDepth === "standard" && <Check className="h-3.5 w-3.5 text-z-accent-text" />}
                                             </DropdownMenuItem>
                                             <DropdownMenuItem
                                                 onClick={() => setResearchDepth("max")}
                                                 className="text-xs flex items-center justify-between cursor-pointer"
                                             >
                                                 <span>Max (Deep Extract)</span>
-                                                {researchDepth === "max" && <Check className="h-3.5 w-3.5 text-amber-400" />}
+                                                {researchDepth === "max" && <Check className="h-3.5 w-3.5 text-z-accent-text" />}
                                             </DropdownMenuItem>
                                         </DropdownMenuContent>
                                     </DropdownMenu>
@@ -1040,7 +1055,7 @@ export function ChatPanel({
                                 onClick={onStop}
                                 aria-label="Stop generation"
                                 title="Stop generation"
-                                className="h-8 w-8 rounded-lg bg-white/10 text-white/70 hover:bg-white/20 hover:text-white active:scale-95 transition-all"
+                                className="h-8 w-8 rounded-lg bg-z-sunken text-z-ink hover:bg-z-line hover:text-z-ink active:scale-95 transition-all"
                             >
                                 <Square className="h-3.5 w-3.5 fill-current" />
                             </Button>
@@ -1054,8 +1069,8 @@ export function ChatPanel({
                                 className={cn(
                                     "h-8 w-8 rounded-lg transition-all",
                                     canSubmit
-                                        ? "bg-white text-black hover:bg-white/90 active:scale-95"
-                                        : "bg-white/8 text-white/20 shadow-none"
+                                        ? "bg-z-accent text-z-accent-ink hover:bg-z-accent-hover active:scale-95"
+                                        : "bg-z-sunken text-z-muted shadow-none"
                                 )}
                             >
                                 <ArrowUp className="h-4 w-4" />
@@ -1064,7 +1079,7 @@ export function ChatPanel({
                     </div>
                 </div>
 
-                <p className="mt-2 text-center text-[11px] sm:text-xs text-white/25">
+                <p className="mt-2 text-center text-[11px] sm:text-xs text-z-muted">
                     {isGenerating || isImproving
                         ? "Click ■ to stop generation"
                         : isResearching

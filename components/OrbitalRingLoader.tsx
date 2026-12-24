@@ -2,103 +2,40 @@ import { cn } from "@/lib/utils";
 import { PROCESS_LOADER_PRESETS, type ProcessLoaderKind } from "@/lib/process-loader";
 
 /**
- * Self-contained React 19 hoisted stylesheet so the rotating multi-layer box-shadow
- * ring & staggered letter animation always ship alongside the component in both SSR
- * and Turbopack HMR without relying on external stylesheet invalidation.
+ * The loader is the Zephyre ribbon bent into a ring. Only `transform` and `opacity` are animated, so it
+ * runs on the compositor and stays smooth while code is streaming. The styles ship with the component.
  */
+const RING_MASK = "conic-gradient(transparent 4%, #000 78%)";
 const AURORA_LOADER_CSS = `
-@keyframes zephyre-aurora-rotate {
-  0% {
-    transform: rotate(90deg);
-    box-shadow:
-      inset 0 10px 20px #fff,
-      inset 0 20px 30px #ad5fff,
-      inset 0 60px 60px #471eec;
-  }
-  50% {
-    transform: rotate(270deg);
-    box-shadow:
-      inset 0 10px 20px #fff,
-      inset 0 20px 10px #d60a47,
-      inset 0 40px 60px #311e80;
-  }
-  100% {
-    transform: rotate(450deg);
-    box-shadow:
-      inset 0 10px 20px #fff,
-      inset 0 20px 30px #ad5fff,
-      inset 0 60px 60px #471eec;
-  }
-}
+@keyframes zephyre-aurora-rotate { to { transform: rotate(360deg); } }
+@keyframes zephyre-aurora-orb-rotate { to { transform: rotate(360deg); } }
 @keyframes zephyre-aurora-letter {
-  0%, 100% {
-    opacity: 0.42;
-    transform: translateY(0) scale(1);
-  }
-  20% {
-    opacity: 1;
-    transform: scale(1.15);
-  }
-  40% {
-    opacity: 0.72;
-    transform: translateY(0) scale(1);
-  }
+  0%, 60%, 100% { opacity: 0.6; }
+  25% { opacity: 1; }
+}
+.zephyre-aurora-ring, .zephyre-aurora-orb {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  -webkit-mask-image: ${RING_MASK};
+  mask-image: ${RING_MASK};
+  will-change: transform;
 }
 .zephyre-aurora-ring {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  background-color: transparent;
-  animation: 2s linear infinite zephyre-aurora-rotate;
-  will-change: transform;
-}
-@keyframes zephyre-aurora-orb-rotate {
-  0% {
-    transform: rotate(90deg);
-    box-shadow:
-      inset 0 2px 4px #fff,
-      inset 0 4px 7px #ad5fff,
-      inset 0 8px 12px #471eec;
-  }
-  50% {
-    transform: rotate(270deg);
-    box-shadow:
-      inset 0 2px 4px #fff,
-      inset 0 4px 6px #d60a47,
-      inset 0 8px 12px #311e80;
-  }
-  100% {
-    transform: rotate(450deg);
-    box-shadow:
-      inset 0 2px 4px #fff,
-      inset 0 4px 7px #ad5fff,
-      inset 0 8px 12px #471eec;
-  }
+  background: radial-gradient(closest-side, transparent 75.6%, #ffcf3f 76% 80%, #ffb02e 80.3% 84%, #ff7a26 84.3% 88%, #f4551e 88.3% 92%, #7cc4f8 92.3% 95.6%, #2f7fcb 96% 99.4%, transparent 100%);
+  animation: zephyre-aurora-rotate 1.8s linear infinite;
 }
 .zephyre-aurora-orb {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  background-color: rgba(49, 30, 128, 0.35);
-  animation: 1.6s linear infinite zephyre-aurora-orb-rotate;
-  will-change: transform;
+  background: radial-gradient(closest-side, transparent 48%, #ffb02e 52% 66%, #f4551e 70% 82%, #2f7fcb 86% 97%, transparent 100%);
+  animation: zephyre-aurora-orb-rotate 1.1s linear infinite;
 }
 .zephyre-aurora-letter {
-  opacity: 0.42;
   display: inline-block;
-  animation: 2s ease-in-out infinite zephyre-aurora-letter;
-  will-change: opacity, transform;
+  animation: zephyre-aurora-letter 2s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .zephyre-aurora-ring,
-  .zephyre-aurora-orb,
-  .zephyre-aurora-letter {
-    animation-duration: 6s;
-  }
+  .zephyre-aurora-ring, .zephyre-aurora-orb { animation-duration: 6s; }
+  .zephyre-aurora-letter { animation: none; }
 }
 `;
 
@@ -176,7 +113,7 @@ export function ZephyreAuroraOrb({
  */
 export function OrbitalRingLoader({
     size = 40,
-    color = "#ffffff",
+    color = "currentColor",
     opacity = 1,
     className,
 }: OrbitalRingLoaderProps) {
@@ -247,14 +184,14 @@ export function ZephyreProcessLoader({
                     role="status"
                     aria-live="polite"
                     className={cn(
-                        "inline-flex max-w-full items-center gap-2.5 rounded-full border border-white/12 bg-surface-raised/95 px-3 py-1.5 text-xs text-zinc-200 shadow-xl backdrop-blur-md",
+                        "inline-flex max-w-full items-center gap-2.5 rounded-full border border-z-line bg-z-surface px-3 py-1.5 text-xs text-z-ink shadow-xl",
                         className
                     )}
                 >
                     <ZephyreAuroraOrb size={18} />
-                    <span className="font-medium text-zinc-100 shrink-0">{safeWord}</span>
+                    <span className="font-medium text-z-ink shrink-0">{safeWord}</span>
                     {resolvedStep && (
-                        <span className="truncate text-[11px] text-zinc-400 max-w-52">
+                        <span className="truncate text-[11px] text-z-muted max-w-52">
                             {resolvedStep}
                         </span>
                     )}
@@ -284,22 +221,13 @@ export function ZephyreProcessLoader({
             >
                 {/* Outer Circular Aurora Container */}
                 <div
-                    className="relative flex shrink-0 items-center justify-center rounded-full bg-transparent text-white font-sans font-light"
+                    className="relative flex shrink-0 items-center justify-center rounded-full bg-transparent text-z-ink font-sans font-light"
                     style={{
                         width: size,
                         height: size,
                         fontSize: `${Math.max(12, baseFontPx)}px`,
                     }}
                 >
-                    {/* Subtle outer ambient halo so sphere contour never disappears on obsidian */}
-                    <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -inset-4 rounded-full"
-                        style={{
-                            background:
-                                "radial-gradient(circle, rgba(173,95,255,0.16) 0%, rgba(71,30,236,0.08) 48%, transparent 74%)",
-                        }}
-                    />
                     <ScaledAuroraSphere size={size} />
                     <span className="relative z-10 flex max-w-[82%] items-center justify-center overflow-hidden px-3 whitespace-nowrap tracking-wide">
                         {Array.from(safeWord).map((char, idx) => (
@@ -317,7 +245,7 @@ export function ZephyreProcessLoader({
                 {/* Single Live Step Line Below Orb (No duplicate heading) */}
                 {resolvedStep && (
                     <div className="mt-5 flex w-full max-w-xs sm:max-w-sm flex-col items-center min-w-0">
-                        <p className="w-full line-clamp-2 wrap-break-word text-xs font-normal leading-relaxed text-zinc-300">
+                        <p className="w-full line-clamp-2 wrap-break-word text-xs font-normal leading-relaxed text-z-muted">
                             {resolvedStep}
                         </p>
                     </div>

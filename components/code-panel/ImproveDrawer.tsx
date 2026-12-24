@@ -24,7 +24,7 @@ export function ImproveDrawer({
     isImproving,
 }: ImproveDrawerProps) {
     return (
-        <div className="border-t border-border bg-surface-panel px-3.5 py-2">
+        <div className="border-t border-border bg-z-surface px-3.5 py-2">
             {showImproveInput ? (
                 <div className="flex items-center gap-2">
                     <Input

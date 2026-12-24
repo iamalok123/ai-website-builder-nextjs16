@@ -7,7 +7,7 @@ import dynamic from "next/dynamic";
 const CodePanel = dynamic(() => import("./CodePanel").then((mod) => mod.CodePanel), {
     ssr: false,
     loading: () => (
-        <div className="flex flex-1 items-center justify-center bg-[#0d0d12] text-xs font-mono text-zinc-500">
+        <div className="flex flex-1 items-center justify-center bg-z-canvas text-xs font-mono text-z-muted">
             Loading workspace…
         </div>
     ),
@@ -1030,7 +1030,7 @@ export function WorkspaceClient({
     return (
         <>
             {/* Workspace — Responsive layout (stacked on mobile, side-by-side on desktop) */}
-            <div className="relative flex h-screen max-h-dvh w-full overflow-hidden bg-surface-canvas">
+            <div className="relative flex h-screen max-h-dvh w-full overflow-hidden bg-z-canvas">
                 <div 
                     className={`absolute inset-0 z-10 flex w-full flex-col shrink-0 h-full min-h-0 overflow-hidden transition-all duration-300 ease-in-out md:relative md:z-auto md:translate-x-0 md:flex-col ${
                         mobileView === "chat" ? "translate-x-0" : "-translate-x-full"
@@ -1065,7 +1065,7 @@ export function WorkspaceClient({
                 </div>
                 
                 {/* Desktop vertical divider */}
-                {isChatOpen && <div className="hidden md:block w-px shrink-0 bg-white/6" />}
+                {isChatOpen && <div className="hidden md:block w-px shrink-0 bg-z-line" />}
 
                 <div 
                     className={`absolute inset-0 z-10 flex w-full flex-col h-full min-h-0 min-w-0 flex-1 overflow-hidden transition-transform duration-300 ease-in-out md:relative md:z-auto md:flex-1 md:translate-x-0 md:flex-col ${

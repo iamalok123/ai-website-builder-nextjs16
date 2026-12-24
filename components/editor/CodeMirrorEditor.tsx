@@ -148,34 +148,34 @@ export function CodeMirrorEditor({
     );
 
     return (
-        <CodeBlock className="flex-1 h-full rounded-lg border border-border bg-surface-raised dark:bg-surface-raised shadow-xs select-none">
+        <CodeBlock className="flex-1 h-full rounded-lg border border-border bg-z-surface  shadow-xs select-none">
             {/* ── shadcn CodeBlock Header Bar ── */}
             <CodeBlockHeader className="h-10 px-3.5 py-0 border-b border-border/60 bg-muted/15 justify-between">
-                <CodeBlockTitle className="gap-2 font-sans text-xs sm:text-[13px] font-medium text-zinc-200">
+                <CodeBlockTitle className="gap-2 font-sans text-xs sm:text-[13px] font-medium text-z-ink">
                     <span className="shrink-0 flex items-center">{getFileIcon(fileNameOnly)}</span>
-                    <span className="truncate font-mono text-xs text-zinc-200">{displayPath}</span>
+                    <span className="truncate font-mono text-xs text-z-ink">{displayPath}</span>
                 </CodeBlockTitle>
 
                 <CodeBlockActions className="gap-2.5">
                     {/* Live Process / Streaming / Sandbox Sync Status */}
                     {isStreamingFile ? (
-                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-[11px] font-medium text-zinc-200">
+                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-[11px] font-medium text-z-ink">
                             <ZephyreAuroraOrb size={13} />
                             <span>Streaming…</span>
                         </div>
                     ) : isSyncing ? (
-                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
+                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-[11px] font-medium text-z-muted">
                             <ZephyreAuroraOrb size={13} />
                             <span>Syncing…</span>
                         </div>
                     ) : processState ? (
-                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-[11px] font-medium text-zinc-200">
+                        <div className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-0.5 text-[11px] font-medium text-z-ink">
                             <ZephyreAuroraOrb size={13} />
                             <span>{processState.ringLabel}…</span>
                         </div>
                     ) : (
                         <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground font-normal">
-                            <span className="size-1.5 rounded-full bg-emerald-400/90 shrink-0" />
+                            <span className="size-1.5 rounded-full bg-z-good/90 shrink-0" />
                             <span className="hidden sm:inline">Synced to Sandbox</span>
                         </div>
                     )}
@@ -184,7 +184,7 @@ export function CodeMirrorEditor({
                     <CodeBlockCopyButton
                         value={value}
                         size="icon-sm"
-                        className="size-7 rounded-md text-muted-foreground hover:text-foreground hover:bg-white/6"
+                        className="size-7 rounded-md text-muted-foreground hover:text-foreground hover:bg-z-sunken"
                         title="Copy file content"
                         onCopySuccess={() => toast.success("File content copied to clipboard!")}
                         onCopyError={() => toast.error("Failed to copy file content")}
@@ -195,13 +195,13 @@ export function CodeMirrorEditor({
             {/* ── CodeMirror 6 Matte Neutral Editor Container ── */}
             <div
                 ref={editorContainerRef}
-                className="flex-1 relative min-h-0 min-w-0 bg-surface-raised overflow-hidden select-text"
+                className="flex-1 relative min-h-0 min-w-0 bg-z-surface overflow-hidden select-text"
             >
                 <CodeMirror
                     value={value}
                     height="100%"
                     className="h-full w-full overflow-hidden text-[13px]"
-                    theme="dark"
+                    theme="none"
                     extensions={extensions}
                     onChange={onChange}
                     onUpdate={handleUpdate}
@@ -217,7 +217,7 @@ export function CodeMirrorEditor({
                         processState.kind === "thinking" ||
                         processState.kind === "restoring" ||
                         processState.kind === "auditing") && (
-                        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-surface-raised/88 backdrop-blur-xs p-6 text-center animate-in fade-in duration-200">
+                        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-z-surface/88 backdrop-blur-xs p-6 text-center animate-in fade-in duration-200">
                             <ZephyreProcessLoader
                                 kind={processState.kind}
                                 label={processState.ringLabel}
@@ -246,25 +246,25 @@ export function CodeMirrorEditor({
             </div>
 
             {/* ── shadcn CodeBlock Footer Status Bar ── */}
-            <CodeBlockFooter className="h-7 px-3.5 py-0 border-t border-border/60 bg-surface-panel text-[11px] font-mono text-muted-foreground">
+            <CodeBlockFooter className="h-7 px-3.5 py-0 border-t border-border/60 bg-z-surface text-[11px] font-mono whitespace-nowrap text-muted-foreground">
                 <div className="flex items-center gap-2.5 tabular-nums">
                     <span>
                         Ln {cursorPos.line}, Col {cursorPos.col}
                     </span>
-                    <Separator orientation="vertical" className="hidden sm:block h-3 self-center bg-border/60" />
-                    <span className="hidden sm:inline">
+                    <Separator orientation="vertical" className="hidden @3xl:block h-3 self-center bg-border/60" />
+                    <span className="hidden @3xl:inline">
                         {lineCount} line{lineCount !== 1 ? "s" : ""}
                     </span>
-                    <Separator orientation="vertical" className="hidden md:block h-3 self-center bg-border/60" />
-                    <span className="hidden md:inline">{formatBytes(byteSize)}</span>
+                    <Separator orientation="vertical" className="hidden @3xl:block h-3 self-center bg-border/60" />
+                    <span className="hidden @3xl:inline">{formatBytes(byteSize)}</span>
                 </div>
 
                 <div className="flex items-center gap-2.5">
-                    <span className="hidden sm:inline">Spaces: 2</span>
-                    <Separator orientation="vertical" className="hidden sm:block h-3 self-center bg-border/60" />
+                    <span className="hidden @3xl:inline">Spaces: 2</span>
+                    <Separator orientation="vertical" className="hidden @3xl:block h-3 self-center bg-border/60" />
                     <span>UTF-8</span>
                     <Separator orientation="vertical" className="h-3 self-center bg-border/60" />
-                    <span className="text-zinc-300 font-medium">{languageName}</span>
+                    <span className="text-z-muted font-medium">{languageName}</span>
                 </div>
             </CodeBlockFooter>
         </CodeBlock>

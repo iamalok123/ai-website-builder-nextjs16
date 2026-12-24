@@ -8,15 +8,13 @@ import { json } from "@codemirror/lang-json";
 import { Extension } from "@codemirror/state";
 
 /**
- * shadcn Base-Vega Dark Code Theme for CodeMirror 6
- * Matte neutral obsidian surface (#141416) with borderless gutter alignment,
- * subtle neutral active-line band, and refined high-legibility syntax colors.
+ * Code editor theme. Colours are CSS variables, so it follows light and dark without a remount.
  */
 export const shadcnCodeTheme: Extension = EditorView.theme(
     {
         "&": {
-            backgroundColor: "#141416 !important",
-            color: "#e6edf3",
+            backgroundColor: "var(--z-surface) !important",
+            color: "var(--z-ink)",
             height: "100%",
         },
         ".cm-scroller": {
@@ -26,25 +24,25 @@ export const shadcnCodeTheme: Extension = EditorView.theme(
             lineHeight: "1.65",
             overflow: "auto",
             scrollbarWidth: "thin",
-            scrollbarColor: "rgba(161, 161, 170, 0.28) transparent",
+            scrollbarColor: "var(--z-line) transparent",
         },
         ".cm-content": {
-            caretColor: "#fafafa",
+            caretColor: "var(--z-ink)",
             padding: "12px 0",
         },
         "&.cm-focused .cm-cursor": {
-            borderLeftColor: "#fafafa",
+            borderLeftColor: "var(--z-ink)",
             borderLeftWidth: "1.5px",
         },
         "&.cm-focused .cm-selectionBackground, ::selection": {
-            backgroundColor: "rgba(255, 255, 255, 0.14) !important",
+            backgroundColor: "color-mix(in srgb, var(--z-ink) 14%, transparent) !important",
         },
         ".cm-selectionMatch": {
-            backgroundColor: "rgba(255, 255, 255, 0.08) !important",
+            backgroundColor: "color-mix(in srgb, var(--z-ink) 8%, transparent) !important",
         },
         ".cm-gutters": {
-            backgroundColor: "#141416 !important",
-            color: "#6e7681",
+            backgroundColor: "var(--z-surface) !important",
+            color: "var(--z-muted)",
             borderRight: "none",
             paddingLeft: "6px",
             paddingRight: "14px",
@@ -56,64 +54,65 @@ export const shadcnCodeTheme: Extension = EditorView.theme(
             textAlign: "right",
         },
         ".cm-activeLineGutter": {
-            backgroundColor: "rgba(255, 255, 255, 0.045) !important",
-            color: "#e4e4e7 !important",
+            backgroundColor: "color-mix(in srgb, var(--z-ink) 4.5%, transparent) !important",
+            color: "var(--z-ink) !important",
             fontWeight: "500",
         },
         ".cm-activeLine": {
-            backgroundColor: "rgba(255, 255, 255, 0.045) !important",
+            backgroundColor: "color-mix(in srgb, var(--z-ink) 4.5%, transparent) !important",
         },
         ".cm-foldGutter": {
-            color: "#52525b",
+            color: "var(--z-muted)",
             paddingLeft: "2px",
         },
         ".cm-foldGutter:hover": {
-            color: "#a1a1aa",
+            color: "var(--z-muted)",
         },
         ".cm-foldPlaceholder": {
-            backgroundColor: "rgba(255, 255, 255, 0.08)",
-            border: "1px solid rgba(255, 255, 255, 0.1)",
-            color: "#a1a1aa",
+            backgroundColor: "color-mix(in srgb, var(--z-ink) 8%, transparent)",
+            border: "1px solid var(--z-line)",
+            color: "var(--z-muted)",
             padding: "0 5px",
             borderRadius: "4px",
         },
         ".cm-panels": {
-            backgroundColor: "#18181b",
-            color: "#fafafa",
-            borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+            backgroundColor: "var(--z-sunken)",
+            color: "var(--z-ink)",
+            borderTop: "1px solid var(--z-line)",
         },
         ".cm-panels.cm-panels-top": {
-            borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+            borderBottom: "1px solid var(--z-line)",
         },
         ".cm-search": {
-            backgroundColor: "#18181b !important",
-            color: "#fafafa !important",
+            backgroundColor: "var(--z-sunken) !important",
+            color: "var(--z-ink) !important",
             padding: "8px 12px !important",
             gap: "6px",
         },
         ".cm-search input": {
-            backgroundColor: "#09090b !important",
-            border: "1px solid rgba(255, 255, 255, 0.14) !important",
-            color: "#fafafa !important",
+            backgroundColor: "var(--z-surface) !important",
+            border: "1px solid var(--z-line) !important",
+            color: "var(--z-ink) !important",
             borderRadius: "6px",
             padding: "3px 8px",
         },
         ".cm-search button": {
-            backgroundColor: "rgba(255, 255, 255, 0.08) !important",
-            border: "1px solid rgba(255, 255, 255, 0.08) !important",
-            color: "#e4e4e7 !important",
+            backgroundColor: "color-mix(in srgb, var(--z-ink) 8%, transparent) !important",
+            backgroundImage: "none",
+            border: "1px solid var(--z-line) !important",
+            color: "var(--z-ink) !important",
             borderRadius: "6px",
             padding: "3px 8px",
             cursor: "pointer",
         },
         ".cm-tooltip": {
-            backgroundColor: "#18181b !important",
-            border: "1px solid rgba(255, 255, 255, 0.12) !important",
+            backgroundColor: "var(--z-sunken) !important",
+            border: "1px solid var(--z-line) !important",
             borderRadius: "8px",
-            color: "#fafafa !important",
+            color: "var(--z-ink) !important",
         },
     },
-    { dark: true }
+    {}
 );
 
 /**
@@ -121,93 +120,75 @@ export const shadcnCodeTheme: Extension = EditorView.theme(
  */
 export const pureBlackTheme = shadcnCodeTheme;
 
-/**
- * Refined Dark Neutral Syntax Highlighting (matching shadcn CodeBlock dark aesthetics).
- */
+/** Syntax colours come from the ribbon: tangerine keywords, gold strings, sky tags. */
 export const shadcnSyntaxHighlighting: Extension = syntaxHighlighting(
     HighlightStyle.define([
-        // Keywords & Control Flow: Soft Coral (#ff7b72)
         {
             tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.moduleKeyword],
-            color: "#ff7b72",
+            color: "var(--code-keyword)",
         },
-        // Functions & Methods: Soft Lavender (#d2a8ff)
         {
             tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
-            color: "#d2a8ff",
+            color: "var(--z-ink)",
             fontWeight: "500",
         },
-        // JSX / HTML Tag Names: Crisp Mint (#7ee787)
         {
             tag: [tags.tagName, tags.heading],
-            color: "#7ee787",
+            color: "var(--code-tag)",
         },
-        // JSX / HTML Attributes: Soft Sky Blue (#79c0ff)
         {
             tag: [tags.attributeName],
-            color: "#79c0ff",
+            color: "var(--code-keyword)",
         },
-        // Object Properties & Fields: Clean Off-White (#e6edf3)
         {
             tag: [tags.propertyName],
-            color: "#e6edf3",
+            color: "var(--z-ink)",
         },
-        // Parameters & Local Definitions: Warm Peach (#ffa657)
         {
             tag: [tags.definition(tags.variableName)],
-            color: "#ffa657",
+            color: "var(--z-ink)",
         },
-        // Strings & Attribute Values: Ice Blue (#a5d6ff)
         {
             tag: [tags.string, tags.special(tags.string), tags.attributeValue],
-            color: "#a5d6ff",
+            color: "var(--code-string)",
         },
-        // Numbers, Booleans, Constants: Crisp Azure (#79c0ff)
         {
             tag: [tags.number, tags.integer, tags.float, tags.bool, tags.atom, tags.null],
-            color: "#79c0ff",
+            color: "var(--code-number)",
         },
-        // Types & Classes: Warm Amber (#ffa657)
         {
             tag: [tags.typeName, tags.className, tags.labelName],
-            color: "#ffa657",
+            color: "var(--z-ink)",
         },
-        // Operators: Soft Coral / Slate (#e6edf3)
         {
             tag: [tags.operator, tags.derefOperator],
-            color: "#e6edf3",
+            color: "var(--z-ink)",
         },
-        // Brackets & Punctuation: Muted Zinc (#a1a1aa)
         {
             tag: [tags.brace, tags.bracket, tags.punctuation, tags.separator],
-            color: "#a1a1aa",
+            color: "var(--z-muted)",
         },
-        // Variables & Identifiers: Clean Zinc Off-White (#e6edf3)
         {
             tag: [tags.variableName, tags.name, tags.character],
-            color: "#e6edf3",
+            color: "var(--z-ink)",
         },
-        // Comments: Subtle Muted Gray (#6e7681)
         {
             tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment],
-            color: "#6e7681",
+            color: "var(--code-comment)",
             fontStyle: "italic",
         },
-        // Meta / Decorators: Lavender (#d2a8ff)
         {
             tag: [tags.meta, tags.annotation, tags.modifier],
-            color: "#d2a8ff",
+            color: "var(--z-ink)",
         },
-        // Links: Underlined Ice Blue (#a5d6ff)
         {
             tag: tags.link,
-            color: "#a5d6ff",
+            color: "var(--code-string)",
             textDecoration: "underline",
         },
-        // Invalid syntax: Warning Rose (#fda4af)
         {
             tag: tags.invalid,
-            color: "#fda4af",
+            color: "var(--z-bad)",
             textDecoration: "underline wavy",
         },
     ])

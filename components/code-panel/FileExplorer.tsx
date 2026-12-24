@@ -102,23 +102,23 @@ function FileTreeNodeItem({
                 <button
                     type="button"
                     onClick={() => onToggleFolder(node.path)}
-                    className="group/row w-full flex items-center gap-1.5 h-7 px-2 rounded-md text-xs font-sans font-medium text-zinc-300 hover:text-zinc-50 hover:bg-white/4 transition-colors text-left cursor-pointer"
+                    className="group/row w-full flex items-center gap-1.5 h-7 px-2 rounded-md text-xs font-sans font-medium text-z-muted hover:text-z-ink hover:bg-z-sunken transition-colors text-left cursor-pointer"
                 >
                     {isCollapsed ? (
-                        <ChevronRight className="size-3.5 text-zinc-500 group-hover/row:text-zinc-300 shrink-0 transition-colors" />
+                        <ChevronRight className="size-3.5 text-z-muted group-hover/row:text-z-muted shrink-0 transition-colors" />
                     ) : (
-                        <ChevronDown className="size-3.5 text-zinc-500 group-hover/row:text-zinc-300 shrink-0 transition-colors" />
+                        <ChevronDown className="size-3.5 text-z-muted group-hover/row:text-z-muted shrink-0 transition-colors" />
                     )}
                     <FolderIcon
                         folderName={node.name}
                         isOpen={!isCollapsed}
                         tone="neutral"
-                        className="size-3.5 text-zinc-400 group-hover/row:text-zinc-200 shrink-0 transition-colors"
+                        className="size-3.5 text-z-muted group-hover/row:text-z-ink shrink-0 transition-colors"
                     />
                     <span className="truncate">{node.name}</span>
                 </button>
                 {!isCollapsed && node.children && node.children.length > 0 && (
-                    <div className="ml-3 pl-2 mt-0.5 border-l border-white/[0.07] space-y-0.5">
+                    <div className="ml-3 pl-2 mt-0.5 border-l border-z-line space-y-0.5">
                         {node.children.map((child) => (
                             <FileTreeNodeItem
                                 key={child.path}
@@ -163,10 +163,10 @@ function FileTreeNodeItem({
             className={cn(
                 "w-full flex items-center justify-between gap-2 h-7 px-2 rounded-md text-xs font-sans transition-all text-left truncate cursor-pointer",
                 isSelected
-                    ? "bg-white/8 text-zinc-50 font-medium shadow-xs ring-1 ring-inset ring-white/8"
+                    ? "bg-z-sunken text-z-ink font-medium shadow-xs ring-1 ring-inset ring-z-line"
                     : isStreaming
-                      ? "text-zinc-200 hover:bg-white/4"
-                      : "text-zinc-400 hover:text-zinc-100 hover:bg-white/4"
+                      ? "text-z-ink hover:bg-z-sunken"
+                      : "text-z-muted hover:text-z-ink hover:bg-z-sunken"
             )}
         >
             <span className="flex items-center gap-2 min-w-0">
@@ -179,12 +179,12 @@ function FileTreeNodeItem({
                     title={isActivelyTyping ? "Streaming code…" : "Queued to stream"}
                 >
                     {isActivelyTyping && (
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-z-good opacity-75" />
                     )}
                     <span
                         className={cn(
                             "relative inline-flex h-2 w-2 rounded-full",
-                            isActivelyTyping ? "bg-emerald-400" : "bg-emerald-400/50"
+                            isActivelyTyping ? "bg-z-good" : "bg-z-good/50"
                         )}
                     />
                 </span>
@@ -223,7 +223,7 @@ export function FileExplorer({
     const fileTree = useMemo(() => buildFileTree(filteredFileList), [filteredFileList]);
 
     return (
-        <aside className="w-48 sm:w-56 lg:w-64 shrink-0 rounded-lg border border-border bg-surface-panel flex flex-col overflow-hidden">
+        <aside className="w-full h-2/5 max-h-72 @2xl:h-auto @2xl:max-h-none @2xl:w-56 @5xl:w-64 shrink-0 rounded-lg border border-border bg-z-surface flex flex-col overflow-hidden">
             {/* Explorer Header */}
             <div className="h-10 shrink-0 px-3 border-b border-border/60 bg-muted/15 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -288,7 +288,7 @@ export function FileExplorer({
                             ) : isProcessing ? (
                                 <>
                                     <ZephyreAuroraOrb size={20} />
-                                    <span className="text-zinc-300 font-medium">
+                                    <span className="text-z-muted font-medium">
                                         {processingLabel || "Generating…"}
                                     </span>
                                 </>
