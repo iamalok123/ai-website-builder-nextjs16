@@ -265,18 +265,18 @@ export function AttachmentPlusMenu({
                 className={cn(
                     "flex h-8 w-8 items-center justify-center rounded-lg transition-all cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed select-none",
                     isOpen
-                        ? "bg-[#323238] text-white border border-white/20 shadow-md"
-                        : "bg-[#242428] text-zinc-300 hover:text-white hover:bg-[#2e2e34] border border-white/10",
+                        ? "bg-zinc-200 dark:bg-[#323238] text-zinc-950 dark:text-white border border-black/15 dark:border-white/20 shadow-md"
+                        : "bg-zinc-100 dark:bg-[#242428] text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200 dark:hover:bg-[#2e2e34] border border-black/10 dark:border-white/10",
                     buttonClassName
                 )}
             >
                 {isUploading ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-orange-400" />
+                    <Loader2 className="h-4 w-4 animate-spin text-orange-600 dark:text-orange-400" />
                 ) : (
                     <Plus
                         className={cn(
                             "h-4 w-4 transition-transform duration-200",
-                            isOpen && "rotate-45 text-white"
+                            isOpen && "rotate-45 text-zinc-950 dark:text-white"
                         )}
                     />
                 )}
@@ -303,7 +303,7 @@ export function AttachmentPlusMenu({
                                 left: coords?.left ?? 0,
                                 visibility: coords ? "visible" : "hidden",
                             }}
-                            className="z-99999 w-73.75 sm:w-78.75 max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto rounded-2xl border border-white/12 bg-surface-raised/98 backdrop-blur-2xl p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.85)] animate-in fade-in zoom-in-95 duration-150 select-none"
+                            className="z-99999 w-73.75 sm:w-78.75 max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto rounded-2xl border border-black/10 dark:border-white/12 bg-white dark:bg-surface-raised/98 backdrop-blur-2xl p-1.5 shadow-[0_16px_40px_rgba(13,27,46,0.18)] dark:shadow-[0_16px_40px_rgba(0,0,0,0.85)] animate-in fade-in zoom-in-95 duration-150 select-none"
                         >
                             {/* Section 1: All Files & Screen Capture */}
                             <div className="space-y-0.5">
@@ -315,11 +315,11 @@ export function AttachmentPlusMenu({
                                             "image/*,.pdf,.txt,.md,.json,.csv,.js,.jsx,.ts,.tsx,.html,.css"
                                         )
                                     }
-                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-white/8 active:bg-white/12 transition-colors cursor-pointer"
+                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-black/5 dark:hover:bg-white/8 active:bg-black/10 dark:active:bg-white/12 transition-colors cursor-pointer"
                                 >
                                     <div className="flex items-center gap-3 min-w-0">
-                                        <Paperclip className="h-4 w-4 shrink-0 text-zinc-300 group-hover:text-white transition-colors" />
-                                        <span className="text-[13px] font-normal text-zinc-200 group-hover:text-white truncate transition-colors">
+                                        <Paperclip className="h-4 w-4 shrink-0 text-zinc-600 dark:text-zinc-300 group-hover:text-zinc-950 dark:group-hover:text-white transition-colors" />
+                                        <span className="text-[13px] font-normal text-zinc-800 dark:text-zinc-200 group-hover:text-zinc-950 dark:group-hover:text-white truncate transition-colors">
                                             Upload or add files
                                         </span>
                                     </div>
@@ -330,11 +330,11 @@ export function AttachmentPlusMenu({
                                 <button
                                     type="button"
                                     onClick={handleTakeScreenshot}
-                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-white/8 active:bg-white/12 transition-colors cursor-pointer"
+                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-black/5 dark:hover:bg-white/8 active:bg-black/10 dark:active:bg-white/12 transition-colors cursor-pointer"
                                 >
                                     <div className="flex items-center gap-3 min-w-0">
-                                        <Camera className="h-4 w-4 shrink-0 text-zinc-300 group-hover:text-white transition-colors" />
-                                        <span className="text-[13px] font-normal text-zinc-200 group-hover:text-white truncate transition-colors">
+                                        <Camera className="h-4 w-4 shrink-0 text-zinc-600 dark:text-zinc-300 group-hover:text-zinc-950 dark:group-hover:text-white transition-colors" />
+                                        <span className="text-[13px] font-normal text-zinc-800 dark:text-zinc-200 group-hover:text-zinc-950 dark:group-hover:text-white truncate transition-colors">
                                             Take a screenshot
                                         </span>
                                     </div>
@@ -345,7 +345,7 @@ export function AttachmentPlusMenu({
                             </div>
 
                             {/* Divider */}
-                            <div className="my-1 h-px bg-white/8" />
+                            <div className="my-1 h-px bg-black/8 dark:bg-white/8" />
 
                             {/* Section 2: Real Available File Categories for Zephyre AI */}
                             <div className="space-y-0.5">
@@ -353,11 +353,11 @@ export function AttachmentPlusMenu({
                                 <button
                                     type="button"
                                     onClick={() => handleSelectFilesClick("image/*")}
-                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-white/8 active:bg-white/12 transition-colors cursor-pointer"
+                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-black/5 dark:hover:bg-white/8 active:bg-black/10 dark:active:bg-white/12 transition-colors cursor-pointer"
                                 >
                                     <div className="flex items-center gap-3 min-w-0">
-                                        <ImageIcon className="h-4 w-4 shrink-0 text-zinc-300 group-hover:text-white transition-colors" />
-                                        <span className="text-[13px] font-normal text-zinc-200 group-hover:text-white truncate transition-colors">
+                                        <ImageIcon className="h-4 w-4 shrink-0 text-zinc-600 dark:text-zinc-300 group-hover:text-zinc-950 dark:group-hover:text-white transition-colors" />
+                                        <span className="text-[13px] font-normal text-zinc-800 dark:text-zinc-200 group-hover:text-zinc-950 dark:group-hover:text-white truncate transition-colors">
                                             Photos & UI Mockups
                                         </span>
                                     </div>
@@ -372,11 +372,11 @@ export function AttachmentPlusMenu({
                                     onClick={() =>
                                         handleSelectFilesClick(".pdf,.txt,.md,.markdown")
                                     }
-                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-white/8 active:bg-white/12 transition-colors cursor-pointer"
+                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-black/5 dark:hover:bg-white/8 active:bg-black/10 dark:active:bg-white/12 transition-colors cursor-pointer"
                                 >
                                     <div className="flex items-center gap-3 min-w-0">
-                                        <FileText className="h-4 w-4 shrink-0 text-zinc-300 group-hover:text-white transition-colors" />
-                                        <span className="text-[13px] font-normal text-zinc-200 group-hover:text-white truncate transition-colors">
+                                        <FileText className="h-4 w-4 shrink-0 text-zinc-600 dark:text-zinc-300 group-hover:text-zinc-950 dark:group-hover:text-white transition-colors" />
+                                        <span className="text-[13px] font-normal text-zinc-800 dark:text-zinc-200 group-hover:text-zinc-950 dark:group-hover:text-white truncate transition-colors">
                                             Documents & Specs
                                         </span>
                                     </div>
@@ -393,11 +393,11 @@ export function AttachmentPlusMenu({
                                             ".tsx,.jsx,.ts,.js,.html,.css,.py,.sql"
                                         )
                                     }
-                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-white/8 active:bg-white/12 transition-colors cursor-pointer"
+                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-black/5 dark:hover:bg-white/8 active:bg-black/10 dark:active:bg-white/12 transition-colors cursor-pointer"
                                 >
                                     <div className="flex items-center gap-3 min-w-0">
-                                        <FileCode className="h-4 w-4 shrink-0 text-zinc-300 group-hover:text-white transition-colors" />
-                                        <span className="text-[13px] font-normal text-zinc-200 group-hover:text-white truncate transition-colors">
+                                        <FileCode className="h-4 w-4 shrink-0 text-zinc-600 dark:text-zinc-300 group-hover:text-zinc-950 dark:group-hover:text-white transition-colors" />
+                                        <span className="text-[13px] font-normal text-zinc-800 dark:text-zinc-200 group-hover:text-zinc-950 dark:group-hover:text-white truncate transition-colors">
                                             Code & Components
                                         </span>
                                     </div>
@@ -412,11 +412,11 @@ export function AttachmentPlusMenu({
                                     onClick={() =>
                                         handleSelectFilesClick(".json,.csv,.sql")
                                     }
-                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-white/8 active:bg-white/12 transition-colors cursor-pointer"
+                                    className="group w-full flex items-center justify-between px-3 py-2 rounded-xl text-left hover:bg-black/5 dark:hover:bg-white/8 active:bg-black/10 dark:active:bg-white/12 transition-colors cursor-pointer"
                                 >
                                     <div className="flex items-center gap-3 min-w-0">
-                                        <Database className="h-4 w-4 shrink-0 text-zinc-300 group-hover:text-white transition-colors" />
-                                        <span className="text-[13px] font-normal text-zinc-200 group-hover:text-white truncate transition-colors">
+                                        <Database className="h-4 w-4 shrink-0 text-zinc-600 dark:text-zinc-300 group-hover:text-zinc-950 dark:group-hover:text-white transition-colors" />
+                                        <span className="text-[13px] font-normal text-zinc-800 dark:text-zinc-200 group-hover:text-zinc-950 dark:group-hover:text-white truncate transition-colors">
                                             Data & Schemas
                                         </span>
                                     </div>
@@ -427,9 +427,9 @@ export function AttachmentPlusMenu({
                             </div>
 
                             {/* Subtle Info Footer */}
-                            <div className="mt-1 pt-1.5 px-3 pb-1 border-t border-white/6 flex items-center justify-between text-[11px] text-zinc-400">
+                            <div className="mt-1 pt-1.5 px-3 pb-1 border-t border-black/8 dark:border-white/6 flex items-center justify-between text-[11px] text-zinc-600 dark:text-zinc-400">
                                 <span>Accepted: Images, Docs, Code, Data</span>
-                                <span className="font-mono text-zinc-300 font-medium">
+                                <span className="font-mono text-zinc-600 dark:text-zinc-300 font-medium">
                                     Max 10MB
                                 </span>
                             </div>
