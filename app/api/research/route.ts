@@ -141,7 +141,7 @@ export async function POST(req: NextRequest) {
             brief,
             sources,
             progress: {
-                latestThought: `Synthesized ${sources.length} verified sources via Tavily`,
+                latestThought: `Read ${sources.length} sources`,
                 searchQueries: tavilyResult.executedQueries,
                 fetchedUrls: tavilyResult.extractedUrls,
                 stepCount: 3,

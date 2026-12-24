@@ -9,6 +9,7 @@ import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
 import { detectWorkspaceStack } from "@/lib/workspace-paths";
 import { applyFileChanges } from "@/lib/ai-json-parser";
 import { getImproveSystemPrompt } from "@/lib/ai-prompts";
+import { IMPROVE_DESIGN_NOTES } from "@/lib/prompts-v2";
 import {
     classifyGeminiError,
     DEFAULT_GEMINI_MODEL,
@@ -258,10 +259,10 @@ export async function POST(request: NextRequest) {
                     const searchQueries = useWebSearch && cleanQuery ? [cleanQuery] : [];
                     emitStep(
                         promptUrls.length > 0 && searchQueries.length > 0
-                            ? "Searching web & reading URLs via Tavily…"
+                            ? "Searching the web and reading your links…"
                             : promptUrls.length > 0
-                            ? "Reading referenced URLs via Tavily…"
-                            : "Searching live web context via Tavily…",
+                            ? "Reading your links…"
+                            : "Searching the web…",
                         promptUrls.length > 0 && searchQueries.length === 0 ? "read_url" : "search",
                         {
                             ...(searchQueries.length > 0 ? { queries: searchQueries } : {}),
@@ -309,10 +310,7 @@ export async function POST(request: NextRequest) {
                     chats: ai.chats,
                     preferredImproveModel: process.env.GEMINI_IMPROVE_MODEL,
                     fallbackPrimaryModel: process.env.GEMINI_MODEL,
-                    systemInstruction: getImproveSystemPrompt(
-                        workspaceStack,
-                        selectiveContextMode
-                    ),
+                    systemInstruction: `${getImproveSystemPrompt(workspaceStack, selectiveContextMode)}\n\n${IMPROVE_DESIGN_NOTES}`,
                     initialPrompt,
                     files: fileData.files,
                     onThinkingText: (text) => enqueue(sseEvent("thinking", { text })),

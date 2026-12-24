@@ -1,67 +1,18 @@
+import { matchPhotoTopics, photoUrls, type PhotoTopic } from "@/lib/photo-library";
 import { isSafeExternalUrl } from "@/lib/security";
 
-// Curated verified high-resolution photography organized by app domain so broken
-// hallucinated stock URLs are swapped cleanly without external API quota latency.
-const DOMAIN_MEDIA_POOLS: Record<string, string[]> = {
-    tech: [
-        "https://images.unsplash.com/photo-1518770660439-4636190af475?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1550751827-4bd374c3f58b?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1451187580459-43490279c0fa?w=1200&auto=format&fit=crop&q=80",
-    ],
-    commerce: [
-        "https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=1200&auto=format&fit=crop&q=80",
-    ],
-    finance: [
-        "https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1579621970563-ebec7560ff3e?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1639762681485-074b7f938ba0?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=1200&auto=format&fit=crop&q=80",
-    ],
-    food: [
-        "https://images.unsplash.com/photo-1504674900247-0877df9cc836?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1565299624946-b28f40a0ae38?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=1200&auto=format&fit=crop&q=80",
-    ],
-    media: [
-        "https://images.unsplash.com/photo-1536440136628-849c177e76a1?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1478737270239-2f02b77fc618?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1518676590629-3dcbd9c5a5c9?w=1200&auto=format&fit=crop&q=80",
-    ],
-    general: [
-        "https://images.unsplash.com/photo-1579546929518-9e396f3cc809?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1557683316-973673baf926?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=1200&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1634017839464-5c339ebe3cb4?w=1200&auto=format&fit=crop&q=80",
-    ],
-};
+/** Plain texture-like pictures for apps whose subject has no photo topic. */
+const NEUTRAL_TOPICS: PhotoTopic[] = ["art", "nature"];
 
 function selectDomainPool(hintText: string): string[] {
-    const lower = (hintText || "").toLowerCase();
-    if (/(shop|store|fashion|shoe|watch|cart|product|commerce|retail)/.test(lower)) {
-        return DOMAIN_MEDIA_POOLS.commerce;
-    }
-    if (/(food|restaurant|menu|recipe|coffee|bakery|kitchen|dining)/.test(lower)) {
-        return DOMAIN_MEDIA_POOLS.food;
-    }
-    if (/(bank|fintech|crypto|stock|wallet|trading|finance|portfolio|invest)/.test(lower)) {
-        return DOMAIN_MEDIA_POOLS.finance;
-    }
-    if (/(movie|cinema|stream|music|podcast|video|album|film|concert)/.test(lower)) {
-        return DOMAIN_MEDIA_POOLS.media;
-    }
-    if (/(code|ai|saas|dashboard|dev|cloud|cyber|analytics|software)/.test(lower)) {
-        return DOMAIN_MEDIA_POOLS.tech;
-    }
-    return DOMAIN_MEDIA_POOLS.general;
+    const topics = matchPhotoTopics(hintText || "", 2);
+    return (topics.length > 0 ? topics : NEUTRAL_TOPICS).flatMap(photoUrls);
 }
 
 const UNSPLASH_PHOTO_URL_REGEX = /https:\/\/images\.unsplash\.com\/photo-[a-zA-Z0-9_-]+(?:\?[^\s"'`)]*)?/g;
+
+/** A catalogue can hold a few dozen pictures; the checks run in parallel. */
+const MAX_CHECKED_PHOTOS = 40;
 
 const mediaHealthCache = new Map<string, { ok: boolean; expiresAt: number }>();
 const MEDIA_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -105,9 +56,9 @@ export async function healBrokenUnsplashUrls(
         const matches = fileObj.code.match(UNSPLASH_PHOTO_URL_REGEX) || [];
         for (const m of matches) {
             discovered.add(m);
-            if (discovered.size >= 12) break;
+            if (discovered.size >= MAX_CHECKED_PHOTOS) break;
         }
-        if (discovered.size >= 12) break;
+        if (discovered.size >= MAX_CHECKED_PHOTOS) break;
     }
 
     if (discovered.size === 0) return files;
@@ -116,7 +67,12 @@ export async function healBrokenUnsplashUrls(
     const checks = await Promise.allSettled(urlsToCheck.map((url) => isImageUrlHealthy(url)));
 
     const replacements = new Map<string, string>();
+    // Prefer pictures the app does not already show.
     const pool = selectDomainPool(domainHint);
+    const stem = (url: string) => url.split("?")[0];
+    const inUse = new Set(urlsToCheck.map(stem));
+    const unused = pool.filter((url) => !inUse.has(stem(url)));
+    if (unused.length > 0) pool.splice(0, pool.length, ...unused);
     let poolIdx = 0;
 
     urlsToCheck.forEach((url, idx) => {

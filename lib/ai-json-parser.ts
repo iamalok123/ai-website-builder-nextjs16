@@ -1,3 +1,4 @@
+import { findRegistryComponentByImportPath } from "@/lib/design-registry";
 import { ensureStarterKitFiles } from "@/lib/starter-kit";
 import * as babelParser from "@babel/parser";
 import { jsonrepair } from "jsonrepair";
@@ -885,6 +886,8 @@ export function isEmergencyFallbackAppStub(code?: string | null): boolean {
 }
 
 export interface PartialRecoveryCheckOptions {
+    /** The model ended its answer normally (nothing was cut off). */
+    isFinishedAnswer?: boolean;
     hasExistingWorkspaceFiles?: boolean;
     isFixRequest?: boolean;
     isPythonIntent?: boolean;
@@ -940,12 +943,24 @@ export function canAcceptPartialLlmFiles(
     const scaffolded = ensureStandardFiles(withKit, {}, "App");
     const syntaxErrors = validateProjectSyntax(scaffolded.files);
 
+    const isImportProblem = (message: string) =>
+        message.startsWith("Unresolved relative import ") || message.includes("does not export");
+    // Registry components are added after generation, so importing one is not a missing file.
+    const isAddedLater = (message: string) => {
+        const specifier = /^Unresolved relative import "([^"]+)"/.exec(message)?.[1];
+        return Boolean(specifier && findRegistryComponentByImportPath(specifier));
+    };
+
     return !syntaxErrors.some(
         (err) =>
-            err.path === "/src/App.jsx" ||
+            !isAddedLater(err.message) &&
+            // The repair step fixes a wrong import in seconds. Rejecting a finished app for one
+            // would throw it away and start again on the next model.
+            !(options.isFinishedAnswer && isImportProblem(err.message)) &&
+            (err.path === "/src/App.jsx" ||
             err.message.startsWith("Unresolved relative import ") ||
             err.message.includes("Empty application entry") ||
-            err.message.includes("no return statement")
+            err.message.includes("no return statement"))
     );
 }
 

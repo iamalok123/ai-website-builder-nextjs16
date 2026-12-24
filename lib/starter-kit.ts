@@ -10,7 +10,7 @@
  * muted-foreground, accent, accent-foreground, border.
  */
 
-export const STARTER_KIT_VERSION = "2026-12-24.2";
+export const STARTER_KIT_VERSION = "2026-12-24.3";
 
 /** Header marker so tooling can recognise unmodified kit files. */
 export const KIT_MARKER = "@zephyre-kit";
@@ -344,13 +344,13 @@ const CARD = `// ${KIT_MARKER} card
 import { cn } from "@/lib/utils";
 
 export function Card({ className, ...props }) {
-  return <div className={cn("rounded-xl border border-border bg-card text-card-foreground shadow-sm", className)} {...props} />;
+  return <div className={cn("rounded-xl border border-border bg-card text-card-foreground", className)} {...props} />;
 }
 export function CardHeader({ className, ...props }) {
   return <div className={cn("flex flex-col gap-1.5 p-5", className)} {...props} />;
 }
 export function CardTitle({ className, ...props }) {
-  return <h3 className={cn("text-lg font-semibold leading-tight tracking-tight", className)} {...props} />;
+  return <h3 className={cn("font-display text-lg font-semibold leading-tight", className)} {...props} />;
 }
 export function CardDescription({ className, ...props }) {
   return <p className={cn("text-sm text-muted-foreground", className)} {...props} />;
@@ -383,7 +383,7 @@ const variants = {
 export function Badge({ className, variant = "default", ...props }) {
   return (
     <span
-      className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium", variants[variant] ?? variants.default, className)}
+      className={cn("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium", variants[variant] ?? variants.default, className)}
       {...props}
     />
   );
@@ -397,7 +397,7 @@ import { forwardRef } from "react";
 import { cn } from "@/lib/utils";
 
 const field =
-  "w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50";
+  "w-full rounded-lg border border-border bg-background px-3 text-base text-foreground sm:text-sm placeholder:text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50";
 
 export const Input = forwardRef(function Input({ className, type = "text", ...props }, ref) {
   return <input ref={ref} type={type} className={cn(field, "h-10", className)} {...props} />;
@@ -446,7 +446,7 @@ export function DialogContent({ title, description, className, children, ...prop
         )}
         {...props}
       >
-        {title ? <DialogPrimitive.Title className="pr-8 text-lg font-semibold">{title}</DialogPrimitive.Title> : null}
+        {title ? <DialogPrimitive.Title className="pr-8 font-display text-xl font-semibold">{title}</DialogPrimitive.Title> : null}
         {description ? (
           <DialogPrimitive.Description className="mt-1 text-sm text-muted-foreground">{description}</DialogPrimitive.Description>
         ) : (
@@ -491,14 +491,14 @@ import { cn } from "@/lib/utils";
 export const Tabs = TabsPrimitive.Root;
 
 export function TabsList({ className, ...props }) {
-  return <TabsPrimitive.List className={cn("inline-flex items-center gap-1 rounded-lg bg-muted p-1", className)} {...props} />;
+  return <TabsPrimitive.List className={cn("inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-muted p-1", className)} {...props} />;
 }
 
 export function TabsTrigger({ className, ...props }) {
   return (
     <TabsPrimitive.Trigger
       className={cn(
-        "rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm",
+        "shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm",
         className
       )}
       {...props}
@@ -634,10 +634,130 @@ export function ThemeToggle({ className, defaultTheme }) {
 export default ThemeToggle;
 `;
 
+const ROUTER = `// ${KIT_MARKER} router
+// Pages with real addresses: #/ , #/recipes , #/recipes/42?tab=method
+//   const { segments, query } = useRoute();   // ["recipes", "42"], { tab: "method" }
+//   <Link to="/recipes/42">Open</Link>        navigate("/recipes")
+// Plain anchors such as <a href="#pricing"> still scroll within the page.
+import { useSyncExternalStore } from "react";
+
+const listeners = new Set();
+let current = "/";
+
+function readHash() {
+  const hash = window.location.hash;
+  if (hash === "" || hash === "#") current = "/";
+  else if (hash.startsWith("#/")) current = hash.slice(1);
+  return current;
+}
+
+if (typeof window !== "undefined") {
+  readHash();
+  window.addEventListener("hashchange", () => {
+    const before = current.split("?")[0];
+    if (readHash().split("?")[0] !== before) window.scrollTo(0, 0);
+    listeners.forEach((fn) => fn());
+  });
+}
+
+const subscribe = (fn) => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+};
+
+const decode = (part) => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+
+export function navigate(to) {
+  window.location.hash = to;
+}
+
+export function useRoute() {
+  const full = useSyncExternalStore(subscribe, () => current, () => "/");
+  const [path, search = ""] = full.split("?");
+  return {
+    path,
+    segments: path.split("/").filter(Boolean).map(decode),
+    query: Object.fromEntries(new URLSearchParams(search)),
+    navigate,
+  };
+}
+
+/** Marks itself aria-current="page" when its page, or a page under it, is open. */
+export function Link({ to, children, ...props }) {
+  const { path } = useRoute();
+  if (to.startsWith("#") || /^[a-z]+:/i.test(to)) {
+    return (
+      <a href={to} {...props}>
+        {children}
+      </a>
+    );
+  }
+  const target = to.split("?")[0];
+  const active = path === target || (target !== "/" && path.startsWith(target + "/"));
+  return (
+    <a href={"#" + to} aria-current={active ? "page" : undefined} {...props}>
+      {children}
+    </a>
+  );
+}
+`;
+
+const PHOTO = `// ${KIT_MARKER} photo
+// <Photo src={recipe.image} alt="Prawn spaghetti in a pan" className="aspect-[3/2]" sizes="(min-width: 1024px) 33vw, 100vw" />
+// Reserves its space, loads a fitting size and turns into a quiet tile if the picture fails.
+import { useState } from "react";
+import { cn } from "@/lib/utils";
+
+const WIDTHS = [480, 800, 1200, 1800];
+
+function sized(src, width) {
+  const url = new URL(src);
+  url.searchParams.set("w", String(width));
+  url.searchParams.set("auto", "format");
+  url.searchParams.set("fit", "crop");
+  url.searchParams.set("q", "78");
+  return url.toString();
+}
+
+export function Photo({ src, alt = "", className, imgClassName, sizes = "100vw", priority = false, ...props }) {
+  const [failedSrc, setFailedSrc] = useState(null);
+  const resizable = typeof src === "string" && src.startsWith("https://images.unsplash.com/");
+  const show = Boolean(src) && failedSrc !== src;
+  return (
+    <div className={cn("relative aspect-[4/3] w-full overflow-hidden bg-muted", className)} {...props}>
+      {show ? (
+        <img
+          src={resizable ? sized(src, 1200) : src}
+          srcSet={resizable ? WIDTHS.map((w) => sized(src, w) + " " + w + "w").join(", ") : undefined}
+          sizes={resizable ? sizes : undefined}
+          alt={alt}
+          loading={priority ? "eager" : "lazy"}
+          fetchPriority={priority ? "high" : undefined}
+          decoding="async"
+          onError={() => setFailedSrc(src)}
+          className={cn("absolute inset-0 h-full w-full object-cover", imgClassName)}
+        />
+      ) : alt ? (
+        <span className="absolute inset-0 grid place-items-center p-4 text-center text-sm text-muted-foreground">{alt}</span>
+      ) : null}
+    </div>
+  );
+}
+
+export default Photo;
+`;
+
 /** Paths are canonical workspace paths. */
 export const STARTER_KIT_FILES: Record<string, string> = {
     "/src/lib/utils.js": UTILS,
     "/src/lib/api.js": API,
+    "/src/lib/router.jsx": ROUTER,
     "/src/data/seed.json": SEED,
     "/server.js": SERVER,
     "/src/components/ui/button.jsx": BUTTON,
@@ -648,6 +768,7 @@ export const STARTER_KIT_FILES: Record<string, string> = {
     "/src/components/ui/tabs.jsx": TABS,
     "/src/components/ui/toast.jsx": TOAST,
     "/src/components/ui/theme-toggle.jsx": THEME,
+    "/src/components/ui/photo.jsx": PHOTO,
 };
 
 /** npm packages the kit imports (all pre-installed in the E2B template). */
@@ -705,8 +826,10 @@ export const STARTER_KIT_PROMPT = `PRE-INSTALLED STARTER KIT. These files ALREAD
 - "@/components/ui/dialog": Dialog (open, onOpenChange), DialogTrigger, DialogClose, DialogContent (title, description props), DialogHeader, DialogTitle, DialogDescription, DialogFooter
 - "@/components/ui/tabs": Tabs, TabsList, TabsTrigger, TabsContent
 - "@/components/ui/toast": toast("msg"), toast.success(), toast.error(); render <Toaster /> once in App
-- "@/components/ui/theme-toggle": ThemeToggle (Sun/Moon button, persists choice), useTheme()
+- "@/components/ui/theme-toggle": ThemeToggle (Sun/Moon button, persists choice; prop defaultTheme="light|dark"), useTheme()
+- "@/components/ui/photo": Photo — props src, alt, className (set the shape here, e.g. "aspect-[3/2]" or "h-full"), imgClassName, sizes, priority (hero only). Handles lazy loading, sizes and failures; never write <img> for photos.
+- "@/lib/router": useRoute() -> { path, segments, query, navigate }, navigate("/path"), Link (props to, className; sets aria-current="page"). Hash based, so Back, reload and shared links work.
 - "@/lib/api": api.list(collection, {q, sort, order, limit, ...filters}), api.get(collection, id), api.create(collection, data), api.update(collection, id, patch), api.remove(collection, id). Returns promises. Works with or without the backend (falls back to localStorage).
 - /server.js: generic REST server for every collection in /src/data/seed.json (GET/POST /api/:collection, GET/PATCH/DELETE /api/:collection/:id). Never write /server.js. Only if the app truly needs a custom endpoint (e.g. aggregated stats), write /server.routes.js exporting register(app, db) where db has all/get/insert/update/remove(collection, ...).
 - /src/data/seed.json: YOU write this when the app has data: { "<collection>": [ { "id": "...", ... }, ... ] }. Use it for persistent records (products, tasks, posts...). Import it directly only for static content.
-The "@/..." alias maps to /src. Styling tokens available as Tailwind classes: bg-background, text-foreground, bg-card, text-card-foreground, bg-muted, text-muted-foreground, bg-accent, text-accent-foreground, border-border (you define their values in /src/index.css).`;
+The "@/..." alias maps to /src. Styling tokens available as Tailwind classes: bg-background, text-foreground, bg-card, text-card-foreground, bg-muted, text-muted-foreground, bg-accent, text-accent-foreground, border-border (you define their values in /src/index.css). The rounded-* classes follow the --radius-* values you set there, so the kit takes on the shape of your design.`;

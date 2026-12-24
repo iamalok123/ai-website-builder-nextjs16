@@ -1,5 +1,5 @@
 import type { DesignSpec } from "@/lib/design-architect";
-import { buildGoogleFontsStylesheetUrl } from "@/lib/design-architect";
+import { buildDarkTokensCss, buildGoogleFontsStylesheetUrl } from "@/lib/design-architect";
 import { findRegistryComponentByImportPath } from "@/lib/design-registry";
 import { PREWARMED_V2_UI_DEPENDENCIES, normalizeCssForTailwindV4, stripTailwindCdnScript } from "@/lib/e2b-scripts";
 
@@ -150,6 +150,10 @@ export function validateAndHydrateDesignFiles(
         if (out[cssPath]) {
             let css = normalizeCssForTailwindV4(out[cssPath].code);
             css = ensureBodyTokenBinding(css);
+            // The theme button does nothing without a dark set of colours.
+            if (designSpec && /--background\s*:/.test(css) && !/(?:^|[}\s])\.dark\s*\{/.test(css)) {
+                css = `${css.trimEnd()}\n\n${buildDarkTokensCss(designSpec)}\n`;
+            }
             out[cssPath] = { code: css };
         }
     }

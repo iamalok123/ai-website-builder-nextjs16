@@ -4,10 +4,11 @@
  * rewrites code it can prove is wrong, and it reports what it changed.
  */
 import lucideData from "@/lib/data/lucide-icon-names.json";
+import { fixMissingImports } from "@/lib/missing-imports";
 
 export interface AutofixChange {
     path: string;
-    fix: "react-import" | "lucide-icon" | "import-path" | "dependency";
+    fix: "react-import" | "missing-import" | "lucide-icon" | "import-path" | "dependency";
     detail: string;
 }
 
@@ -305,6 +306,14 @@ export function runAutofixers(files: Record<string, { code: string }>): {
             code = react.code;
             if (react.added.length > 0) {
                 changes.push({ path, fix: "react-import", detail: react.added.join(", ") });
+            }
+        }
+
+        if (path.startsWith("/src/")) {
+            const missing = fixMissingImports(path, code, files);
+            code = missing.code;
+            if (missing.added.length > 0) {
+                changes.push({ path, fix: "missing-import", detail: missing.added.join(", ") });
             }
         }
 

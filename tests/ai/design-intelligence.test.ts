@@ -137,8 +137,11 @@ describe("Zephyre Design Intelligence System", () => {
         const promptBlock = formatDesignSpecForPrompt(spec!);
         expect(promptBlock).toContain("--background: #FAF8F5;");
         expect(promptBlock).toContain("--color-border: var(--border);");
-        expect(promptBlock).toContain("/src/components/ui/button.jsx");
-        expect(promptBlock).toContain("/src/components/motion/bento-grid.jsx");
+        expect(promptBlock).toContain('"Fraunces", Georgia');
+        // Only blocks the starter kit lacks are pasted in; stock blocks made every app look alike.
+        expect(promptBlock).toContain("/src/components/ui/sheet.jsx");
+        expect(promptBlock).not.toContain("/src/components/ui/button.jsx");
+        expect(promptBlock).not.toContain("bento-grid.jsx");
 
         // Graceful silent fallback when model fails or returns malformed payload
         const failingClient: GeminiModelsClient = {

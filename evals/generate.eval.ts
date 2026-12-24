@@ -204,12 +204,17 @@ describe.skipIf(!apiKey || cases.length === 0 || fromDump)("live generation eval
                 t = Date.now();
                 let firstTokenAt = 0;
                 const accept = (text: string) => {
+                    let ok = false;
                     try {
                         const files = looksLikeTaggedOutput(text) ? parseTaggedOutput(text).files : undefined;
-                        return canAcceptPartialLlmFiles(files, {});
-                    } catch {
-                        return false;
+                        ok = canAcceptPartialLlmFiles(files, { isFinishedAnswer: /<\/summary>\s*$/.test(text) });
+                    } catch {}
+                    // Keep rejected answers: "incomplete output" says nothing without the text.
+                    if (!ok && text.trim()) {
+                        fs.mkdirSync("evals/results/rejected", { recursive: true });
+                        fs.writeFileSync(`evals/results/rejected/${testCase.id}-${Math.round((Date.now() - started) / 1000)}s.txt`, text);
                     }
+                    return ok;
                 };
                 const gen = await streamGeminiWithFallback({
                     client: ai.models,

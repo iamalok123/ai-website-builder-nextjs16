@@ -34,6 +34,7 @@ import {
 import {
     formatDesignSpecForPrompt,
     generateDesignSpec,
+    photoGuidanceFor,
     type DesignSpec,
 } from "@/lib/design-architect";
 import {
@@ -585,7 +586,7 @@ export async function POST(req: NextRequest) {
                 let designGuidance: string | undefined;
                 const designTask = (async () => {
                     if (!isFixRequest && !hasExistingWorkspaceFiles && !isPythonIntent) {
-                        emitStep("Designing palette, typography & layout…", "design");
+                        emitStep("Choosing colours, type and layout…", "design");
                         designSpec = await generateDesignSpec({
                             client: ai.models,
                             prompt: lastUserMessage,
@@ -593,7 +594,7 @@ export async function POST(req: NextRequest) {
                         });
                         if (designSpec) {
                             designGuidance = formatDesignSpecForPrompt(designSpec);
-                            emitStep(`Architected ${designSpec.aestheticDirection}`, "design", {
+                            emitStep(`Design: ${designSpec.aestheticDirection}`, "design", {
                                 design: {
                                     themeMode: designSpec.themeMode,
                                     aestheticDirection: designSpec.aestheticDirection,
@@ -646,10 +647,10 @@ export async function POST(req: NextRequest) {
                             const searchQueries = useWebSearch && cleanQuery ? planResearchQueries(cleanQuery) : [];
                             emitStep(
                                 promptUrls.length > 0 && searchQueries.length > 0
-                                    ? "Searching web & reading URLs via Tavily…"
+                                    ? "Searching the web and reading your links…"
                                     : promptUrls.length > 0
-                                    ? "Reading referenced URLs via Tavily…"
-                                    : "Searching live web context via Tavily…",
+                                    ? "Reading your links…"
+                                    : "Searching the web…",
                                 promptUrls.length > 0 && searchQueries.length === 0 ? "read_url" : "search",
                                 {
                                     ...(searchQueries.length > 0 ? { queries: searchQueries } : {}),
@@ -679,7 +680,7 @@ export async function POST(req: NextRequest) {
 
                             if (tavilySources.length > 0) {
                                 emitStep(
-                                    `Read ${tavilySources.length} verified web source${tavilySources.length === 1 ? "" : "s"}`,
+                                    `Read ${tavilySources.length} web page${tavilySources.length === 1 ? "" : "s"}`,
                                     "read_url",
                                     {
                                         sources: tavilySources.slice(0, 6).map((s) => ({
@@ -714,15 +715,19 @@ export async function POST(req: NextRequest) {
                 const fileExtractor = createStreamingJsonFileExtractor();
                 const taggedParser = createTaggedStreamParser();
                 const fileAction = isFixRequest ? "repaired" : hasExistingWorkspaceFiles ? "edited" : "created";
+                const wantsPhotos = /\b(images?|photos?|pictures?|hero|gallery|section|page|redesign)\b/i.test(lastUserMessage);
+                const followupPhotos = wantsPhotos
+                    ? photoGuidanceFor(`${lastUserMessage} ${effectiveFileData?.title ?? ""}`)
+                    : "";
                 const systemInstruction =
                     protocol === "tags"
                         ? isFixRequest
                             ? FIX_SYSTEM_PROMPT_V2
                             : hasExistingWorkspaceFiles
-                            ? FOLLOWUP_SYSTEM_PROMPT_V2
+                            ? [FOLLOWUP_SYSTEM_PROMPT_V2, followupPhotos].filter(Boolean).join("\n\n")
                             : designGuidance
                             ? `${GENERATE_SYSTEM_PROMPT_V2}\n\n${designGuidance}`
-                            : GENERATE_SYSTEM_PROMPT_V2
+                            : [GENERATE_SYSTEM_PROMPT_V2, photoGuidanceFor(lastUserMessage)].filter(Boolean).join("\n\n")
                         : getSystemPrompt(authoritativeMessages, effectiveFileData, designGuidance);
                 const parseCandidateFiles = (text: string) => {
                     if (protocol === "tags" && looksLikeTaggedOutput(text)) {
@@ -801,6 +806,7 @@ export async function POST(req: NextRequest) {
                                 hasExistingWorkspaceFiles,
                                 isFixRequest,
                                 isPythonIntent,
+                                isFinishedAnswer: /<\/summary>\s*$/.test(text),
                             });
                         } catch {
                             return false;
@@ -991,14 +997,6 @@ export async function POST(req: NextRequest) {
                         .map((e) => e.path)
                         .join(", ");
                     assistantMessage = `${assistantMessage} (Verification notice: residual syntax issue remains in ${remainingSummary}.)`;
-                }
-
-                if (tavilySources.length > 0) {
-                    const topSources = tavilySources
-                        .slice(0, 4)
-                        .map((s) => (s.title ? `[${s.title}](${s.url})` : s.url))
-                        .join(" · ");
-                    assistantMessage = `${assistantMessage}\n\nSources: ${topSources}`;
                 }
 
                 const newFileData: FileData = {

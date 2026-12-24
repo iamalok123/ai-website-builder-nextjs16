@@ -4,6 +4,9 @@ import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
 import type { AgentProcessData, FileData, Message, WorkspaceSnapshotSummary } from "@/types/workspace";
 import { BUILTIN_SAFE_PACKAGES, validateDependencies } from "@/lib/npm-validator";
 import { collectBareImports, runAutofixers, type AutofixChange } from "@/lib/autofix";
+import { findUndeclaredNames } from "@/lib/missing-imports";
+import { formatPhotosForPrompt } from "@/lib/photo-library";
+import { findMissingSeedData, seedRepairContext } from "@/lib/seed-check";
 import { ensureStarterKitFiles, STARTER_KIT_DEPENDENCIES } from "@/lib/starter-kit";
 import { restoreStarterKitFiles } from "@/lib/kit-enforcer";
 import { parseTaggedOutput } from "@/lib/llm-protocol";
@@ -220,6 +223,19 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
     for (const issue of extraIssues) {
         syntaxErrors.push({ path: issue.path, message: issue.message, line: issue.line });
     }
+    if (!isPython) {
+        for (const [path, file] of Object.entries(fullFiles)) {
+            if (!/^\/src\/.*\.(jsx|tsx)$/.test(path)) continue;
+            const names = findUndeclaredNames(file.code);
+            if (names.length === 0) continue;
+            syntaxErrors.push({
+                path,
+                message: `${names.map((name) => `<${name}>`).join(", ")} is used but never imported or defined, which crashes the app. Define it in this file or remove it.`,
+            });
+        }
+    }
+    const seedIssues = isNewApp && !isPython && !missingRootBeforeEnsure ? findMissingSeedData(fullFiles) : [];
+    syntaxErrors.push(...seedIssues);
     if (missingRootBeforeEnsure) {
         syntaxErrors = [
             {
@@ -256,6 +272,11 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
             if (useTags) {
                 repairPrompt = buildRepairPromptV2(syntaxErrors, fullFiles, userPrompt);
                 if (missingRootBeforeEnsure && designGuidance) repairPrompt += `\n\n${designGuidance}`;
+                if (seedIssues.length > 0) {
+                    repairPrompt += `\n\n${[seedRepairContext(fullFiles), formatPhotosForPrompt(designSpec?.photoTopics ?? [])]
+                        .filter(Boolean)
+                        .join("\n\n")}`;
+                }
             } else {
                 const includeSiblingContext =
                     missingRootBeforeEnsure || syntaxErrors.some((e) => e.path === "/src/App.jsx");

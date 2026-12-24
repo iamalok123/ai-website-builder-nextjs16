@@ -85,6 +85,15 @@ const CONTRACTS: Record<string, KitContract> = {
         values: ["useTheme"],
         components: { ThemeToggle: { props: ["className", "defaultTheme"] } },
     },
+    "/src/components/ui/photo.jsx": {
+        hasDefault: true,
+        components: { Photo: { passThrough: true } },
+    },
+    "/src/lib/router.jsx": {
+        hasDefault: false,
+        values: ["useRoute", "navigate"],
+        components: { Link: { passThrough: true } },
+    },
 };
 
 interface ImportUse {
