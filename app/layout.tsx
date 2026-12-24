@@ -5,6 +5,7 @@ import { ThemeProvider } from "@/components/theme-provider"
 import Header from "@/components/Header";
 import { ClerkProvider } from "@clerk/nextjs";
 import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { PwaRegister } from "@/components/PwaRegister";
 
 const jetbrainsMono = JetBrains_Mono({
@@ -77,10 +78,12 @@ export default function RootLayout({
             enableSystem
             disableTransitionOnChange
           >
-            <Header />
-            <main>
-              {children}
-            </main>
+            <TooltipProvider delay={350}>
+              <Header />
+              <main>
+                {children}
+              </main>
+            </TooltipProvider>
 
             <Toaster />
             <PwaRegister />

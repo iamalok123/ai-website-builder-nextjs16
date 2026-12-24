@@ -287,7 +287,7 @@ header :is(a, button):focus-visible {
   transition: transform 0.5s var(--ease-out-expo);
 }
 
-.z-nav-link[aria-current="true"]::after {
+.z-nav-link[data-active]::after {
   transform: scaleX(1);
 }
 
@@ -341,14 +341,6 @@ header :is(a, button):focus-visible {
   transform: translateY(5rem);
 }
 
-.z-faq summary::-webkit-details-marker {
-  display: none;
-}
-
-.z-faq {
-  interpolate-size: allow-keywords;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .z-line {
     overflow: hidden;
@@ -386,21 +378,6 @@ header :is(a, button):focus-visible {
 
   .z-panel[data-play="true"] .z-diff-add {
     animation: z-wipe 0.7s var(--ease-out-expo) var(--d, 0ms) backwards;
-  }
-
-  .z-faq::details-content {
-    height: 0;
-    overflow: clip;
-    opacity: 0;
-    transition:
-      height 0.45s var(--ease-out-expo),
-      opacity 0.3s ease,
-      content-visibility 0.45s allow-discrete;
-  }
-
-  .z-faq[open]::details-content {
-    height: auto;
-    opacity: 1;
   }
 
   @supports (animation-timeline: view()) {
