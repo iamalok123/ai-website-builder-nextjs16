@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { sendClientTiming } from "@/lib/client-timing";
 import type { FileData } from "@/types/workspace";
 import type { ErrorInfo } from "@/lib/error-fixer";
 
@@ -174,6 +175,7 @@ export function useSandbox({
         setSandboxError(null);
         setBackendError(null);
 
+        const startCalledAt = Date.now();
         try {
             let warmIdToReuse = warmedSandboxIdRef.current;
             if (!warmIdToReuse && warmPromiseRef.current) {
@@ -222,6 +224,21 @@ export function useSandbox({
             const nextPreviewUrl = resolvePreviewUrl(result);
             setPreviewUrl(nextPreviewUrl);
             persistSandboxSession(workspaceIdRef.current, result.sandboxId, nextPreviewUrl);
+            const serverTimings =
+                result.timings && typeof result.timings === "object"
+                    ? (result.timings as Record<string, number>)
+                    : {};
+            sendClientTiming(
+                {
+                    previewStartRoundtrip: Date.now() - startCalledAt,
+                    ...Object.fromEntries(
+                        Object.entries(serverTimings)
+                            .filter(([, v]) => typeof v === "number")
+                            .map(([k, v]) => [`sandbox_${k}`, v])
+                    ),
+                },
+                { workspaceId: workspaceIdRef.current }
+            );
         } catch (err: unknown) {
             console.error("[useSandbox] Failed to start E2B Sandbox:", err);
             const msg = err instanceof Error ? err.message : "Failed to start sandbox";

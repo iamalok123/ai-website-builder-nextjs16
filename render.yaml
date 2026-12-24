@@ -53,6 +53,12 @@ services:
         value: "1"
       - key: E2B_SANDBOX_API_KEY
         sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: INNGEST_EVENT_KEY
+        sync: false
+      - key: INNGEST_SIGNING_KEY
+        sync: false
       - key: E2B_TEMPLATE_ID
         value: zephyre-web-v1
 

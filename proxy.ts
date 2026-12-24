@@ -24,8 +24,12 @@ let hasWarnedMissingArcjetKey = false;
 export default clerkMiddleware(async (auth, req) => {
     const pathname = req.nextUrl.pathname;
 
-    // Allow health pings and Clerk/Svix webhook deliveries cleanly without bot interception
-    if (pathname.startsWith("/api/health") || pathname.startsWith("/api/webhooks")) {
+    // Allow health pings, Inngest (signed) calls, and Clerk/Svix webhook deliveries cleanly without bot interception
+    if (
+        pathname.startsWith("/api/health") ||
+        pathname.startsWith("/api/webhooks") ||
+        pathname.startsWith("/api/inngest")
+    ) {
         return NextResponse.next();
     }
 

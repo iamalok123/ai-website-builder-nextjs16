@@ -198,6 +198,8 @@ export class AgentTraceCollector {
     private filesMap = new Map<string, AgentFileTouch>();
     private readonly mode: AgentRunMode;
     private readonly startedAt: number;
+    private stages: Record<string, number> = {};
+    private firstTokenMs: number | undefined;
 
     constructor(mode: AgentRunMode, plan: AgentPlanData, startedAt = Date.now()) {
         this.mode = mode;
@@ -280,6 +282,33 @@ export class AgentTraceCollector {
         }
     }
 
+    /** Adds elapsed milliseconds to a named stage (stages may be timed more than once). */
+    addStageTime(name: string, ms: number): void {
+        if (!Number.isFinite(ms) || ms < 0) return;
+        this.stages[name] = Math.round((this.stages[name] ?? 0) + ms);
+    }
+
+    /** Runs `fn`, recording its wall-clock duration under `name` even if it throws. */
+    async timeStage<T>(name: string, fn: () => Promise<T>): Promise<T> {
+        const started = Date.now();
+        try {
+            return await fn();
+        } finally {
+            this.addStageTime(name, Date.now() - started);
+        }
+    }
+
+    /** Records the first model output moment once; later calls are ignored. */
+    markFirstToken(at = Date.now()): void {
+        if (this.firstTokenMs === undefined) {
+            this.firstTokenMs = Math.max(0, at - this.startedAt);
+        }
+    }
+
+    getStages(): Record<string, number> {
+        return { ...this.stages };
+    }
+
     recordFile(path: string, lineCount?: number, action: AgentFileTouch["action"] = "created"): void {
         this.filesMap.set(path, { path, lineCount, action });
     }
@@ -289,6 +318,7 @@ export class AgentTraceCollector {
         thoughtsTokenCount?: number;
         outputTokenCount?: number;
         reasoningText?: string;
+        promptVersion?: string;
     }): AgentProcessData {
         const finalizedSteps = this.steps.map((s) => ({ ...s, status: "done" as const }));
         this.plan = finalizeAgentPlan(this.plan, this.plan.description?.includes("mode") ? this.plan.description : undefined);
@@ -312,6 +342,9 @@ export class AgentTraceCollector {
             ...(sources.length > 0 ? { sources } : {}),
             ...(filesTouched.length > 0 ? { filesTouched } : {}),
             durationMs: Date.now() - this.startedAt,
+            ...(Object.keys(this.stages).length > 0 ? { stages: { ...this.stages } } : {}),
+            ...(this.firstTokenMs !== undefined ? { firstTokenMs: this.firstTokenMs } : {}),
+            ...(extras?.promptVersion ? { promptVersion: extras.promptVersion } : {}),
             ...(extras?.modelUsed ? { modelUsed: extras.modelUsed } : {}),
             ...(typeof extras?.thoughtsTokenCount === "number"
                 ? { thoughtsTokenCount: extras.thoughtsTokenCount }

@@ -71,6 +71,21 @@ export function sanitizeAgentProcess(
         ...(typeof processData.durationMs === "number"
             ? { durationMs: processData.durationMs }
             : {}),
+        ...(processData.stages && typeof processData.stages === "object"
+            ? {
+                  stages: Object.fromEntries(
+                      Object.entries(processData.stages)
+                          .filter(([k, v]) => typeof v === "number" && Number.isFinite(v) && k.length <= 40)
+                          .slice(0, 24)
+                  ),
+              }
+            : {}),
+        ...(typeof processData.firstTokenMs === "number"
+            ? { firstTokenMs: processData.firstTokenMs }
+            : {}),
+        ...(typeof processData.promptVersion === "string"
+            ? { promptVersion: processData.promptVersion.slice(0, 40) }
+            : {}),
         ...(typeof processData.modelUsed === "string"
             ? { modelUsed: processData.modelUsed }
             : {}),

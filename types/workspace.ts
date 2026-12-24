@@ -40,9 +40,14 @@ export interface AgentProcessData {
     sources?: Array<{ title?: string; url: string; favicon?: string }>;
     filesTouched?: AgentFileTouch[];
     durationMs?: number;
+    /** Wall-clock milliseconds spent in each pipeline stage (e.g. prep, generate, verify, save). */
+    stages?: Record<string, number>;
+    /** Milliseconds from request start until the first model output chunk. */
+    firstTokenMs?: number;
     modelUsed?: string;
     thoughtsTokenCount?: number;
     outputTokenCount?: number;
+    promptVersion?: string;
 }
 
 export interface Message {
