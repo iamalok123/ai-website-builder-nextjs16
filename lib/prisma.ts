@@ -12,7 +12,7 @@ function createPrismaClient() {
         Boolean(process.env.VERCEL) ||
         Boolean(process.env.RENDER) ||
         process.env.NODE_ENV === "production";
-    const poolMax = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : isServerlessOrProd ? 10 : 10;
+    const poolMax = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : isServerlessOrProd ? 3 : 10;
 
     const adapter = new PrismaPg({
         connectionString: process.env.DATABASE_URL!,
