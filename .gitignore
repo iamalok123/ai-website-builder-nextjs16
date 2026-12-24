@@ -57,3 +57,6 @@ detail.mdx
 /lib/generated/prisma
 .agents/
 .security-audit/
+
+# live eval reports
+/evals/results/
