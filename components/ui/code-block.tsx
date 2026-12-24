@@ -13,7 +13,7 @@ const codeBlockVariants = cva(
         variants: {
             variant: {
                 default:
-                    "border border-input bg-card text-foreground has-[>[data-slot=code-block-content]:focus-visible]:border-ring dark:bg-[#141416]",
+                    "border border-input bg-card text-foreground has-[>[data-slot=code-block-content]:focus-visible]:border-ring dark:bg-surface-raised",
                 destructive:
                     "border border-destructive/30 text-destructive dark:border-destructive/40",
             },

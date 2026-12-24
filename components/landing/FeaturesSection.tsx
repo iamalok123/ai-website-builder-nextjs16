@@ -23,7 +23,7 @@ export function FeaturesSection() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-7 max-w-6xl mx-auto items-stretch">
                 {/* Feature Card 1 */}
-                <div className="group rounded-3xl border border-white/10 bg-[#090a0f]/90 p-6 sm:p-8 backdrop-blur-2xl shadow-xl hover:border-orange-500/40 hover:bg-[#0d0e16] hover:shadow-[0_15px_50px_rgba(249,115,22,0.15)] transition-all duration-300 flex flex-col justify-between overflow-hidden">
+                <div className="group rounded-3xl border border-white/10 bg-surface-canvas/90 p-6 sm:p-8 backdrop-blur-2xl shadow-xl hover:border-orange-500/40 hover:bg-surface-panel hover:shadow-[0_15px_50px_rgba(249,115,22,0.15)] transition-all duration-300 flex flex-col justify-between overflow-hidden">
                     <div>
                         <h3 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight mb-2">
                             Instant AI Generation
@@ -34,7 +34,7 @@ export function FeaturesSection() {
                         </p>
                     </div>
 
-                    <div className="rounded-2xl border border-zinc-800/80 bg-[#07080d]/80 p-5 flex flex-col items-center relative overflow-hidden shadow-inner min-h-52.5 justify-center">
+                    <div className="rounded-2xl border border-zinc-800/80 bg-surface-canvas/80 p-5 flex flex-col items-center relative overflow-hidden shadow-inner min-h-52.5 justify-center">
                         <div className="px-4 py-1.5 rounded-full bg-zinc-900 border border-zinc-700/80 text-zinc-300 text-xs font-semibold flex items-center gap-2 shadow-md z-10">
                             <span className="h-2 w-2 rounded-full bg-orange-500 animate-pulse" />
                             Sitemap
@@ -61,7 +61,7 @@ export function FeaturesSection() {
                 </div>
 
                 {/* Feature Card 2 */}
-                <div className="group rounded-3xl border border-white/10 bg-[#090a0f]/90 p-6 sm:p-8 backdrop-blur-2xl shadow-xl hover:border-orange-500/40 hover:bg-[#0d0e16] hover:shadow-[0_15px_50px_rgba(249,115,22,0.15)] transition-all duration-300 flex flex-col justify-between overflow-hidden">
+                <div className="group rounded-3xl border border-white/10 bg-surface-canvas/90 p-6 sm:p-8 backdrop-blur-2xl shadow-xl hover:border-orange-500/40 hover:bg-surface-panel hover:shadow-[0_15px_50px_rgba(249,115,22,0.15)] transition-all duration-300 flex flex-col justify-between overflow-hidden">
                     <div>
                         <h3 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight mb-2">
                             Live Preview & Wireframes
@@ -72,7 +72,7 @@ export function FeaturesSection() {
                         </p>
                     </div>
 
-                    <div className="rounded-2xl border border-zinc-800/80 bg-[#07080d]/80 p-5 relative min-h-52.5 flex flex-col justify-between overflow-hidden shadow-inner">
+                    <div className="rounded-2xl border border-zinc-800/80 bg-surface-canvas/80 p-5 relative min-h-52.5 flex flex-col justify-between overflow-hidden shadow-inner">
                         <div className="absolute top-3 left-3 h-2 w-2 rounded-xs border border-orange-500/60 bg-orange-500/20" />
                         <div className="absolute top-3 right-3 h-2 w-2 rounded-xs border border-orange-500/60 bg-orange-500/20" />
                         <div className="absolute bottom-3 left-3 h-2 w-2 rounded-xs border border-orange-500/60 bg-orange-500/20" />
@@ -98,7 +98,7 @@ export function FeaturesSection() {
                 </div>
 
                 {/* Feature Card 3 */}
-                <div className="group rounded-3xl border border-white/10 bg-[#090a0f]/90 p-6 sm:p-8 backdrop-blur-2xl shadow-xl hover:border-orange-500/40 hover:bg-[#0d0e16] hover:shadow-[0_15px_50px_rgba(249,115,22,0.15)] transition-all duration-300 flex flex-col justify-between overflow-hidden">
+                <div className="group rounded-3xl border border-white/10 bg-surface-canvas/90 p-6 sm:p-8 backdrop-blur-2xl shadow-xl hover:border-orange-500/40 hover:bg-surface-panel hover:shadow-[0_15px_50px_rgba(249,115,22,0.15)] transition-all duration-300 flex flex-col justify-between overflow-hidden">
                     <div>
                         <h3 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight mb-2">
                             Full Source Code Access
@@ -109,7 +109,7 @@ export function FeaturesSection() {
                         </p>
                     </div>
 
-                    <div className="rounded-2xl border border-zinc-800/80 bg-[#07080d]/80 p-4 relative min-h-52.5 overflow-hidden shadow-inner text-left font-mono text-[11px]">
+                    <div className="rounded-2xl border border-zinc-800/80 bg-surface-canvas/80 p-4 relative min-h-52.5 overflow-hidden shadow-inner text-left font-mono text-[11px]">
                         <div className="flex items-center justify-between text-zinc-500 border-b border-zinc-800/80 pb-2 mb-3">
                             <span className="text-zinc-300 font-semibold">main.tsx</span>
                             <span className="text-[10px] text-zinc-500 hover:text-zinc-300 cursor-pointer">
@@ -149,7 +149,7 @@ export function FeaturesSection() {
                 </div>
 
                 {/* Feature Card 4 */}
-                <div className="group rounded-3xl border border-white/10 bg-[#090a0f]/90 p-6 sm:p-8 backdrop-blur-2xl shadow-xl hover:border-orange-500/40 hover:bg-[#0d0e16] hover:shadow-[0_15px_50px_rgba(249,115,22,0.15)] transition-all duration-300 flex flex-col justify-between overflow-hidden">
+                <div className="group rounded-3xl border border-white/10 bg-surface-canvas/90 p-6 sm:p-8 backdrop-blur-2xl shadow-xl hover:border-orange-500/40 hover:bg-surface-panel hover:shadow-[0_15px_50px_rgba(249,115,22,0.15)] transition-all duration-300 flex flex-col justify-between overflow-hidden">
                     <div>
                         <h3 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight mb-2">
                             Smart Packages & Collaboration
@@ -160,7 +160,7 @@ export function FeaturesSection() {
                         </p>
                     </div>
 
-                    <div className="rounded-2xl border border-zinc-800/80 bg-[#07080d]/80 p-4 relative min-h-52.5 flex items-center justify-center overflow-hidden shadow-inner">
+                    <div className="rounded-2xl border border-zinc-800/80 bg-surface-canvas/80 p-4 relative min-h-52.5 flex items-center justify-center overflow-hidden shadow-inner">
                         <div className="h-10 w-10 rounded-full border border-orange-500/50 bg-orange-500/15 text-orange-400 flex items-center justify-center shadow-[0_0_20px_rgba(249,115,22,0.3)]">
                             <Zap className="h-5 w-5 text-orange-400 animate-pulse" />
                         </div>

@@ -50,7 +50,7 @@ export function ProjectCard({ projects }: ProjectCardProps) {
                 return (
                     <div
                         key={project.id}
-                        className={`group relative flex flex-col rounded-2xl border border-white/10 bg-[#08080c]/90 p-5 backdrop-blur-xl shadow-xl transition-all duration-300 hover:border-orange-500/60 hover:shadow-[0_15px_40px_rgba(249,115,22,0.2)] hover:-translate-y-1 justify-between min-h-47.5 ${
+                        className={`group relative flex flex-col rounded-2xl border border-white/10 bg-surface-canvas/90 p-5 backdrop-blur-xl shadow-xl transition-all duration-300 hover:border-orange-500/60 hover:shadow-[0_15px_40px_rgba(249,115,22,0.2)] hover:-translate-y-1 justify-between min-h-47.5 ${
                             isNavigating ? "border-orange-500/80 shadow-[0_0_30px_rgba(249,115,22,0.3)] bg-orange-950/20" : ""
                         }`}
                     >

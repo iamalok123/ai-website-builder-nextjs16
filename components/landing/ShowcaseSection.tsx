@@ -10,7 +10,7 @@ export function ShowcaseSection() {
             <div className="mx-auto max-w-6xl overflow-hidden rounded-2xl sm:rounded-3xl border border-orange-500/30 bg-[#050507] shadow-[0_20px_70px_rgba(249,115,22,0.2)] backdrop-blur-2xl transition-all hover:border-orange-500/50 mb-10 sm:mb-16 group">
                 <div className="h-1 sm:h-1.5 w-full bg-linear-to-r from-orange-500 via-amber-500 to-orange-600 shadow-[0_2px_15px_rgba(249,115,22,0.6)]" />
 
-                <div className="flex items-center gap-2 border-b border-white/10 bg-[#07070a] px-3 sm:px-4 py-2.5 sm:py-3">
+                <div className="flex items-center gap-2 border-b border-white/10 bg-surface-canvas px-3 sm:px-4 py-2.5 sm:py-3">
                     <div className="flex gap-1.5 sm:gap-2">
                         <div className="h-2.5 w-2.5 sm:h-3 sm:w-3 rounded-full bg-rose-500/80 shadow-xs shadow-rose-500/50" />
                         <div className="h-2.5 w-2.5 sm:h-3 sm:w-3 rounded-full bg-amber-500/80 shadow-xs shadow-amber-500/50" />
@@ -74,7 +74,7 @@ export function ShowcaseSection() {
                     </div>
 
                     <div className="flex flex-1 flex-col bg-[#030305]">
-                        <div className="flex items-center gap-2 border-b border-white/10 bg-[#07070a] px-3 sm:px-4">
+                        <div className="flex items-center gap-2 border-b border-white/10 bg-surface-canvas px-3 sm:px-4">
                             <button className="border-b-2 border-orange-500 px-3 sm:px-4 py-2 sm:py-2.5 text-xs font-bold text-white bg-orange-500/10">
                                 Live Preview
                             </button>
@@ -126,7 +126,7 @@ export function ShowcaseSection() {
                                     {Array.from({ length: col.count }).map((_, i) => (
                                         <div
                                             key={i}
-                                            className="rounded-lg border border-white/10 bg-[#0f0f16] p-2.5 sm:p-3 shadow-md hover:border-orange-500/40 transition-all"
+                                            className="rounded-lg border border-white/10 bg-surface-panel p-2.5 sm:p-3 shadow-md hover:border-orange-500/40 transition-all"
                                         >
                                             <div
                                                 className={cn("mb-1.5 sm:mb-2 h-2 rounded-full", col.bar)}

@@ -74,7 +74,7 @@ export function DeleteProjectModal({
             </DialogTrigger>
             <DialogContent
                 onClick={(e: React.MouseEvent) => e.stopPropagation()}
-                className="border-white/10 bg-[#0e0e14] text-white sm:max-w-sm rounded-2xl shadow-2xl"
+                className="border-white/10 bg-surface-panel text-white sm:max-w-sm rounded-2xl shadow-2xl"
             >
                 <DialogHeader>
                     <DialogTitle className="text-base font-bold text-white">

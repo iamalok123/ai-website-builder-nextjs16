@@ -12,9 +12,9 @@ import { ZephyreAuroraOrb, ZephyreProcessLoader } from "@/components/OrbitalRing
 
 export default function WorkspaceLoading() {
     return (
-        <div className="relative flex h-screen max-h-dvh w-full overflow-hidden bg-[#0a0a0a] text-white">
+        <div className="relative flex h-screen max-h-dvh w-full overflow-hidden bg-surface-canvas text-white">
             {/* Left Column: Monochrome Chat Panel Matching Workspace ChatPanel */}
-            <div className="hidden md:flex md:w-87.5 lg:w-95 shrink-0 flex-col h-full min-h-0 bg-[#0d0d0d]">
+            <div className="hidden md:flex md:w-87.5 lg:w-95 shrink-0 flex-col h-full min-h-0 bg-surface-canvas">
                 {/* Chat Header */}
                 <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/6 px-3.5 sm:px-4">
                     <div className="h-4 w-32 rounded bg-white/15 animate-pulse" />
@@ -60,7 +60,7 @@ export default function WorkspaceLoading() {
                 </div>
 
                 {/* Bottom Chat Input Bar */}
-                <div className="border-t border-white/6 p-3 sm:p-3.5 shrink-0 bg-[#0d0d0d]">
+                <div className="border-t border-white/6 p-3 sm:p-3.5 shrink-0 bg-surface-canvas">
                     <div className="rounded-xl border border-white/8 bg-white/4">
                         <div className="px-4 pb-2.5 pt-3.5 text-sm sm:text-[15px] text-white/35 leading-relaxed">
                             Loading...
@@ -86,7 +86,7 @@ export default function WorkspaceLoading() {
             {/* Right Column: Monochrome Preview / Code Panel */}
             <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden bg-black">
                 {/* Top Toolbar */}
-                <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/5 bg-[#121214] px-2 sm:px-4 gap-1.5 sm:gap-2">
+                <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/5 bg-surface-panel px-2 sm:px-4 gap-1.5 sm:gap-2">
                     <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                         <div className="h-8 gap-1 px-2 text-xs font-semibold text-zinc-500 flex items-center md:hidden">
                             <MessageSquare className="h-3.5 w-3.5" />
@@ -113,7 +113,7 @@ export default function WorkspaceLoading() {
                 </div>
 
                 {/* Preview Center Canvas */}
-                <div className="flex-1 flex flex-col items-center justify-center bg-[#0a0a0a] text-center p-6">
+                <div className="flex-1 flex flex-col items-center justify-center bg-surface-canvas text-center p-6">
                     <ZephyreProcessLoader
                         kind="loading"
                         step="Fetching project files and workspace history…"

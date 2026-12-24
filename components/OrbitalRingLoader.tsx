@@ -247,7 +247,7 @@ export function ZephyreProcessLoader({
                     role="status"
                     aria-live="polite"
                     className={cn(
-                        "inline-flex max-w-full items-center gap-2.5 rounded-full border border-white/12 bg-[#141416]/95 px-3 py-1.5 text-xs text-zinc-200 shadow-xl backdrop-blur-md",
+                        "inline-flex max-w-full items-center gap-2.5 rounded-full border border-white/12 bg-surface-raised/95 px-3 py-1.5 text-xs text-zinc-200 shadow-xl backdrop-blur-md",
                         className
                     )}
                 >

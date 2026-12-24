@@ -35,7 +35,7 @@ export function HowItWorksSection() {
                     return (
                         <div
                             key={step.number}
-                            className="relative group rounded-2xl border border-orange-500/40 bg-linear-to-b from-[#14151f]/95 via-[#0e0f17]/95 to-[#090a10]/95 p-6 sm:p-7 flex flex-col justify-between transition-all duration-300 backdrop-blur-xl overflow-hidden text-left shadow-[0_10px_40px_rgba(249,115,22,0.14)] hover:border-orange-500/60 hover:shadow-[0_15px_50px_rgba(249,115,22,0.25)] hover:-translate-y-1.5"
+                            className="relative group rounded-2xl border border-orange-500/40 bg-linear-to-b from-surface-raised/95 via-surface-panel/95 to-surface-canvas/95 p-6 sm:p-7 flex flex-col justify-between transition-all duration-300 backdrop-blur-xl overflow-hidden text-left shadow-[0_10px_40px_rgba(249,115,22,0.14)] hover:border-orange-500/60 hover:shadow-[0_15px_50px_rgba(249,115,22,0.25)] hover:-translate-y-1.5"
                         >
                             <div className="absolute inset-0 opacity-15 pointer-events-none bg-[radial-gradient(#f97316_1px,transparent_1px)] bg-size-[14px_14px]" />
 

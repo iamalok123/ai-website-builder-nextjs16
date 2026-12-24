@@ -303,7 +303,7 @@ export function AttachmentPlusMenu({
                                 left: coords?.left ?? 0,
                                 visibility: coords ? "visible" : "hidden",
                             }}
-                            className="z-99999 w-73.75 sm:w-78.75 max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto rounded-2xl border border-white/12 bg-[#1b1b1e]/98 backdrop-blur-2xl p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.85)] animate-in fade-in zoom-in-95 duration-150 select-none"
+                            className="z-99999 w-73.75 sm:w-78.75 max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto rounded-2xl border border-white/12 bg-surface-raised/98 backdrop-blur-2xl p-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.85)] animate-in fade-in zoom-in-95 duration-150 select-none"
                         >
                             {/* Section 1: All Files & Screen Capture */}
                             <div className="space-y-0.5">

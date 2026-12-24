@@ -579,7 +579,7 @@ export function CodePanel({
                 className="flex h-full w-full flex-col gap-0 overflow-hidden"
             >
                 {/* Header Toolbar */}
-                <div className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-[#111113] px-2 sm:px-3.5 gap-1.5 sm:gap-2">
+                <div className="flex h-12 shrink-0 items-center justify-between border-b border-border bg-surface-panel px-2 sm:px-3.5 gap-1.5 sm:gap-2">
                     <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                         {onToggleChat && !isChatOpen && (
                             <Button

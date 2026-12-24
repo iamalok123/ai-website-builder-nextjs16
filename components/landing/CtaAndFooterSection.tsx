@@ -9,7 +9,7 @@ export function CtaAndFooterSection() {
         <>
             {/* CTA SECTION */}
             <section id="cta" className="relative mx-auto mb-20 sm:mb-32 max-w-6xl px-4 sm:px-6">
-                <div className="relative overflow-hidden rounded-3xl border border-orange-500/25 bg-[#090a0f] p-6 sm:p-10 lg:p-14 shadow-[0_0_80px_rgba(249,115,22,0.15)] backdrop-blur-2xl">
+                <div className="relative overflow-hidden rounded-3xl border border-orange-500/25 bg-surface-canvas p-6 sm:p-10 lg:p-14 shadow-[0_0_80px_rgba(249,115,22,0.15)] backdrop-blur-2xl">
                     <div className="absolute -top-32 -left-32 h-96 w-96 rounded-full bg-orange-500/15 blur-[120px] pointer-events-none" />
                     <div className="absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-amber-500/15 blur-[120px] pointer-events-none" />
 
@@ -51,8 +51,8 @@ export function CtaAndFooterSection() {
                         </div>
 
                         <div className="lg:col-span-7 relative w-full">
-                            <div className="relative rounded-2xl border border-zinc-800/90 bg-[#0c0d12] shadow-2xl overflow-hidden font-mono text-xs text-zinc-300">
-                                <div className="flex items-center justify-between border-b border-zinc-800/80 bg-[#0e0f16] px-4 py-2 select-none">
+                            <div className="relative rounded-2xl border border-zinc-800/90 bg-surface-canvas shadow-2xl overflow-hidden font-mono text-xs text-zinc-300">
+                                <div className="flex items-center justify-between border-b border-zinc-800/80 bg-surface-panel px-4 py-2 select-none">
                                     <div className="flex items-center gap-3">
                                         <div className="flex items-center gap-1.5">
                                             <div className="h-3 w-3 rounded-full bg-rose-500/80 hover:bg-rose-500 transition-colors" />
@@ -80,13 +80,13 @@ export function CtaAndFooterSection() {
                                     </div>
                                 </div>
 
-                                <div className="flex items-center gap-1 border-b border-zinc-800/80 bg-[#0a0b10] px-2 pt-1.5 select-none overflow-x-auto text-[11px]">
+                                <div className="flex items-center gap-1 border-b border-zinc-800/80 bg-surface-canvas px-2 pt-1.5 select-none overflow-x-auto text-[11px]">
                                     <div className="px-2.5 py-1.5 rounded-t-md bg-zinc-900/40 border-t border-x border-zinc-800/60 text-zinc-500 flex items-center gap-1.5 hover:text-zinc-300 cursor-pointer transition-colors">
                                         <File className="h-3 w-3 text-zinc-500" />
                                         components.json
                                     </div>
 
-                                    <div className="px-3 py-1.5 rounded-t-md bg-[#0c0d12] border-t-2 border-t-orange-500 border-x border-zinc-800/90 text-orange-300 font-medium flex items-center gap-1.5 shadow-sm">
+                                    <div className="px-3 py-1.5 rounded-t-md bg-surface-canvas border-t-2 border-t-orange-500 border-x border-zinc-800/90 text-orange-300 font-medium flex items-center gap-1.5 shadow-sm">
                                         <FileCode className="h-3.5 w-3.5 text-orange-400" />
                                         App.tsx
                                         <X className="h-3 w-3 text-zinc-500 hover:text-zinc-200 ml-1 cursor-pointer transition-colors" />
@@ -134,7 +134,7 @@ export function CtaAndFooterSection() {
                                         </div>
                                     </div>
 
-                                    <div className="flex-1 p-4 bg-[#0a0b10] overflow-x-auto text-[12px] leading-relaxed">
+                                    <div className="flex-1 p-4 bg-surface-canvas overflow-x-auto text-[12px] leading-relaxed">
                                         <div className="text-[11px] text-zinc-500 mb-3 flex items-center gap-1 select-none">
                                             <span>src</span> &gt; <span>App.tsx</span> &gt;{" "}
                                             <span className="text-orange-400">&lt;&gt; App()</span>

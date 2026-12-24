@@ -38,8 +38,8 @@ export function FaqSection() {
                             className={cn(
                                 "relative rounded-2xl border p-5 sm:p-6 transition-all duration-300 cursor-pointer select-none",
                                 isOpen
-                                    ? "border-orange-500/35 bg-[#0e0f17] shadow-[0_0_35px_rgba(249,115,22,0.1)]"
-                                    : "border-zinc-800/80 bg-[#090a0f]/90 hover:border-zinc-700/80 hover:bg-[#0c0d14]"
+                                    ? "border-orange-500/35 bg-surface-panel shadow-[0_0_35px_rgba(249,115,22,0.1)]"
+                                    : "border-zinc-800/80 bg-surface-canvas/90 hover:border-zinc-700/80 hover:bg-[#0c0d14]"
                             )}
                         >
                             <div className="flex items-center justify-between gap-4">

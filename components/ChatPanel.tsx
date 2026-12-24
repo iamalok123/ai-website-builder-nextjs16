@@ -558,7 +558,7 @@ export function ChatPanel({
         input.trim().length > 0 && !isGenerating && !isImproving && !isResearching && !noCredits;
 
     return (
-        <div className="flex h-full w-full shrink-0 flex-col border-b border-white/6 bg-[#0d0d0d] md:border-b-0">
+        <div className="flex h-full w-full shrink-0 flex-col border-b border-white/6 bg-surface-canvas md:border-b-0">
             {/* Header */}
             <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/6 px-3.5 sm:px-4">
                 <h2 className="font-semibold text-white tracking-tight truncate text-sm sm:text-[15px]">
@@ -781,7 +781,7 @@ export function ChatPanel({
             )}
 
             {/* Input */}
-            <div className="border-t border-white/6 p-3 sm:p-3.5 shrink-0 bg-[#0d0d0d]">
+            <div className="border-t border-white/6 p-3 sm:p-3.5 shrink-0 bg-surface-canvas">
 
                 {/* Target Element Selected Chip */}
                 {selectedTarget && (
@@ -1009,7 +1009,7 @@ export function ChatPanel({
                                         >
                                             <ChevronDown className="h-3 w-3" />
                                         </DropdownMenuTrigger>
-                                        <DropdownMenuContent align="start" side="top" className="w-56 bg-[#141417] border-white/10 text-white">
+                                        <DropdownMenuContent align="start" side="top" className="w-56 bg-surface-raised border-white/10 text-white">
                                             <DropdownMenuLabel className="text-[11px] text-white/50">
                                                 Tavily Web Research
                                             </DropdownMenuLabel>

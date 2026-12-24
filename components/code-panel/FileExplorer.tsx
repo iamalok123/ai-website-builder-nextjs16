@@ -223,7 +223,7 @@ export function FileExplorer({
     const fileTree = useMemo(() => buildFileTree(filteredFileList), [filteredFileList]);
 
     return (
-        <aside className="w-48 sm:w-56 lg:w-64 shrink-0 rounded-lg border border-border bg-[#111113] flex flex-col overflow-hidden">
+        <aside className="w-48 sm:w-56 lg:w-64 shrink-0 rounded-lg border border-border bg-surface-panel flex flex-col overflow-hidden">
             {/* Explorer Header */}
             <div className="h-10 shrink-0 px-3 border-b border-border/60 bg-muted/15 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">

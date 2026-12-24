@@ -148,7 +148,7 @@ export function CodeMirrorEditor({
     );
 
     return (
-        <CodeBlock className="flex-1 h-full rounded-lg border border-border bg-[#141416] dark:bg-[#141416] shadow-xs select-none">
+        <CodeBlock className="flex-1 h-full rounded-lg border border-border bg-surface-raised dark:bg-surface-raised shadow-xs select-none">
             {/* ── shadcn CodeBlock Header Bar ── */}
             <CodeBlockHeader className="h-10 px-3.5 py-0 border-b border-border/60 bg-muted/15 justify-between">
                 <CodeBlockTitle className="gap-2 font-sans text-xs sm:text-[13px] font-medium text-zinc-200">
@@ -195,7 +195,7 @@ export function CodeMirrorEditor({
             {/* ── CodeMirror 6 Matte Neutral Editor Container ── */}
             <div
                 ref={editorContainerRef}
-                className="flex-1 relative min-h-0 min-w-0 bg-[#141416] overflow-hidden select-text"
+                className="flex-1 relative min-h-0 min-w-0 bg-surface-raised overflow-hidden select-text"
             >
                 <CodeMirror
                     value={value}
@@ -217,7 +217,7 @@ export function CodeMirrorEditor({
                         processState.kind === "thinking" ||
                         processState.kind === "restoring" ||
                         processState.kind === "auditing") && (
-                        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#141416]/88 backdrop-blur-xs p-6 text-center animate-in fade-in duration-200">
+                        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-surface-raised/88 backdrop-blur-xs p-6 text-center animate-in fade-in duration-200">
                             <ZephyreProcessLoader
                                 kind={processState.kind}
                                 label={processState.ringLabel}
@@ -246,7 +246,7 @@ export function CodeMirrorEditor({
             </div>
 
             {/* ── shadcn CodeBlock Footer Status Bar ── */}
-            <CodeBlockFooter className="h-7 px-3.5 py-0 border-t border-border/60 bg-[#111113] text-[11px] font-mono text-muted-foreground">
+            <CodeBlockFooter className="h-7 px-3.5 py-0 border-t border-border/60 bg-surface-panel text-[11px] font-mono text-muted-foreground">
                 <div className="flex items-center gap-2.5 tabular-nums">
                     <span>
                         Ln {cursorPos.line}, Col {cursorPos.col}

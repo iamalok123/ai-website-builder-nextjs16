@@ -65,8 +65,8 @@ export function PricingSection() {
                             className={cn(
                                 "relative group flex flex-col justify-between rounded-3xl border p-6 sm:p-8 transition-all duration-300 overflow-visible backdrop-blur-2xl",
                                 plan.featured
-                                    ? "border-orange-500/40 bg-linear-to-b from-[#14151f]/95 via-[#0e0f17]/95 to-[#090a10]/95 shadow-[0_15px_50px_rgba(249,115,22,0.18)] hover:shadow-[0_25px_60px_rgba(249,115,22,0.28)] hover:border-orange-500/60 md:-translate-y-2 z-10"
-                                    : "border-white/10 bg-[#090a0f]/90 hover:border-zinc-700/90 hover:bg-[#0d0e16] hover:-translate-y-1.5 shadow-2xl hover:shadow-[0_20px_50px_rgba(0,0,0,0.8)]"
+                                    ? "border-orange-500/40 bg-linear-to-b from-surface-raised/95 via-surface-panel/95 to-surface-canvas/95 shadow-[0_15px_50px_rgba(249,115,22,0.18)] hover:shadow-[0_25px_60px_rgba(249,115,22,0.28)] hover:border-orange-500/60 md:-translate-y-2 z-10"
+                                    : "border-white/10 bg-surface-canvas/90 hover:border-zinc-700/90 hover:bg-surface-panel hover:-translate-y-1.5 shadow-2xl hover:shadow-[0_20px_50px_rgba(0,0,0,0.8)]"
                             )}
                         >
                             {plan.featured && (

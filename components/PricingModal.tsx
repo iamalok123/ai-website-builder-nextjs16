@@ -104,13 +104,13 @@ export function PricingModal({
                                     "relative flex flex-col rounded-2xl border p-5 transition-colors",
                                     plan.featured
                                         ? "border-orange-500/50 bg-orange-500/5 shadow-[0_0_30px_rgba(249,115,22,0.12)]"
-                                        : "border-white/12 bg-[#0a0a0d]"
+                                        : "border-white/12 bg-surface-canvas"
                                 )}
                             >
                                 {/* Most popular pill */}
                                 {plan.featured && (
                                     <div className="absolute -top-3 left-1/2 -translate-x-1/2">
-                                        <span className="rounded-full border border-orange-500/30 bg-[#0a0a0d] px-3 py-1 text-[11px] font-medium text-orange-400">
+                                        <span className="rounded-full border border-orange-500/30 bg-surface-canvas px-3 py-1 text-[11px] font-medium text-orange-400">
                                             Most popular
                                         </span>
                                     </div>

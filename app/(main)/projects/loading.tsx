@@ -31,7 +31,7 @@ export default function ProjectsLoading() {
                     {[1, 2, 3, 4, 5, 6].map((i) => (
                         <div
                             key={i}
-                            className="relative flex flex-col rounded-2xl border border-white/10 bg-[#08080c]/90 p-5 backdrop-blur-xl shadow-xl justify-between min-h-47.5 animate-pulse"
+                            className="relative flex flex-col rounded-2xl border border-white/10 bg-surface-canvas/90 p-5 backdrop-blur-xl shadow-xl justify-between min-h-47.5 animate-pulse"
                         >
                             <div className="mb-3 flex items-center justify-between gap-3">
                                 <div className="h-5 w-40 rounded-md bg-white/10" />
