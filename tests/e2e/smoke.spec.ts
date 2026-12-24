@@ -252,6 +252,27 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
             page.getByRole("button", { name: /Polish UI/i })
         ).toBeVisible();
 
+        // On a phone the preview toolbar must fit without buttons covering each other
+        const desktopSize = page.viewportSize()!;
+        await page.setViewportSize({ width: 360, height: 800 });
+        await expect(page.getByRole("button", { name: "Export ZIP" })).toBeInViewport({ ratio: 1 });
+        const overlaps = await page.evaluate(() => {
+            const bar = document.querySelector("[role=tablist]")!.parentElement!.parentElement!;
+            const boxes = [...bar.querySelectorAll<HTMLElement>("button, a")]
+                .filter((el) => el.offsetParent)
+                .map((el) => el.getBoundingClientRect())
+                .sort((a, b) => a.left - b.left);
+            return boxes.filter((box, i) => i > 0 && box.left < boxes[i - 1].right - 0.5).length;
+        });
+        expect(overlaps).toBe(0);
+        await page.setViewportSize(desktopSize);
+
+        // The workspace follows the same light/dark choice as the landing page
+        const html = page.locator("html");
+        const wasDark = /\bdark\b/.test((await html.getAttribute("class")) ?? "");
+        await page.getByRole("button", { name: /light and dark theme/i }).click();
+        await expect(html).toHaveClass(wasDark ? /\blight\b/ : /\bdark\b/);
+
         // Switch to Code tab and verify incrementally streamed component file and converged CodeMirror text
         await page.getByRole("tab", { name: /Code/i }).click();
         const timerFileBtn = page.getByText("TimerDisplay.jsx").first();
@@ -269,5 +290,7 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         // Verify /projects page renders cleanly while signed in
         await page.goto("/projects");
         await expect(page).toHaveURL(/\/projects/);
+        await expect(page.getByRole("heading", { name: /Your projects/i })).toBeVisible();
+        await expect(html).toHaveClass(wasDark ? /\blight\b/ : /\bdark\b/);
     });
 });
