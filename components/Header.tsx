@@ -8,6 +8,7 @@ import React, { useEffect, useState } from 'react'
 import { NAV_LINKS } from '@/lib/data'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
+import { NavigationMenu, NavigationMenuItem, NavigationMenuLink, NavigationMenuList } from './ui/navigation-menu'
 import { UserCreditBadge } from './UserCreditBadge'
 import { MobileHeaderMenu } from './MobileHeaderMenu'
 import { ThemeToggle } from './ThemeToggle'
@@ -75,30 +76,34 @@ const Header = () => {
                     />
                 </Link>
 
-                <ul className="hidden items-center gap-1 lg:flex">
-                    {NAV_LINKS.map(({ id, label }) => (
-                        <li key={id}>
-                            <Link
-                                href={`/#${id}`}
-                                aria-current={activeId === id ? 'true' : undefined}
-                                className="z-nav-link relative block rounded-md px-3 py-2 text-[15px] text-z-muted transition-colors hover:text-z-ink aria-[current=true]:text-z-ink"
-                            >
-                                {label}
-                            </Link>
-                        </li>
-                    ))}
-                </ul>
+                <NavigationMenu render={<div />} className="hidden lg:flex">
+                    <NavigationMenuList className="gap-1">
+                        {NAV_LINKS.map(({ id, label }) => (
+                            <NavigationMenuItem key={id}>
+                                <NavigationMenuLink
+                                    active={activeId === id}
+                                    render={<Link href={`/#${id}`} />}
+                                    className="z-nav-link relative px-3 py-2 text-[15px] text-muted-foreground hover:bg-transparent hover:text-foreground focus:bg-transparent data-active:text-foreground data-[active=true]:bg-transparent data-[active=true]:hover:bg-transparent"
+                                >
+                                    {label}
+                                </NavigationMenuLink>
+                            </NavigationMenuItem>
+                        ))}
+                    </NavigationMenuList>
+                </NavigationMenu>
 
                 <div className="flex items-center gap-2">
                     <ThemeToggle />
                     <div className="hidden items-center gap-2 lg:flex" suppressHydrationWarning>
                         <Show when="signed-in">
-                            <Link
-                                href="/projects"
-                                className="rounded-lg px-3 py-2 text-[15px] text-z-ink transition-colors hover:bg-z-sunken"
+                            <Button
+                                variant="ghost"
+                                nativeButton={false}
+                                render={<Link href="/projects" />}
+                                className="px-3 text-[15px] font-normal"
                             >
                                 Projects
-                            </Link>
+                            </Button>
                             <UserCreditBadge />
                             <UserButton />
                         </Show>

@@ -74,17 +74,17 @@ export const MobileHeaderMenu = ({ user: initialUser }: MobileHeaderMenuProps) =
 
     return (
         <div className="flex items-center lg:hidden">
-            <button
+            <Button
                 ref={triggerRef}
-                type="button"
+                variant="ghost"
+                size="icon-lg"
                 onClick={() => setIsOpen(!isOpen)}
                 aria-label={isOpen ? 'Close menu' : 'Open menu'}
                 aria-expanded={isOpen}
                 aria-controls="mobile-menu"
-                className="grid size-10 cursor-pointer place-items-center rounded-lg text-z-ink transition-colors hover:bg-z-sunken"
             >
                 {isOpen ? <X className="size-5" /> : <Menu className="size-5" />}
-            </button>
+            </Button>
 
             {isOpen && (
                 <>

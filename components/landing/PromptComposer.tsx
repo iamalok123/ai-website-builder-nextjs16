@@ -2,9 +2,22 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { ArrowUp, FileCode, Globe, Loader2, X } from "lucide-react";
+import { ArrowUp, FileCode, Globe, X } from "lucide-react";
 import { toast } from "sonner";
 import { AttachmentPlusMenu } from "@/components/AttachmentPlusMenu";
+import {
+    Attachment,
+    AttachmentAction,
+    AttachmentActions,
+    AttachmentContent,
+    AttachmentDescription,
+    AttachmentGroup,
+    AttachmentMedia,
+    AttachmentTitle,
+} from "@/components/ui/attachment";
+import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
+import { Toggle } from "@/components/ui/toggle";
 import { PLACEHOLDERS } from "@/lib/data";
 import {
     formatFileSize,
@@ -107,7 +120,7 @@ export function PromptComposer({ full = false, className }: PromptComposerProps)
             />
 
             {files.length > 0 && (
-                <ul className="flex flex-wrap gap-2 px-1 pt-2">
+                <AttachmentGroup className="gap-2 px-1 pt-2">
                     {files.map((file, index) => {
                         const isImage =
                             file.type.startsWith("image/") ||
@@ -115,34 +128,35 @@ export function PromptComposer({ full = false, className }: PromptComposerProps)
                         const thumbnail =
                             file.url || (file.base64 ? `data:${file.type};base64,${file.base64}` : null);
                         return (
-                            <li
-                                key={`${file.name}-${index}`}
-                                className="flex items-center gap-2 rounded-lg bg-z-sunken p-1.5 text-sm text-z-ink"
-                            >
-                                {isImage && thumbnail ? (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img src={thumbnail} alt="" className="size-7 rounded object-cover" />
-                                ) : (
-                                    <FileCode className="ml-1 size-4 shrink-0 text-z-accent-text" />
-                                )}
-                                <span className="max-w-32 truncate">{file.name}</span>
-                                <span className="text-xs text-z-muted">{formatFileSize(file.size)}</span>
-                                <button
-                                    type="button"
-                                    onClick={() =>
-                                        updateLandingPrompt((prev) => ({
-                                            files: prev.files.filter((_, i) => i !== index),
-                                        }))
-                                    }
-                                    aria-label={`Remove ${file.name}`}
-                                    className="grid size-7 cursor-pointer place-items-center rounded text-z-muted hover:bg-z-line hover:text-z-ink"
-                                >
-                                    <X className="size-3.5" />
-                                </button>
-                            </li>
+                            <Attachment key={`${file.name}-${index}`} size="sm" className="max-w-60">
+                                <AttachmentMedia variant={isImage && thumbnail ? "image" : "icon"}>
+                                    {isImage && thumbnail ? (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img src={thumbnail} alt="" />
+                                    ) : (
+                                        <FileCode />
+                                    )}
+                                </AttachmentMedia>
+                                <AttachmentContent>
+                                    <AttachmentTitle title={file.name}>{file.name}</AttachmentTitle>
+                                    <AttachmentDescription>{formatFileSize(file.size)}</AttachmentDescription>
+                                </AttachmentContent>
+                                <AttachmentActions>
+                                    <AttachmentAction
+                                        aria-label={`Remove ${file.name}`}
+                                        onClick={() =>
+                                            updateLandingPrompt((prev) => ({
+                                                files: prev.files.filter((_, i) => i !== index),
+                                            }))
+                                        }
+                                    >
+                                        <X />
+                                    </AttachmentAction>
+                                </AttachmentActions>
+                            </Attachment>
                         );
                     })}
-                </ul>
+                </AttachmentGroup>
             )}
 
             <div className="flex items-center gap-2 pt-2">
@@ -153,33 +167,34 @@ export function PromptComposer({ full = false, className }: PromptComposerProps)
                             disabled={isAttaching}
                             isUploading={isAttaching}
                             direction="down"
-                            buttonClassName="size-10 dark:border-z-line dark:bg-z-sunken dark:hover:bg-z-line"
+                            className="size-10 rounded-lg shadow-none"
                         />
-                        <button
-                            type="button"
-                            onClick={() => updateLandingPrompt({ webSearch: !webSearch })}
-                            aria-pressed={webSearch}
-                            title="Look up current facts with Google Search before building"
-                            className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-z-line px-3 text-sm text-z-muted transition-colors hover:text-z-ink aria-pressed:border-z-accent aria-pressed:bg-z-accent/15 aria-pressed:text-z-accent-text"
+                        <Toggle
+                            variant="outline"
+                            size="lg"
+                            pressed={webSearch}
+                            onPressedChange={(on) => updateLandingPrompt({ webSearch: on })}
+                            title="Look up current facts before building"
+                            className="gap-1.5 rounded-lg px-3 font-normal text-muted-foreground shadow-none hover:bg-transparent aria-pressed:border-z-accent aria-pressed:bg-z-accent/15 aria-pressed:text-z-accent-text"
                         >
-                            <Globe className="size-4" />
+                            <Globe />
                             Search
-                        </button>
+                        </Toggle>
                     </>
                 )}
-                <button
-                    type="button"
+                <Button
+                    size="lg"
                     onClick={submit}
                     aria-busy={waiting}
-                    className="group ml-auto inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-z-accent pr-3 pl-4 text-[15px] font-medium text-z-accent-ink transition-colors hover:bg-z-accent-hover"
+                    className="group ml-auto gap-2 rounded-lg bg-z-accent pr-3 pl-4 text-[15px] text-z-accent-ink hover:bg-z-accent-hover"
                 >
                     Generate
                     {waiting ? (
-                        <Loader2 className="size-4 animate-spin" />
+                        <Spinner aria-hidden />
                     ) : (
-                        <ArrowUp className="size-4 transition-transform duration-300 ease-out-expo group-hover:-translate-y-0.5" />
+                        <ArrowUp className="transition-transform duration-300 ease-out-expo group-hover:-translate-y-0.5" />
                     )}
-                </button>
+                </Button>
             </div>
         </div>
     );

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Zap } from 'lucide-react';
 import { PricingModal } from './PricingModal';
+import { Skeleton } from './ui/skeleton';
 import { PLANS } from '@/lib/constants';
 import { Plan } from '@/types/plans';
 import { getUserCreditInfo, type UserCreditInfo } from '@/actions/user';
@@ -41,10 +42,7 @@ export function UserCreditBadge() {
 
     if (loading) {
         return (
-            <span
-                aria-hidden="true"
-                className="inline-flex h-8 w-28 items-center rounded-lg bg-z-sunken px-3.5 animate-pulse"
-            />
+            <Skeleton aria-hidden="true" className="h-9 w-28 rounded-lg" />
         );
     }
 

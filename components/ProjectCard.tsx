@@ -3,8 +3,10 @@
 import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { formatDistanceToNow } from "date-fns";
-import { Trash2, ArrowUpRight, Loader2 } from "lucide-react";
+import { Trash2, ArrowUpRight } from "lucide-react";
 import { ProjectSummary } from "@/actions/projects";
+import { Card, CardAction, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Spinner } from "@/components/ui/spinner";
 import { DeleteProjectModal } from "@/components/DeleteProjectModal";
 import { ProjectsEmptyState } from "@/components/ProjectsEmptyState";
 
@@ -47,57 +49,60 @@ export function ProjectCard({ projects }: ProjectCardProps) {
                     const isNavigating = navigatingId === project.id;
 
                     return (
-                        <li
-                            key={project.id}
-                            aria-busy={isNavigating}
-                            className="group relative flex min-h-46 flex-col rounded-2xl border border-z-line bg-z-surface p-5 transition-colors duration-200 focus-within:border-z-ink/50 hover:border-z-ink/50 aria-busy:border-z-accent"
-                        >
-                            <div className="flex items-start justify-between gap-3">
-                                <h3 className="min-w-0 font-display text-xl leading-snug font-medium tracking-[-0.01em]">
-                                    {/* The link covers the whole card. Default prefetch loads only the workspace
-                                        shell; a full prefetch would read every listed project from the database. */}
-                                    <Link
-                                        href={`/workspace?id=${project.id}`}
-                                        onClick={(event) => {
-                                            if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-                                            setNavigatingId(project.id);
-                                        }}
-                                        className="line-clamp-1 after:absolute after:inset-0 after:rounded-2xl"
-                                    >
-                                        {project.title ?? "Untitled project"}
-                                    </Link>
-                                </h3>
-                                <DeleteProjectModal
-                                    project={project}
-                                    onDeleted={handleDeleted}
-                                    title={`Delete ${project.title ?? "project"}`}
-                                    className="relative z-10 -mt-1.5 -mr-1.5 size-9 shrink-0"
-                                >
-                                    <Trash2 className="size-4" />
-                                </DeleteProjectModal>
-                            </div>
-
-                            {project.firstPrompt && (
-                                <p className="mt-2 line-clamp-2 text-[15px] leading-relaxed text-z-muted">
-                                    {project.firstPrompt}
-                                </p>
-                            )}
-
-                            <p className="mt-auto flex items-center gap-2 pt-5 text-sm text-z-muted">
-                                <span suppressHydrationWarning>
-                                    {project.updatedAt &&
-                                        formatDistanceToNow(new Date(project.updatedAt), { addSuffix: true })}
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span>
-                                    {messages} message{messages !== 1 ? "s" : ""}
-                                </span>
-                                {isNavigating ? (
-                                    <Loader2 className="ml-auto size-4 animate-spin text-z-accent-text" />
-                                ) : (
-                                    <ArrowUpRight className="ml-auto size-4 transition-transform duration-300 ease-out-expo group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-z-ink" />
-                                )}
-                            </p>
+                        <li key={project.id} aria-busy={isNavigating} className="min-w-0">
+                            <Card
+                                size="sm"
+                                data-busy={isNavigating || undefined}
+                                className="group relative h-full min-h-46 [--card-spacing:--spacing(5)] rounded-2xl shadow-none transition-shadow duration-200 focus-within:ring-foreground/50 hover:ring-foreground/50 data-busy:ring-z-accent"
+                            >
+                                <CardHeader className="gap-2">
+                                    <CardTitle className="min-w-0 font-display text-xl! leading-snug tracking-[-0.01em]">
+                                        <h3>
+                                            {/* The link covers the whole card. Default prefetch loads only the workspace
+                                                shell; a full prefetch would read every listed project from the database. */}
+                                            <Link
+                                                href={`/workspace?id=${project.id}`}
+                                                onClick={(event) => {
+                                                    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+                                                    setNavigatingId(project.id);
+                                                }}
+                                                className="line-clamp-1 after:absolute after:inset-0 after:rounded-2xl"
+                                            >
+                                                {project.title ?? "Untitled project"}
+                                            </Link>
+                                        </h3>
+                                    </CardTitle>
+                                    <CardAction className="relative z-10 row-span-1 -mt-1.5 -mr-1.5">
+                                        <DeleteProjectModal
+                                            project={project}
+                                            onDeleted={handleDeleted}
+                                            title={`Delete ${project.title ?? "project"}`}
+                                        >
+                                            <Trash2 />
+                                        </DeleteProjectModal>
+                                    </CardAction>
+                                    {project.firstPrompt ? (
+                                        <CardDescription className="col-span-full line-clamp-2 text-[15px] leading-relaxed">
+                                            {project.firstPrompt}
+                                        </CardDescription>
+                                    ) : null}
+                                </CardHeader>
+                                <CardFooter className="mt-auto gap-2 text-sm text-muted-foreground">
+                                    <span suppressHydrationWarning>
+                                        {project.updatedAt &&
+                                            formatDistanceToNow(new Date(project.updatedAt), { addSuffix: true })}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>
+                                        {messages} message{messages !== 1 ? "s" : ""}
+                                    </span>
+                                    {isNavigating ? (
+                                        <Spinner className="ml-auto" />
+                                    ) : (
+                                        <ArrowUpRight className="ml-auto size-4 transition-transform duration-300 ease-out-expo group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground" />
+                                    )}
+                                </CardFooter>
+                            </Card>
                         </li>
                     );
                 })}
