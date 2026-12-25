@@ -64,7 +64,7 @@ A full-stack, enterprise-grade AI Web Application & Component Builder powered by
 - **Bi-Directional Code Synchronization:** Automatic 300ms debounced sync from the editor to the active cloud sandbox, with 3000ms debounced persistence to PostgreSQL.
 
 ### 🔐 Authentication & Atomic Credit Economy
-- **Sign-in:** Google, or name, email and password, through Better Auth with sessions in Postgres. One email address is one account whichever way it is used (`lib/auth/shared-account.ts`). With Gmail set up, new addresses are confirmed by email and passwords can be reset by email. Without it, Google does both. The build stops when Google sign-in isn't set up.
+- **Sign-in:** Google, or name, email and password, through Better Auth with sessions in Postgres. One email address is one account whichever way it is used (`lib/auth/shared-account.ts`). The site sends no email: someone who forgot a password continues with the Google account that has the same address and chooses a new one. The build stops when Google sign-in isn't set up.
 - **Credits:** A new site costs 10, a polish 5, a change 4 and an error fix 2. Credits are reserved when a run starts, kept when it saves, and returned when it fails or is stopped. Every movement is a row in an append-only history.
 - **Plans:** Free (100 credits a month), Standard (500) and Pro (1,500). `lib/plans/entitlements.ts` is the one place that says what each plan includes. The server enforces it and the pricing page reads from it.
 - **Payments:** Stripe Checkout and customer portal, in test mode only. Credit packs never expire.
@@ -166,7 +166,6 @@ ai_website_builder_nextjs_16/
 │   ├── auth/                        # Sign-in: methods, sessions, return addresses
 │   ├── billing/                     # Stripe: checkout, webhooks, refunds, daily check
 │   ├── credits/                     # Balances, reservations, grants, AI usage records
-│   ├── email/                       # Templates and Gmail API sending
 │   ├── plans/                       # Prices, what each plan includes, server-side gates
 │   ├── deep-research.ts             # Deep Research prompt/multimodal/steps/citations helpers
 │   ├── e2b-client.ts                # E2B microVM lifecycle, prewarm, pruning & sync engine
@@ -202,7 +201,7 @@ ai_website_builder_nextjs_16/
 
 ## ⚙️ Environment Configuration
 
-Copy `.env.example` to `.env` and fill in the values. The **Required** part is needed to run the app. Email messages and Stripe payments turn on once their keys are filled in.
+Copy `.env.example` to `.env` and fill in the values. The **Required** part is needed to run the app. Stripe payments turn on once their keys are filled in.
 
 ---
 

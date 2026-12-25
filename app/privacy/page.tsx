@@ -13,7 +13,6 @@ const SERVICES: Array<{ name: string; use: string }> = [
     { name: "Supabase", use: "Stores accounts, projects and uploaded images" },
     { name: "Render", use: "Hosts this website" },
     { name: "Google", use: "Confirms who you are when you choose to continue with it" },
-    { name: "Gmail", use: "Sends confirmation and password emails, when email messages are switched on" },
     { name: "Stripe", use: "Handles payments and card details" },
     { name: "Arcjet", use: "Checks requests, including your IP address, for bots and abuse" },
     { name: "Inngest", use: "Runs background tasks and records how long builds take" },

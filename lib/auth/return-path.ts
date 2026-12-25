@@ -7,7 +7,7 @@ export function safeReturnPath(value: unknown, fallback = "/"): string {
         const url = new URL(value, base);
         if (url.origin !== base || url.pathname.startsWith("//")) return fallback;
         // Auth pages and endpoints would loop.
-        if (/^\/(api|sign-in|sign-up|forgot-password|reset-password)(\/|$)/.test(url.pathname)) return fallback;
+        if (/^\/(api|sign-in|sign-up|forgot-password)(\/|$)/.test(url.pathname)) return fallback;
         return `${url.pathname}${url.search}${url.hash}`;
     } catch {
         return fallback;

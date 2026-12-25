@@ -56,8 +56,18 @@ export function browser(address = `${network}.${++ip}`) {
 }
 
 /** Runs the whole Google redirect, with Google's token answer replaced. */
-export async function google(b: ReturnType<typeof browser>, claims: { sub: string; email: string; email_verified: boolean }) {
-    const start = await (await b.go("/sign-in/social", { provider: "google", callbackURL: `${ORIGIN}/projects` })).json();
+export async function google(
+    b: ReturnType<typeof browser>,
+    claims: { sub: string; email: string; email_verified: boolean },
+    forgotPassword = false
+) {
+    const start = await (await b.go("/sign-in/social", {
+        provider: "google",
+        // The same request as components/auth/AuthForm.tsx sends.
+        callbackURL: `${ORIGIN}${forgotPassword ? "/password" : "/projects"}`,
+        errorCallbackURL: `${ORIGIN}${forgotPassword ? "/forgot-password" : "/sign-in"}`,
+        requestSignUp: !forgotPassword,
+    })).json();
     const state = new URL(start.url).searchParams.get("state");
     const part = (v: object) => Buffer.from(JSON.stringify(v)).toString("base64url");
     const now = Math.floor(Date.now() / 1000);

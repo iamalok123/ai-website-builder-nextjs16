@@ -8,12 +8,6 @@ export const AUTH_METHODS: readonly AuthMethod[] = (process.env.NEXT_PUBLIC_AUTH
     .split(",")
     .filter((m): m is AuthMethod => m === "google" || m === "email");
 
-/**
- * True when this build can send email. New addresses are then confirmed with a link, and a
- * forgotten password is reset by email. Without it, Google does both.
- */
-export const SENDS_EMAIL = process.env.NEXT_PUBLIC_AUTH_EMAIL === "1";
-
 type Env = Record<string, string | undefined>;
 
 export function appUrlFrom(env: Env): string | undefined {
@@ -24,23 +18,6 @@ export function appUrlFrom(env: Env): string | undefined {
         return `http://localhost:${env.PORT}`;
     }
     return url;
-}
-
-export function isEmailConfigured(env: Env): boolean {
-    // Messages written to a file or a log are for local work, never for the live site.
-    if (env.EMAIL_PROVIDER === "console") return !env.RENDER;
-    return Boolean(
-        env.EMAIL_PROVIDER === "gmail" &&
-            env.GMAIL_SENDER &&
-            env.GMAIL_CLIENT_ID &&
-            env.GMAIL_CLIENT_SECRET &&
-            env.GMAIL_REFRESH_TOKEN
-    );
-}
-
-/** An address nobody was asked to confirm must not lock its owner out of credits or payments. */
-export function isEmailAccepted(emailVerified: boolean, env: Env = process.env): boolean {
-    return emailVerified || !isEmailConfigured(env);
 }
 
 export function resolveAuthMethods(env: Env): AuthMethod[] {

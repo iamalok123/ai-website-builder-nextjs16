@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { isEmailAccepted } from "@/lib/auth/mode";
 import { getViewer, unauthorized } from "@/lib/auth/viewer";
 import { startCheckout } from "@/lib/billing/checkout";
 import { BILLING_LIMIT, billingError, isSameOrigin } from "@/lib/billing/http";
@@ -16,9 +15,6 @@ export async function POST(req: Request) {
     if (!isSameOrigin(req)) return Response.json({ message: "Request blocked." }, { status: 403 });
     const viewer = await getViewer();
     if (!viewer) return unauthorized();
-    if (!isEmailAccepted(viewer.emailVerified)) {
-        return Response.json({ message: "Confirm your email address first." }, { status: 403 });
-    }
     if (!allowRequest(`billing:${viewer.userId}`, BILLING_LIMIT)) {
         return Response.json({ message: "Too many tries. Please wait a few minutes." }, { status: 429 });
     }

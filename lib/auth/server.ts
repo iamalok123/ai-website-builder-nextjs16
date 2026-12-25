@@ -3,14 +3,12 @@ import { betterAuth } from "better-auth";
 import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { nextCookies } from "better-auth/next-js";
 import { db } from "@/lib/prisma";
-import { sendEmail } from "@/lib/email";
-import { appUrlFrom, isEmailConfigured } from "@/lib/auth/mode";
+import { appUrlFrom } from "@/lib/auth/mode";
 import { PASSWORD_MAX, PASSWORD_MIN, secureBeforeLinking, sharedAccount } from "@/lib/auth/shared-account";
 import { CREDIT_SCALE } from "@/lib/credits/account";
 
 const env = process.env;
 const appUrl = appUrlFrom(env);
-const sendsEmail = isEmailConfigured(env);
 const signInUrl = `${appUrl}/sign-in`;
 
 export const auth = betterAuth({
@@ -69,32 +67,9 @@ export const auth = betterAuth({
 
     emailAndPassword: {
         enabled: true,
-        requireEmailVerification: sendsEmail,
         minPasswordLength: PASSWORD_MIN,
         maxPasswordLength: PASSWORD_MAX,
-        revokeSessionsOnPasswordReset: true,
-        sendResetPassword: sendsEmail
-            ? async ({ user, url }) => {
-                  void sendEmail({ kind: "reset-password", to: user.email, url });
-              }
-            : undefined,
-        // Opening the emailed link proves the person owns the address.
-        onPasswordReset: async ({ user }) => {
-            await db.user.update({ where: { id: user.id }, data: { emailVerified: true }, select: { id: true } });
-        },
-        onExistingUserSignUp: async ({ user }) => {
-            void sendEmail({ kind: "already-registered", to: user.email, url: signInUrl });
-        },
-    },
-    emailVerification: {
-        sendOnSignUp: sendsEmail,
-        sendOnSignIn: sendsEmail,
-        autoSignInAfterVerification: true,
-        sendVerificationEmail: sendsEmail
-            ? async ({ user, url }) => {
-                  void sendEmail({ kind: "verify-email", to: user.email, url });
-              }
-            : undefined,
+        // The site sends no email. A forgotten password is replaced after confirming with Google.
     },
     socialProviders: {
         ...(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -103,6 +78,9 @@ export const auth = betterAuth({
                       clientId: env.GOOGLE_CLIENT_ID,
                       clientSecret: env.GOOGLE_CLIENT_SECRET,
                       prompt: "select_account" as const,
+                      // Only a sign-in that asks for it may open a new account. Someone who forgot their
+                      // password and picks the wrong Google account must not end up in an empty one.
+                      disableImplicitSignUp: true,
                   },
               }
             : {}),
@@ -111,8 +89,7 @@ export const auth = betterAuth({
         account: { create: { before: secureBeforeLinking } },
         user: {
             create: {
-                // New accounts start at 0. The first monthly refill gives them their Free
-                // credits, once the email is accepted.
+                // New accounts start at 0. The first monthly refill gives them their Free credits.
                 before: async (user) => ({
                     data: { ...user, image: user.image ?? "", credits: 0, creditScale: CREDIT_SCALE, plan: "free" },
                 }),

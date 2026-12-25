@@ -37,8 +37,6 @@ const authEnv = {
     BETTER_AUTH_URL: baseURL,
     GOOGLE_CLIENT_ID: "e2e",
     GOOGLE_CLIENT_SECRET: "e2e",
-    // The way the site runs until Gmail is set up.
-    EMAIL_PROVIDER: "",
 };
 
 export default defineConfig({

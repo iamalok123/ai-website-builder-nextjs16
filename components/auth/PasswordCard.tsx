@@ -25,7 +25,10 @@ export function PasswordCard({ email, hasPassword, needsCurrent }: { email: stri
                 method: "POST",
                 body: { newPassword: next, ...(needsCurrent ? { currentPassword: current } : {}) },
             });
-            if (result.error) setError(errorText(result.error));
+            // No current password was asked for, so what ran out is the ten minutes after Google.
+            if (!needsCurrent && (result.error as { code?: string } | null)?.code === "INVALID_PASSWORD") {
+                setError("It's been a while since you confirmed with Google. Please confirm once more below, then choose the password.");
+            } else if (result.error) setError(errorText(result.error));
             else setSaved(true);
         } catch {
             setError("Couldn't connect. Check your internet and try again.");
@@ -86,6 +89,12 @@ export function PasswordCard({ email, hasPassword, needsCurrent }: { email: stri
                     Save password
                 </Button>
             </form>
+            <p className="mt-5 text-center text-[15px] text-z-muted">
+                {needsCurrent ? "Don't remember it? " : "Not the account you wanted? "}
+                <Link href="/forgot-password" className="font-medium text-z-ink underline underline-offset-4 hover:text-z-accent-text">
+                    {needsCurrent ? "Confirm with Google instead" : "Choose a Google account again"}
+                </Link>
+            </p>
         </AuthFrame>
     );
 }

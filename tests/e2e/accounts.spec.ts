@@ -47,6 +47,7 @@ test("an email that is taken, a forgotten password and a changed one", async ({ 
     await page.getByLabel("Open account menu").first().click();
     await page.getByRole("menuitem", { name: "Password" }).click();
     await expect(page.getByRole("heading", { name: "Change your password" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Confirm with Google instead" })).toHaveAttribute("href", "/forgot-password");
     await page.getByLabel("Current password").fill("not the right one");
     await page.getByLabel("New password").fill("a different password");
     await page.getByRole("button", { name: "Save password" }).click();
@@ -68,6 +69,20 @@ test("an email that is taken, a forgotten password and a changed one", async ({ 
     await page.getByRole("button", { name: "Forgot password?" }).click();
     await expect(page.getByText(/Use the Google account with the same email/)).toBeVisible();
     await expect(page.getByLabel("Email")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Create one for free" })).toHaveAttribute("href", "https://accounts.google.com/signup");
+    // It asks Google to confirm the person, and never to open a new account.
+    const [asked] = await Promise.all([
+        page.waitForRequest((request) => request.url().endsWith("/api/auth/sign-in/social")),
+        page.route("https://accounts.google.com/**", (route) => route.fulfill({ body: "Google" })),
+        main.getByRole("button", { name: "Continue with Google" }).click(),
+    ]);
+    expect(asked.postDataJSON()).toMatchObject({ requestSignUp: false, callbackURL: expect.stringMatching(/\/password$/) });
+    await page.waitForURL(/accounts\.google\.com/);
+    for (const [code, text] of [["signup_disabled", /No Zephyre account uses that Google account/], ["access_denied", /Sign-in was cancelled/]] as const) {
+        await page.goto(`/forgot-password?error=${code}`);
+        await expect(page.getByRole("heading", { name: "Reset your password" })).toBeVisible();
+        await expect(page.getByText(text)).toBeVisible();
+    }
     await page.getByRole("button", { name: "Back to log in" }).click();
 
     await page.getByRole("button", { name: "Create an account" }).click();

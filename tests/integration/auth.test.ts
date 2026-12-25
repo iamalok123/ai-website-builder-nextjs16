@@ -1,92 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/prisma";
 import { browser, google, loadAuth, newEmail, ORIGIN, password } from "./auth-browser";
 
-const inbox = path.join(mkdtempSync(path.join(tmpdir(), "mail-")), "inbox.jsonl");
-
-beforeAll(() => loadAuth({ EMAIL_PROVIDER: "console", EMAIL_CONSOLE_FILE: inbox }));
+beforeAll(() => loadAuth({}));
 afterEach(() => vi.restoreAllMocks());
 
-async function mail(to: string, kind: string): Promise<{ url: string }> {
-    for (let i = 0; i < 40; i++) {
-        const all = existsSync(inbox) ? readFileSync(inbox, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
-        const found = all.findLast((m: { to: string; kind: string }) => m.to === to && m.kind === kind);
-        if (found) return found;
-        await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error(`No ${kind} email`);
-}
-
 describe("email and password", () => {
-    it("needs a confirmed email, starts at zero, and cannot set its own plan or credits", async () => {
-        const b = browser();
+    it("does not reveal at log in whether an email is registered", async () => {
         const email = newEmail();
-        const up = await b.go("/sign-up/email", { name: "A", email, password, credits: 99999, plan: "pro" });
-        expect(up.status === 200 || up.status === 400).toBe(true);
-        if (up.status === 400) await b.go("/sign-up/email", { name: "A", email, password });
-        expect(await b.user()).toBeNull();
-        expect(await db.user.findUniqueOrThrow({ where: { email } })).toMatchObject({ credits: 0, plan: "free", emailVerified: false, creditScale: 10 });
-
-        expect((await b.go("/sign-in/email", { email, password })).status).toBe(403);
-        await b.go((await mail(email, "verify-email")).url);
-        expect((await b.user())?.email).toBe(email);
-
-        const { settleAccountRow } = await import("@/lib/credits/account");
-        const row = await db.user.findUniqueOrThrow({ where: { email } });
-        expect((await settleAccountRow(row))?.credits).toBe(100);
-    });
-
-    it("never activates a stranger's password when the owner opens the link", async () => {
-        const email = newEmail();
-        await browser().go("/sign-up/email", { name: "Stranger", email, password: "chosen by a stranger" });
-        const owner = browser();
-        // The owner tries to register as well, which must not make the stranger's password look like theirs.
-        await owner.go("/sign-up/email", { name: "Owner", email, password });
-        await owner.go((await mail(email, "verify-email")).url);
-        expect((await owner.user())?.email).toBe(email);
-        expect((await browser().go("/sign-in/email", { email, password: "chosen by a stranger" })).status).toBe(401);
-    });
-
-    it("keeps the password of someone who opens the link where they signed up", async () => {
-        const email = newEmail();
-        const b = browser();
-        await b.go("/sign-up/email", { name: "A", email, password });
-        await b.go((await mail(email, "verify-email")).url);
-        expect((await browser().go("/sign-in/email", { email, password })).status).toBe(200);
-    });
-
-    it("does not reveal whether an email is registered", async () => {
-        const email = newEmail();
-        const [first, second] = [browser(), browser()];
-        const a = await first.go("/sign-up/email", { name: "A", email, password });
-        const b = await second.go("/sign-up/email", { name: "B", email, password: "another password" });
-        expect([a.status, b.status]).toEqual([200, 200]);
-        expect(await db.user.count({ where: { email } })).toBe(1);
+        await browser().go("/sign-up/email", { name: "A", email, password });
         const wrong = await browser().go("/sign-in/email", { email: newEmail(), password });
         const bad = await browser().go("/sign-in/email", { email, password: "wrong password" });
-        expect(wrong.status).toBe(bad.status);
+        expect([wrong.status, bad.status]).toEqual([401, 401]);
         expect(await wrong.text()).toBe(await bad.text());
-    });
-
-    it("resets a password once and ends every other session", async () => {
-        const email = newEmail();
-        const old = browser();
-        await old.go("/sign-up/email", { name: "A", email, password });
-        await old.go((await mail(email, "verify-email")).url);
-        const b = browser();
-        await b.go("/request-password-reset", { email, redirectTo: `${ORIGIN}/reset-password` });
-        const landing = (await b.go((await mail(email, "reset-password")).url)).headers.get("location")!;
-        const token = new URL(landing, ORIGIN).searchParams.get("token");
-        expect((await b.go("/reset-password", { newPassword: "a brand new password", token })).status).toBe(200);
-        expect((await b.go("/reset-password", { newPassword: "again another one", token })).status).toBe(400);
-        const user = await db.user.findUniqueOrThrow({ where: { email } });
-        expect(await db.authSession.count({ where: { userId: user.id } })).toBe(0);
-        expect((await browser().go("/sign-in/email", { email, password })).status).toBe(401);
-        expect((await browser().go("/sign-in/email", { email, password: "a brand new password" })).status).toBe(200);
     });
 
     it("slows down password guessing", async () => {

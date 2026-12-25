@@ -1,7 +1,6 @@
 import "server-only";
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint, createAuthMiddleware, sensitiveSessionMiddleware } from "better-auth/api";
-import { verifyJWT } from "better-auth/crypto";
 import { z } from "zod";
 
 /**
@@ -79,29 +78,12 @@ async function passwordState(ctx: GenericEndpointContext, userId: string) {
 export const sharedAccount = {
     id: "shared-account",
     hooks: {
-        before: [
-            {
-                // Someone else may have signed up with this address, hoping its owner clicks the link.
-                matcher: (ctx) => ctx.path === "/verify-email",
-                handler: createAuthMiddleware(async (ctx) => {
-                    const token: unknown = ctx.query?.token;
-                    if (typeof token !== "string") return;
-                    const claims = await verifyJWT<{ email?: string; updateTo?: string }>(token, ctx.context.secret);
-                    if (!claims?.email || claims.updateTo) return;
-                    const found = await ctx.context.internalAdapter.findUserByEmail(claims.email);
-                    if (found) await dropForeignPassword(ctx, found.user);
-                }),
-            },
-        ],
         after: [
             {
                 matcher: (ctx) => ctx.path === "/sign-in/email" || ctx.path === "/sign-up/email",
                 handler: createAuthMiddleware(async (ctx) => {
-                    // While the email is unconfirmed there is no session yet, only the new user in the answer.
-                    // For an address that is taken, the library answers with a made-up id, which matches nobody.
-                    const answer = ctx.context.returned as { user?: { id?: unknown } } | undefined;
-                    const id = ctx.context.newSession?.user.id ?? (ctx.path === "/sign-up/email" ? answer?.user?.id : undefined);
-                    if (typeof id === "string" && id) await rememberAccount(ctx, id);
+                    const id = ctx.context.newSession?.user.id;
+                    if (id) await rememberAccount(ctx, id);
                 }),
             },
             {

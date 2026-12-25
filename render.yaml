@@ -21,22 +21,12 @@ services:
         sync: false
       - key: DIRECT_URL
         sync: false
-      # Sign-in. BETTER_AUTH_SECRET and the Google keys are required; Gmail and Stripe are optional.
+      # Sign-in. BETTER_AUTH_SECRET and the Google keys are required; Stripe is optional.
       - key: BETTER_AUTH_SECRET
         sync: false
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET
-        sync: false
-      - key: EMAIL_PROVIDER
-        sync: false
-      - key: GMAIL_SENDER
-        sync: false
-      - key: GMAIL_CLIENT_ID
-        sync: false
-      - key: GMAIL_CLIENT_SECRET
-        sync: false
-      - key: GMAIL_REFRESH_TOKEN
         sync: false
       - key: STRIPE_SECRET_KEY
         sync: false

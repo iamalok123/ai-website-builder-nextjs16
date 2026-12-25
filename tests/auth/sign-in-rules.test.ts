@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appUrlFrom, isEmailAccepted, isEmailConfigured, missingAuthSettings, resolveAuthMethods } from "@/lib/auth/mode";
+import { appUrlFrom, missingAuthSettings, resolveAuthMethods } from "@/lib/auth/mode";
 import { safeReturnPath } from "@/lib/auth/return-path";
 
 describe("where people go after signing in", () => {
@@ -43,20 +43,7 @@ describe("which sign-in methods a build offers", () => {
         for (const key of Object.keys(ready)) expect(missingAuthSettings({ ...ready, [key]: "" })).toHaveLength(1);
     });
 
-    it("always offers email, and knows when messages can be sent", () => {
-        const gmail = {
-            EMAIL_PROVIDER: "gmail",
-            GMAIL_SENDER: "a@example.test",
-            GMAIL_CLIENT_ID: "a",
-            GMAIL_CLIENT_SECRET: "b",
-            GMAIL_REFRESH_TOKEN: "c",
-        };
+    it("always offers Google and email", () => {
         expect(resolveAuthMethods(ready)).toEqual(["google", "email"]);
-        expect(isEmailConfigured({ ...ready, ...gmail })).toBe(true);
-        expect(isEmailConfigured({ ...ready, ...gmail, GMAIL_REFRESH_TOKEN: "" })).toBe(false);
-        // An unconfirmed address counts only while nobody can be asked to confirm it.
-        expect(isEmailAccepted(false, { ...ready, ...gmail })).toBe(false);
-        expect(isEmailAccepted(true, { ...ready, ...gmail })).toBe(true);
-        expect(isEmailAccepted(false, ready)).toBe(true);
     });
 });

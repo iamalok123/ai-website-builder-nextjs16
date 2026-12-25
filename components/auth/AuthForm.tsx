@@ -1,22 +1,19 @@
 "use client";
 
 import { useId, useState, type FormEvent, type ReactNode } from "react";
-import { MailIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth/client";
-import { AUTH_METHODS, SENDS_EMAIL } from "@/lib/auth/mode";
+import { AUTH_METHODS } from "@/lib/auth/mode";
 import { cn } from "@/lib/utils";
 
-export type AuthView = "sign-in" | "sign-up" | "forgot" | "check-email" | "reset-sent";
+export type AuthView = "sign-in" | "sign-up" | "forgot";
 
 export const AUTH_TEXT: Record<AuthView, { title: string; description: string }> = {
     "sign-in": { title: "Log in", description: "Your projects are where you left them." },
     "sign-up": { title: "Create your account", description: "Free every month. No credit card required." },
-    forgot: { title: "Reset your password", description: SENDS_EMAIL ? "We'll email you a link to choose a new one." : "Confirm it's you with Google, then choose a new one." },
-    "check-email": { title: "Check your email", description: "Open the link we sent to finish." },
-    "reset-sent": { title: "Check your email", description: "If an account uses that address, a link is on its way." },
+    forgot: { title: "Reset your password", description: "Confirm it's you with Google, then choose a new one." },
 };
 
 type AuthError = { code?: string; status?: number; message?: string };
@@ -27,6 +24,7 @@ const ERROR_TEXT: Record<string, string> = {
     INVALID_PASSWORD: "The current password isn't right.",
     USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL:
         "This email already has an account. Log in, or continue with Google and add a password from your account menu.",
+    UNAUTHORIZED: "You're signed out. Log in again, then choose the password.",
     INVALID_EMAIL: "Enter a valid email address.",
     EMAIL_NOT_ACCEPTED: "This email address can't be used. Check the spelling, or use your everyday address.",
     SIGN_UP_BLOCKED: "This sign-up was blocked. Try again in a normal browser window, or continue with Google.",
@@ -47,7 +45,9 @@ export function redirectErrorText(code: string | undefined): string | null {
         return "An account with this email already exists. Log in the way you did before.";
     }
     if (code === "email_not_found") return "That account doesn't share an email address. Try another way to sign in.";
-    if (/token|expired/i.test(code)) return "That link has expired. Ask for a new one.";
+    if (code === "signup_disabled") {
+        return "No Zephyre account uses that Google account. Choose the one with the email you signed up with, or create a new account.";
+    }
     return "Sign-in didn't finish. Please try again.";
 }
 
@@ -65,20 +65,17 @@ interface AuthFormProps {
     onViewChange: (view: AuthView) => void;
     returnTo: string;
     initialError?: string | null;
-    initialNotice?: string | null;
 }
 
-export function AuthForm({ view, onViewChange, returnTo, initialError = null, initialNotice = null }: AuthFormProps) {
+export function AuthForm({ view, onViewChange, returnTo, initialError = null }: AuthFormProps) {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [name, setName] = useState("");
     const [error, setError] = useState<string | null>(initialError);
-    const [notice, setNotice] = useState<string | null>(initialNotice);
     const [busy, setBusy] = useState<string | null>(null);
 
     const show = (next: AuthView) => {
         setError(null);
-        setNotice(null);
         onViewChange(next);
     };
 
@@ -86,11 +83,9 @@ export function AuthForm({ view, onViewChange, returnTo, initialError = null, in
     const run = async (key: string, action: () => Promise<{ error: AuthError | null }>, onDone?: () => void) => {
         setBusy(key);
         setError(null);
-        setNotice(null);
         try {
             const result = await action();
-            if (result.error?.code === "EMAIL_NOT_VERIFIED") show("check-email");
-            else if (result.error) setError(errorText(result.error));
+            if (result.error) setError(errorText(result.error));
             else {
                 onDone?.();
                 // The browser is about to leave for the next page, so the button stays busy.
@@ -102,14 +97,15 @@ export function AuthForm({ view, onViewChange, returnTo, initialError = null, in
         setBusy(null);
     };
 
-    /** Without email, a forgotten password is replaced after confirming with Google. */
-    const socialReturn = view === "forgot" ? "/password" : returnTo;
+    /** A forgotten password is replaced after confirming with Google, which must not open a new account. */
+    const forgot = view === "forgot";
     const continueWith = (provider: "google") =>
         run(provider, () =>
             authClient.signIn.social({
                 provider,
-                callbackURL: absolute(socialReturn),
-                errorCallbackURL: absolute(`/sign-in?next=${encodeURIComponent(socialReturn)}`),
+                callbackURL: absolute(forgot ? "/password" : returnTo),
+                errorCallbackURL: absolute(forgot ? "/forgot-password" : `/sign-in?next=${encodeURIComponent(returnTo)}`),
+                requestSignUp: !forgot,
             })
         );
 
@@ -120,61 +116,35 @@ export function AuthForm({ view, onViewChange, returnTo, initialError = null, in
             void run(
                 "email",
                 () => authClient.signUp.email({ name: name.trim(), email: address, password, callbackURL: absolute(returnTo) }),
-                () => (SENDS_EMAIL ? show("check-email") : leaveFor(returnTo))
-            );
-        } else if (view === "forgot") {
-            void run(
-                "email",
-                () => authClient.requestPasswordReset({ email: address, redirectTo: absolute("/reset-password") }),
-                () => show("reset-sent")
+                () => leaveFor(returnTo)
             );
         } else {
             void run("email", () => authClient.signIn.email({ email: address, password, callbackURL: absolute(returnTo) }));
         }
     };
 
-    if (view === "check-email" || view === "reset-sent") {
-        return (
-            <div className="flex flex-col gap-4 text-base">
-                <p className="flex items-center gap-3 rounded-lg bg-z-sunken px-4 py-3 wrap-anywhere">
-                    <MailIcon className="size-5 shrink-0 text-z-accent-text" />
-                    {email}
-                </p>
-                <p className="text-z-muted">Nothing there after a minute? Look in spam.</p>
-                <Notices error={error} notice={notice} />
-                {view === "check-email" ? (
-                    <Button
-                        variant="outline"
-                        className="h-11 rounded-lg text-base"
-                        disabled={busy !== null}
-                        onClick={() =>
-                            run(
-                                "email",
-                                () => authClient.sendVerificationEmail({ email: email.trim(), callbackURL: absolute(returnTo) }),
-                                () => setNotice("Sent again.")
-                            )
-                        }
-                    >
-                        {busy ? <Spinner data-icon="inline-start" /> : null}
-                        Send it again
-                    </Button>
-                ) : null}
-                <TextButton onClick={() => show("sign-in")}>Back to log in</TextButton>
-            </div>
-        );
-    }
-
-    const forgotByGoogle = view === "forgot" && !SENDS_EMAIL;
-    const withEmail = AUTH_METHODS.includes("email") && !forgotByGoogle;
-    const socials = view === "forgot" && SENDS_EMAIL ? [] : (["google"] as const).filter((m) => AUTH_METHODS.includes(m));
+    const withEmail = AUTH_METHODS.includes("email") && !forgot;
+    const socials = (["google"] as const).filter((m) => AUTH_METHODS.includes(m));
 
     return (
         <div className="flex flex-col gap-5">
-            <Notices error={error} notice={notice} />
-            {forgotByGoogle ? (
-                <p className="text-[15px] text-z-muted">
-                    Use the Google account with the same email address. Your projects and credits stay as they are.
-                </p>
+            <Notices error={error} />
+            {forgot ? (
+                <div className="flex flex-col gap-2 text-[15px] text-z-muted">
+                    <p>Use the Google account with the same email address. Your projects and credits stay as they are.</p>
+                    <p>
+                        No Google account with that address yet?{" "}
+                        <a
+                            href="https://accounts.google.com/signup"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-medium text-z-ink underline underline-offset-4 hover:text-z-accent-text"
+                        >
+                            Create one for free
+                        </a>{" "}
+                        with the address you signed up with, then come back.
+                    </p>
+                </div>
             ) : null}
             {socials.length > 0 ? (
                 <div className="flex flex-col gap-2.5">
@@ -208,25 +178,23 @@ export function AuthForm({ view, onViewChange, returnTo, initialError = null, in
                         <Field label="Name" value={name} onChange={setName} autoComplete="name" maxLength={80} />
                     ) : null}
                     <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" maxLength={254} />
-                    {view !== "forgot" ? (
-                        <Field
-                            label="Password"
-                            type="password"
-                            value={password}
-                            onChange={setPassword}
-                            autoComplete={view === "sign-up" ? "new-password" : "current-password"}
-                            minLength={view === "sign-up" ? 8 : undefined}
-                            maxLength={128}
-                            hint={view === "sign-up" ? "At least 8 characters." : undefined}
-                            action={
-                                view === "sign-in" ? (
-                                    <TextButton onClick={() => show("forgot")} className="text-sm">
-                                        Forgot password?
-                                    </TextButton>
-                                ) : undefined
-                            }
-                        />
-                    ) : null}
+                    <Field
+                        label="Password"
+                        type="password"
+                        value={password}
+                        onChange={setPassword}
+                        autoComplete={view === "sign-up" ? "new-password" : "current-password"}
+                        minLength={view === "sign-up" ? 8 : undefined}
+                        maxLength={128}
+                        hint={view === "sign-up" ? "At least 8 characters." : undefined}
+                        action={
+                            view === "sign-in" ? (
+                                <TextButton onClick={() => show("forgot")} className="text-sm">
+                                    Forgot password?
+                                </TextButton>
+                            ) : undefined
+                        }
+                    />
                     <Button
                         type="submit"
                         disabled={busy !== null}
@@ -234,13 +202,13 @@ export function AuthForm({ view, onViewChange, returnTo, initialError = null, in
                         className="h-11 rounded-lg bg-z-ink text-base text-z-canvas hover:bg-z-ink/85"
                     >
                         {busy === "email" ? <Spinner data-icon="inline-start" /> : null}
-                        {view === "sign-up" ? "Create account" : view === "forgot" ? "Email me a link" : "Log in"}
+                        {view === "sign-up" ? "Create account" : "Log in"}
                     </Button>
                 </form>
             ) : null}
 
             <p className="text-center text-[15px] text-z-muted">
-                {view === "forgot" ? (
+                {forgot ? (
                     <TextButton onClick={() => show("sign-in")}>Back to log in</TextButton>
                 ) : view === "sign-in" ? (
                     <>
@@ -256,11 +224,10 @@ export function AuthForm({ view, onViewChange, returnTo, initialError = null, in
     );
 }
 
-export function Notices({ error, notice }: { error?: string | null; notice?: string | null }) {
+export function Notices({ error }: { error?: string | null }) {
     return (
         <div aria-live="polite" className="empty:hidden">
             {error ? <p className="rounded-lg bg-destructive/10 px-4 py-3 text-[15px] text-destructive">{error}</p> : null}
-            {notice ? <p className="rounded-lg bg-z-sunken px-4 py-3 text-[15px]">{notice}</p> : null}
         </div>
     );
 }

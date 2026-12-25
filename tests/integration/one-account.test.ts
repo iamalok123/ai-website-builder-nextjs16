@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/prisma";
-import { browser, google, loadAuth, newEmail, password } from "./auth-browser";
+import { browser, google, loadAuth, newEmail, ORIGIN, password } from "./auth-browser";
 
-/** How the site runs without Gmail: nobody is asked to confirm an address. */
-beforeAll(() => loadAuth({ EMAIL_PROVIDER: "", EMAIL_CONSOLE_FILE: "" }));
+beforeAll(() => loadAuth({}));
 afterEach(() => vi.restoreAllMocks());
 
 type Browser = ReturnType<typeof browser>;
@@ -12,6 +11,8 @@ const signUp = (b: Browser, email: string, secret = password) => b.go("/sign-up/
 const logIn = (b: Browser, email: string, secret = password) => b.go("/sign-in/email", { email, password: secret });
 const logOut = (b: Browser) => b.go("/sign-out", {});
 const withGoogle = (b: Browser, email: string, sub = randomUUID()) => google(b, { sub, email, email_verified: true });
+/** "Forgot password?", then Google. */
+const recover = (b: Browser, email: string, sub = randomUUID(), email_verified = true) => google(b, { sub, email, email_verified }, true);
 const status = async (b: Browser) => (await b.go("/password/status")).json();
 const addProject = (userId: string) => db.workspace.create({ data: { userId, title: "Mine", messages: [] } });
 /** Drops the one-minute copy of the session, so the database decides. */
@@ -22,7 +23,7 @@ async function balance(userId: string) {
     return (await getCreditAccount(userId))?.credits;
 }
 
-describe("email and password without email messages", () => {
+describe("email and password", () => {
     it("opens the account at once with free credits, and logs in again later", async () => {
         const b = browser();
         const email = newEmail();
@@ -210,9 +211,110 @@ describe("changing a password", () => {
         expect(codes.at(-1)).toBe(429);
     });
 
-    it("does not pretend to send a reset email", async () => {
+    it("has no way to reset a password by email", async () => {
         const email = newEmail();
         await signUp(browser(), email);
-        expect((await browser().go("/request-password-reset", { email, redirectTo: "/reset-password" })).status).toBe(400);
+        expect((await browser().go("/request-password-reset", { email, redirectTo: "/password" })).status).toBe(400);
+        expect((await browser().go("/reset-password", { newPassword: "a brand new one", token: "made-up" })).status).toBe(400);
+        expect((await logIn(browser(), email)).status).toBe(200);
+    });
+});
+
+describe("a forgotten password", () => {
+    it("same browser: Google opens the same account, a new password replaces the old one everywhere", async () => {
+        const [b, phone] = [browser(), browser()];
+        const email = newEmail();
+        await signUp(b, email);
+        const { id } = await b.user();
+        await addProject(id);
+        expect(await balance(id)).toBe(100);
+        await logIn(phone, email);
+        await logOut(b);
+
+        expect(await recover(b, email)).toContain("/password");
+        expect((await b.user()).id).toBe(id);
+        expect(await status(b)).toEqual({ hasPassword: true, needsCurrent: false });
+        expect((await b.go("/password/save", { newPassword: "chosen after google" })).status).toBe(200);
+
+        forgetCopy(phone);
+        expect(await phone.user()).toBeNull();
+        expect((await logIn(browser(), email)).status).toBe(401);
+        const later = browser();
+        expect((await logIn(later, email, "chosen after google")).status).toBe(200);
+        expect((await later.user()).id).toBe(id);
+        expect(await db.workspace.count({ where: { userId: id } })).toBe(1);
+        expect(await balance(id)).toBe(100);
+    });
+
+    it("another device: works too, for a first and a second time", async () => {
+        const email = newEmail();
+        const first = browser();
+        await signUp(first, email);
+        const { id } = await first.user();
+        const sub = randomUUID();
+        for (const secret of ["the first new one", "the second new one"]) {
+            const b = browser();
+            expect(await recover(b, email, sub)).toContain("/password");
+            expect((await b.user()).id).toBe(id);
+            expect((await status(b)).needsCurrent).toBe(false);
+            expect((await b.go("/password/save", { newPassword: secret })).status).toBe(200);
+            expect((await logIn(browser(), email, secret)).status).toBe(200);
+        }
+        expect((await logIn(browser(), email, "the first new one")).status).toBe(401);
+    });
+
+    it("a Google account nobody signed up with: goes back with a reason, and opens no empty account", async () => {
+        const wrong = newEmail();
+        const b = browser();
+        const landing = await recover(b, wrong);
+        expect(landing).toContain("/forgot-password");
+        expect(landing).toContain("error=signup_disabled");
+        expect(await b.user()).toBeNull();
+        expect(await db.user.count({ where: { email: wrong } })).toBe(0);
+        // The ordinary Google button still opens a new account.
+        expect(await withGoogle(b, wrong)).toContain("/projects");
+        expect(await db.user.count({ where: { email: wrong } })).toBe(1);
+    });
+
+    it("another account of the same person: only that one changes, and they can switch", async () => {
+        const [mine, other] = [newEmail(), newEmail()];
+        await signUp(browser(), mine);
+        await withGoogle(browser(), other);
+        const b = browser();
+        await recover(b, other).catch(() => "");
+        const landed = await b.user();
+        if (landed) expect(landed.email).toBe(other);
+        await recover(b, mine);
+        expect((await b.user()).email).toBe(mine);
+        expect((await b.go("/password/save", { newPassword: "for the right one" })).status).toBe(200);
+        expect((await logIn(browser(), mine, "for the right one")).status).toBe(200);
+        expect((await logIn(browser(), other, "for the right one")).status).toBe(401);
+    });
+
+    it("an address Google hasn't confirmed opens nothing", async () => {
+        const email = newEmail();
+        await signUp(browser(), email);
+        const b = browser();
+        expect(await recover(b, email, randomUUID(), false)).toContain("/forgot-password?error=");
+        expect(await b.user()).toBeNull();
+        expect((await logIn(browser(), email)).status).toBe(200);
+    });
+
+    it("cancelling at Google goes back to the same form and changes nothing", async () => {
+        const email = newEmail();
+        const b = browser();
+        await signUp(b, email);
+        await logOut(b);
+        const start = await b.go("/sign-in/social", {
+            provider: "google",
+            callbackURL: `${ORIGIN}/password`,
+            errorCallbackURL: `${ORIGIN}/forgot-password`,
+            requestSignUp: false,
+        });
+        const state = new URL((await start.json()).url).searchParams.get("state");
+        const back = await b.go(`/callback/google?error=access_denied&state=${state}`);
+        expect(back.headers.get("location")).toContain("/forgot-password?error=access_denied");
+        expect(await b.user()).toBeNull();
+        expect((await logIn(b, email)).status).toBe(200);
     });
 });

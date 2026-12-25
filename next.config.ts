@@ -1,7 +1,7 @@
 import path from "path";
 import type { NextConfig } from "next";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
-import { isEmailConfigured, missingAuthSettings, resolveAuthMethods } from "./lib/auth/mode";
+import { missingAuthSettings, resolveAuthMethods } from "./lib/auth/mode";
 
 // Ensure NODE_ENV is strictly standard ('production', 'development', or 'test')
 // to prevent React development/production dispatcher mismatch and prerender crashes
@@ -19,7 +19,6 @@ const nextConfig: NextConfig = {
   // Fixed at build time, so the server and the browser always agree.
   env: {
     NEXT_PUBLIC_AUTH_METHODS: resolveAuthMethods(env).join(","),
-    NEXT_PUBLIC_AUTH_EMAIL: isEmailConfigured(env) ? "1" : "",
   },
   ...(customDistDir && !customDistDir.includes("..") ? { distDir: customDistDir } : {}),
   ...(customTsConfig && !customTsConfig.includes("..")
