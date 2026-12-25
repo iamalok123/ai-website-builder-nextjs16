@@ -1,85 +1,95 @@
 import { db } from "@/lib/prisma";
-import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
+import { applyCreditChange, CREDIT_TX_OPTIONS, lockAccount } from "@/lib/credits/account";
+import {
+    releaseReservation,
+    releaseStaleReservations,
+    STALE_RESERVATION_MS,
+    type ReleaseReason,
+} from "@/lib/credits/reservations";
+import { ACTION_COST } from "@/lib/plans/catalog";
 import { PENDING_RUN_PREFIX, pendingRunMarker } from "@/lib/run-state";
-import { refundReservedCredit } from "@/lib/ai-route-guard";
 
 /**
- * Ends a run that did not save: clears its pending marker and refunds the reserved
- * credit in one transaction, only if the marker is still there. Whoever clears the
- * marker first (the route's own cleanup or the stale-run cron) refunds; the other
- * finds nothing to do, so a credit is never refunded twice.
+ * Ends a run that did not save: returns its credits, then clears the project's
+ * "in progress" marker. The browser waits for the marker, so the balance is already
+ * right when it looks. If the database is away, the clean-up job finishes the work.
  */
 export async function settleUnsavedRun(options: {
+    reservationId: string;
+    reason: ReleaseReason;
     workspaceId: string | null | undefined;
     userId: string;
-    clerkId: string;
-    requestId: string | null | undefined;
-    /** Whether this run managed to write its pending marker at the start. */
-    markerWritten: boolean;
+    requestId: string;
     contextLabel: string;
-}): Promise<"refunded" | "already_settled"> {
-    const { workspaceId, userId, clerkId, requestId, markerWritten, contextLabel } = options;
-    const marker = pendingRunMarker(requestId);
-    if (!markerWritten || !workspaceId || !marker) {
-        // No marker to arbitrate with: refund directly, as before.
-        await refundReservedCredit(userId, clerkId, contextLabel);
-        return "refunded";
-    }
-    try {
-        const refunded = await db.$transaction(async (tx) => {
-            const cleared = await tx.workspace.updateMany({
-                where: { id: workspaceId, userId, activeRequestId: marker },
-                data: { activeRequestId: null },
-            });
-            if (cleared.count !== 1) return false;
-            await tx.user.updateMany({
-                where: { id: userId, clerkId },
-                data: { credits: { increment: CREDIT_COST_PER_GENERATION } },
-            });
-            return true;
-        });
-        return refunded ? "refunded" : "already_settled";
-    } catch (err) {
-        console.error(`[${contextLabel}] Settling unsaved run failed; marker left for the reconcile job.`, err);
-        return "already_settled";
+}): Promise<void> {
+    const { reservationId, reason, workspaceId, userId, requestId, contextLabel } = options;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            await releaseReservation(reservationId, reason);
+            if (workspaceId) {
+                await db.workspace.updateMany({
+                    where: { id: workspaceId, userId, activeRequestId: pendingRunMarker(requestId) },
+                    data: { activeRequestId: null },
+                });
+            }
+            return;
+        } catch (err) {
+            if (attempt === 3) {
+                console.error(`[${contextLabel}] Could not return credits; the clean-up job will.`, err);
+                return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+        }
     }
 }
 
-/** Runs whose pending marker is older than this are treated as dead (the process stopped). */
-export const STALE_RUN_AFTER_MS = 15 * 60 * 1000;
-
 /**
- * Finds runs that never finished (their server process died) and refunds them.
- * Safe to run repeatedly and concurrently.
+ * Refunds runs whose server process died and clears their markers. Safe to run
+ * repeatedly and concurrently.
  */
 export async function reconcileStaleRuns(now = Date.now(), limit = 50): Promise<{ scanned: number; refunded: number }> {
-    const cutoff = new Date(now - STALE_RUN_AFTER_MS);
+    const result = await releaseStaleReservations(now, limit);
+
     const stale = await db.workspace.findMany({
-        where: { activeRequestId: { startsWith: PENDING_RUN_PREFIX }, updatedAt: { lt: cutoff } },
+        where: {
+            activeRequestId: { startsWith: PENDING_RUN_PREFIX },
+            updatedAt: { lt: new Date(now - STALE_RESERVATION_MS) },
+        },
         select: { id: true, userId: true, activeRequestId: true },
         take: limit,
     });
-    let refunded = 0;
     for (const ws of stale) {
-        if (!ws.activeRequestId) continue;
-        const ok = await db
-            .$transaction(async (tx) => {
+        const marker = ws.activeRequestId!;
+        try {
+            const reservation = await db.creditReservation.findUnique({
+                where: {
+                    userId_requestId: { userId: ws.userId, requestId: marker.slice(PENDING_RUN_PREFIX.length) },
+                },
+                select: { status: true },
+            });
+            if (reservation?.status === "reserved") continue;
+            const refunded = await db.$transaction(async (tx) => {
                 const cleared = await tx.workspace.updateMany({
-                    where: { id: ws.id, activeRequestId: ws.activeRequestId, updatedAt: { lt: cutoff } },
+                    where: { id: ws.id, activeRequestId: marker },
                     data: { activeRequestId: null },
                 });
-                if (cleared.count !== 1) return false;
-                await tx.user.update({
-                    where: { id: ws.userId },
-                    data: { credits: { increment: CREDIT_COST_PER_GENERATION } },
-                });
-                return true;
-            })
-            .catch((err) => {
-                console.error("[reconcile] Failed to settle stale run", ws.id, err);
-                return false;
-            });
-        if (ok) refunded++;
+                if (cleared.count !== 1 || reservation) return false;
+                // Started by the version before reservations existed, which charged 1 old credit.
+                const account = await lockAccount(tx, ws.userId);
+                return account
+                    ? applyCreditChange(tx, account, {
+                          type: "adjustment",
+                          amount: ACTION_COST.new_site,
+                          idempotencyKey: `legacy-run:${ws.id}:${marker}`,
+                          note: "Unfinished run from before the credit update",
+                      })
+                    : false;
+            }, CREDIT_TX_OPTIONS);
+            if (refunded) result.refunded++;
+            result.scanned++;
+        } catch (err) {
+            console.error("[reconcile] Could not settle stale run", ws.id, err);
+        }
     }
-    return { scanned: stale.length, refunded };
+    return result;
 }

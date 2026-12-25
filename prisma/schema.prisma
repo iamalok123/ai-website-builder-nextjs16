@@ -13,18 +13,34 @@ datasource db {
 }
 
 model User {
-  id                 String      @id @default(cuid())
-  clerkId            String      @unique
+  id                 String    @id @default(cuid())
+  /// Only for accounts created before the move to Better Auth.
+  clerkId            String?   @unique
   name               String
-  email              String      @unique
-  imageUrl           String      @default("")
-  credits            Int         @default(10)       // starts at free tier allocation with 10 credits 
-  plan               String      @default("free")
+  email              String    @unique
+  emailVerified      Boolean   @default(false)
+  imageUrl           String    @default("")
+  /// Total balance: monthly credits plus purchasedCredits. Written only by lib/credits.
+  credits            Int       @default(10)
+  /// The bought part of `credits`. Never touched by monthly refills.
+  purchasedCredits   Int       @default(0)
+  /// 1 = balance from the old "1 credit per generation" scale, 10 = current scale.
+  creditScale        Int       @default(1)
+  plan               String    @default("free")
+  /// End of a month that was paid through Clerk Billing.
+  legacyPlanUntil    DateTime?
+  stripeCustomerId   String?   @unique
   lastCreditGrantKey String?
-  createdAt          DateTime    @default(now())
-  updatedAt          DateTime    @updatedAt
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
-  workspaces Workspace[]
+  workspaces         Workspace[]
+  sessions           AuthSession[]
+  accounts           AuthAccount[]
+  subscriptions      Subscription[]
+  payments           Payment[]
+  reservations       CreditReservation[]
+  creditTransactions CreditTransaction[]
 }
 
 model Workspace {
@@ -39,6 +55,8 @@ model Workspace {
   sandboxId       String?
   activeRequestId String?
   fileData        Json?
+  /// Rules the user wants followed in every build (Standard and Pro).
+  instructions    String?
   messageRecords  WorkspaceMessage[]
   snapshots       WorkspaceSnapshot[]
   createdAt       DateTime           @default(now())
@@ -85,3 +103,171 @@ model WebhookEvent {
   createdAt DateTime @default(now())
 }
 
+// ─── Sign-in (Better Auth) ───────────────────────────────────────────────────
+
+model AuthSession {
+  id        String   @id
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model AuthAccount {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+model AuthVerification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+model AuthRateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+}
+
+// ─── Credits ─────────────────────────────────────────────────────────────────
+
+/// One row per AI run that costs credits: reserved -> captured | released.
+model CreditReservation {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  workspaceId   String?
+  requestId     String
+  action        String
+  cost          Int
+  purchasedPart Int       @default(0)
+  status        String
+  releaseReason String?
+  createdAt     DateTime  @default(now())
+  settledAt     DateTime?
+
+  @@unique([userId, requestId])
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+}
+
+/// Permanent history. Rows are only ever added.
+model CreditTransaction {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  type            String
+  amount          Int
+  purchasedAmount Int      @default(0)
+  balanceAfter    Int
+  purchasedAfter  Int
+  idempotencyKey  String   @unique
+  reservationId   String?
+  paymentId       String?
+  note            String?
+  createdAt       DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+/// One row per AI call: what a run really costs.
+model AiUsage {
+  id             String   @id @default(cuid())
+  userId         String
+  workspaceId    String?
+  requestId      String?
+  reservationId  String?
+  stage          String
+  model          String
+  inputTokens    Int      @default(0)
+  cachedTokens   Int      @default(0)
+  thinkingTokens Int      @default(0)
+  outputTokens   Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  @@index([userId, stage, createdAt])
+  @@index([requestId])
+}
+
+// ─── Payments (Stripe) ───────────────────────────────────────────────────────
+
+model Subscription {
+  id                 String    @id @default(cuid())
+  userId             String
+  user               User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  stripeId           String    @unique
+  plan               String
+  status             String
+  stripePriceId      String
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  cancelAtPeriodEnd  Boolean   @default(false)
+  canceledAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([userId, status])
+}
+
+model Payment {
+  id                    String    @id @default(cuid())
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  kind                  String
+  status                String
+  productKey            String
+  creditsGranted        Int       @default(0)
+  amountCents           Int
+  refundedCents         Int       @default(0)
+  currency              String    @default("usd")
+  checkoutSessionId     String?   @unique
+  stripeInvoiceId       String?   @unique
+  stripePaymentIntentId String?   @unique
+  createdAt             DateTime  @default(now())
+  paidAt                DateTime?
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+}
+
+model StripeEvent {
+  id          String    @id
+  type        String
+  status      String
+  objectId    String?
+  error       String?
+  attempts    Int       @default(1)
+  createdAt   DateTime  @default(now())
+  processedAt DateTime?
+
+  @@index([status, createdAt])
+}

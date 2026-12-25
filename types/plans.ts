@@ -1,5 +1,2 @@
-// Plan Types 
-
-import { PLANS } from "@/lib/constants";
-
-export type Plan = keyof typeof PLANS;
+// Plan types live with the plan catalog.
+export type { Plan } from "@/lib/plans/catalog";

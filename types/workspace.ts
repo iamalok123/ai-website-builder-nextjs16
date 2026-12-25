@@ -1,3 +1,5 @@
+import type { Plan } from "@/lib/plans/catalog";
+
 // Workspace & Chat Types 
 
 export type MessageRole = "user" | "assistant";
@@ -116,6 +118,8 @@ export interface WorkspaceSnapshotSummary {
 export interface WorkspaceData {
     id: string;
     title: string | null;
+    /** Rules the user set for every build of this project. */
+    instructions?: string | null;
     messages: unknown;
     fileData: unknown;
     version?: number;
@@ -127,7 +131,7 @@ export interface WorkspaceData {
 export interface WorkspaceUser {
     id: string;
     credits: number;
-    plan: string;
+    plan: Plan;
 }
 
 export type CodePanelTab = "preview" | "code" | "logs";
