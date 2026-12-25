@@ -1,5 +1,6 @@
 import path from "path";
 import type { NextConfig } from "next";
+import { resolveAuthSetup } from "./lib/auth/mode";
 
 // Ensure NODE_ENV is strictly standard ('production', 'development', or 'test')
 // to prevent React development/production dispatcher mismatch and prerender crashes
@@ -13,7 +14,14 @@ if (env.NODE_ENV && !["production", "development", "test"].includes(env.NODE_ENV
 const customDistDir = env.NEXT_DIST_DIR?.trim();
 const customTsConfig = env.NEXT_TSCONFIG_PATH?.trim();
 
+const authSetup = resolveAuthSetup(env);
+
 const nextConfig: NextConfig = {
+  // Fixed at build time, so the server, the proxy and the browser always agree.
+  env: {
+    NEXT_PUBLIC_AUTH_PROVIDER: authSetup.provider,
+    NEXT_PUBLIC_AUTH_METHODS: authSetup.methods.join(","),
+  },
   ...(customDistDir && !customDistDir.includes("..") ? { distDir: customDistDir } : {}),
   ...(customTsConfig && !customTsConfig.includes("..")
     ? { typescript: { tsconfigPath: customTsConfig } }

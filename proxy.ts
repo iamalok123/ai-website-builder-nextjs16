@@ -1,6 +1,9 @@
 import arcjet, { detectBot, shield } from "@arcjet/next";
 import { clerkMiddleware } from "@clerk/nextjs/server";
-import { NextResponse } from "next/server";
+import { getSessionCookie } from "better-auth/cookies";
+import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
+import { mayHaveClerkSession } from "@/lib/auth/clerk-cookies";
+import { isBetterAuth } from "@/lib/auth/mode";
 
 
 // Global Arcjet client 
@@ -32,17 +35,17 @@ export function hasClientIp(headers: Headers): boolean {
     return CLIENT_IP_HEADERS.some((name) => Boolean(headers.get(name)?.trim()));
 }
 
-export default clerkMiddleware(async (auth, req) => {
-    const pathname = req.nextUrl.pathname;
+const isProtected = (pathname: string) => pathname.startsWith("/workspace") || pathname.startsWith("/projects");
 
-    // Allow health pings, Inngest (signed) calls, and Clerk/Svix webhook deliveries cleanly without bot interception
-    if (
-        pathname.startsWith("/api/health") ||
-        pathname.startsWith("/api/webhooks") ||
-        pathname.startsWith("/api/inngest")
-    ) {
-        return NextResponse.next();
-    }
+function toSignIn(req: NextRequest) {
+    const url = new URL("/sign-in", req.url);
+    url.searchParams.set("next", `${req.nextUrl.pathname}${req.nextUrl.search}`);
+    return NextResponse.redirect(url);
+}
+
+/** Bot and attack protection. Returns a response only when the request must stop here. */
+async function guardRequest(req: NextRequest): Promise<NextResponse | null> {
+    const pathname = req.nextUrl.pathname;
 
     // Reserve Arcjet's 10k/mo free quota for actual SSR page visits and route-level AI endpoints
     // (/api/gen-ai-code and /api/improve run dedicated Arcjet protection in-route; skip API subresources/prefetches here)
@@ -74,16 +77,58 @@ export default clerkMiddleware(async (auth, req) => {
         }
     }
 
-    // Clerk auth guard — redirect unauthenticated users away from /workspace and /projects
-    const { userId, redirectToSignIn } = await auth();
-    const isProtected = pathname.startsWith("/workspace") || pathname.startsWith("/projects");
+    return null;
+}
 
-    if (!userId && isProtected) {
-        return redirectToSignIn();
-    }
+/** Health pings, signed Inngest calls and signed webhooks never carry a user. */
+const isMachineRoute = (pathname: string) =>
+    ["/api/health", "/api/webhooks", "/api/inngest"].some((prefix) => pathname.startsWith(prefix));
 
+const withClerk = clerkMiddleware(async (auth, req) => {
+    if (isMachineRoute(req.nextUrl.pathname)) return NextResponse.next();
+    const blocked = await guardRequest(req);
+    if (blocked) return blocked;
+
+    const { userId } = await auth();
+    if (!userId && isProtected(req.nextUrl.pathname)) return toSignIn(req);
     return NextResponse.next();
 });
+
+/** Lets Clerk check an old session, then hands it over to the new system. */
+const withClerkBridge = clerkMiddleware(async (auth, req) => {
+    const { userId } = await auth();
+    const next = `${req.nextUrl.pathname}${req.nextUrl.search}`;
+    if (userId) {
+        const url = new URL("/api/auth/clerk-bridge", req.url);
+        url.searchParams.set("next", next);
+        return NextResponse.redirect(url);
+    }
+    return isProtected(req.nextUrl.pathname) ? toSignIn(req) : NextResponse.next();
+});
+
+const bridgeIsOn = () =>
+    process.env.CLERK_BRIDGE !== "off" &&
+    Boolean(process.env.CLERK_SECRET_KEY && process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+
+async function withBetterAuth(req: NextRequest, event: NextFetchEvent) {
+    const { pathname } = req.nextUrl;
+    if (isMachineRoute(pathname)) return NextResponse.next();
+    const blocked = await guardRequest(req);
+    if (blocked) return blocked;
+
+    // A cookie proves nothing by itself. Pages, actions and routes do the real check.
+    if (pathname.startsWith("/api/") || getSessionCookie(req, { cookiePrefix: "zephyre" })) {
+        return NextResponse.next();
+    }
+    const isPageVisit = req.method === "GET" && req.headers.get("next-router-prefetch") !== "1";
+    const isAuthPage = /^\/(sign-in|sign-up|forgot-password|reset-password)(\/|$)/.test(pathname);
+    if (isPageVisit && !isAuthPage && bridgeIsOn() && mayHaveClerkSession(req.cookies.getAll())) {
+        return withClerkBridge(req, event);
+    }
+    return isProtected(pathname) ? toSignIn(req) : NextResponse.next();
+}
+
+export default isBetterAuth ? withBetterAuth : withClerk;
 
 
 export const config = {

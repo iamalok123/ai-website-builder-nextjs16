@@ -1,8 +1,11 @@
 import { NextRequest } from "next/server";
 import { verifyWebhook } from "@clerk/nextjs/webhooks";
 import { db } from "@/lib/prisma";
-import { PLANS } from "@/lib/constants";
-import type { Plan } from "@/types/plans";
+import { CREDIT_TX_OPTIONS, lockAccount } from "@/lib/credits/account";
+import { grantPlanCredits } from "@/lib/credits/grants";
+import { isBetterAuth } from "@/lib/auth/mode";
+import { ENTITLING_STATUSES } from "@/lib/billing/status";
+import type { Plan } from "@/lib/plans/catalog";
 
 function mapClerkPlanSlug(slug?: string | null): Plan {
     if (!slug) return "free";
@@ -12,68 +15,56 @@ function mapClerkPlanSlug(slug?: string | null): Plan {
     return "free";
 }
 
-function getMonthKeyFromEpochSecondsOrMs(timestamp?: number): string {
-    if (typeof timestamp !== "number" || !Number.isFinite(timestamp) || timestamp <= 0) {
-        return new Date().toISOString().slice(0, 7);
-    }
-    const ms = timestamp < 1e12 ? timestamp * 1000 : timestamp;
-    return new Date(ms).toISOString().slice(0, 7);
+function toDate(timestamp?: number | null): Date | null {
+    if (typeof timestamp !== "number" || !Number.isFinite(timestamp) || timestamp <= 0) return null;
+    return new Date(timestamp < 1e12 ? timestamp * 1000 : timestamp);
 }
 
-async function applyPaidSubscriptionCreditGrant(options: {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A paid month: sets the plan and its end date, and refills monthly credits once per period. */
+async function applyPaidPeriod(options: {
     clerkId: string;
     plan: Plan;
     itemId?: string;
-    periodStart?: number;
+    periodStart?: number | null;
+    periodEnd?: number | null;
     fallbackEventId: string;
-    isRecurring: boolean;
 }) {
-    const { clerkId, plan, itemId, periodStart, fallbackEventId, isRecurring } = options;
+    const { clerkId, plan, itemId, periodStart, periodEnd, fallbackEventId } = options;
     if (plan === "free") return;
-
-    const cycleIdentifier = periodStart ? String(periodStart) : fallbackEventId;
-    const grantKey = `billing:${plan}:${itemId ?? "sub"}:${cycleIdentifier}`;
-
-    const user = await db.user.findUnique({
-        where: { clerkId },
-        select: { id: true, credits: true, plan: true, lastCreditGrantKey: true },
-    });
+    const user = await db.user.findUnique({ where: { clerkId }, select: { id: true } });
     if (!user) return;
 
-    // Never double-grant if this exact period was already credited
-    if (user.lastCreditGrantKey === grantKey) {
-        if (user.plan !== plan) {
-            await db.user.update({
-                where: { clerkId },
-                data: { plan },
-            });
-        }
-        return;
-    }
-
-    // If synchronous checkUser() already granted credits on the initial checkout this month,
-    // upgrade the marker to the authoritative billing key without resetting/double-granting.
-    const periodMonthKey = getMonthKeyFromEpochSecondsOrMs(periodStart);
-    const syncMarker = `sync:${plan}:${periodMonthKey}`;
-    if (!isRecurring && user.lastCreditGrantKey === syncMarker) {
-        await db.user.update({
-            where: { clerkId },
-            data: {
-                plan,
-                lastCreditGrantKey: grantKey,
-            },
+    // One spare day, so a renewal message that arrives late doesn't interrupt the plan.
+    const paidUntil = new Date((toDate(periodEnd)?.getTime() ?? Date.now() + 31 * DAY_MS) + DAY_MS);
+    await db.$transaction(async (tx) => {
+        const account = await lockAccount(tx, user.id);
+        if (!account) return;
+        // A plan paid through Stripe is newer and always wins.
+        const stripePlan = await tx.subscription.findFirst({
+            where: { userId: user.id, status: { in: [...ENTITLING_STATUSES] } },
+            select: { id: true },
         });
-        return;
-    }
-
-    const planCredits = PLANS[plan].credits;
-    await db.user.update({
-        where: { clerkId },
-        data: {
+        if (stripePlan) return;
+        await tx.user.update({
+            where: { id: user.id },
+            data: { plan, legacyPlanUntil: paidUntil },
+            select: { id: true },
+        });
+        account.plan = plan;
+        await grantPlanCredits(tx, account, {
             plan,
-            credits: Math.max(user.credits, planCredits),
-            lastCreditGrantKey: grantKey,
-        },
+            key: `clerk:${user.id}:${itemId ?? "sub"}:${periodStart ?? fallbackEventId}`,
+        });
+    }, CREDIT_TX_OPTIONS);
+}
+
+/** Cancelling keeps the plan until the month that was paid for is over. */
+async function endPaidPeriod(clerkId: string, periodEnd: Date) {
+    await db.user.updateMany({
+        where: { clerkId, legacyPlanUntil: { not: null } },
+        data: { legacyPlanUntil: periodEnd },
     });
 }
 
@@ -102,7 +93,7 @@ export async function POST(req: NextRequest) {
 
         switch (evt.type) {
             case "paymentAttempt.updated": {
-                const { status, charge_type, payer, subscription_items, id: attemptId } = evt.data;
+                const { status, payer, subscription_items, id: attemptId } = evt.data;
                 const clerkId = payer?.user_id;
                 if (status === "paid" && clerkId) {
                     const paidItem =
@@ -110,13 +101,13 @@ export async function POST(req: NextRequest) {
                         subscription_items?.[0];
                     const plan = mapClerkPlanSlug(paidItem?.plan?.slug);
                     if (plan !== "free") {
-                        await applyPaidSubscriptionCreditGrant({
+                        await applyPaidPeriod({
                             clerkId,
                             plan,
                             itemId: paidItem?.id,
                             periodStart: paidItem?.period_start,
+                            periodEnd: paidItem?.period_end,
                             fallbackEventId: attemptId,
-                            isRecurring: charge_type === "recurring",
                         });
                     }
                 }
@@ -135,13 +126,13 @@ export async function POST(req: NextRequest) {
                         items?.[0];
                     const plan = mapClerkPlanSlug(activeItem?.plan?.slug);
                     if (plan !== "free") {
-                        await applyPaidSubscriptionCreditGrant({
+                        await applyPaidPeriod({
                             clerkId,
                             plan,
                             itemId: activeItem?.id,
                             periodStart: activeItem?.period_start,
+                            periodEnd: activeItem?.period_end,
                             fallbackEventId: subscriptionId,
-                            isRecurring: false,
                         });
                     }
                 }
@@ -155,13 +146,13 @@ export async function POST(req: NextRequest) {
                 const clerkId = item.payer?.user_id;
                 const plan = mapClerkPlanSlug(item.plan?.slug);
                 if (clerkId && plan !== "free") {
-                    await applyPaidSubscriptionCreditGrant({
+                    await applyPaidPeriod({
                         clerkId,
                         plan,
                         itemId: item.id,
                         periodStart: item.period_start,
+                        periodEnd: item.period_end,
                         fallbackEventId: item.id,
-                        isRecurring: false,
                     });
                 }
                 break;
@@ -173,18 +164,22 @@ export async function POST(req: NextRequest) {
                     payer?: { user_id?: string };
                 };
                 const clerkId = item.payer?.user_id;
-                if (clerkId) {
-                    await db.user.updateMany({
-                        where: { clerkId },
-                        data: { plan: "free" },
-                    });
+                // Without a date, the end that is already stored stays in force.
+                const endsAt = evt.type === "subscriptionItem.ended" ? new Date() : toDate(item.period_end);
+                if (clerkId && endsAt) {
+                    await endPaidPeriod(clerkId, endsAt);
                 }
                 break;
             }
 
             case "user.updated": {
+                // After the move, profiles are managed here and Clerk's copy is out of date.
+                if (isBetterAuth) break;
                 const { id, email_addresses, first_name, last_name, username, image_url } = evt.data;
-                const primaryEmail = email_addresses?.[0]?.email_address;
+                const primary = email_addresses?.[0];
+                // An unverified address must never replace one that people can sign in with.
+                const primaryEmail =
+                    primary?.verification?.status === "verified" ? primary.email_address.toLowerCase() : undefined;
                 const name =
                     `${first_name ?? ""} ${last_name ?? ""}`.trim() || username || "User";
                 await db.user.updateMany({
@@ -199,11 +194,8 @@ export async function POST(req: NextRequest) {
             }
 
             case "user.deleted": {
-                if (evt.data.id) {
-                    await db.user.deleteMany({
-                        where: { clerkId: evt.data.id },
-                    });
-                }
+                // Projects and payment history must outlive the old sign-in service.
+                console.warn("[Clerk Webhook] A user was deleted in Clerk. Their account here was kept.");
                 break;
             }
 
