@@ -2,11 +2,11 @@
  * Which ways of signing in this build offers. next.config.ts decides it once, at build
  * time, so the server and the browser can never disagree.
  */
-export type AuthMethod = "google" | "github" | "email";
+export type AuthMethod = "google" | "email";
 
 export const AUTH_METHODS: readonly AuthMethod[] = (process.env.NEXT_PUBLIC_AUTH_METHODS ?? "")
     .split(",")
-    .filter((m): m is AuthMethod => m === "google" || m === "github" || m === "email");
+    .filter((m): m is AuthMethod => m === "google" || m === "email");
 
 type Env = Record<string, string | undefined>;
 
@@ -35,7 +35,6 @@ export function isEmailConfigured(env: Env): boolean {
 export function resolveAuthMethods(env: Env): AuthMethod[] {
     const methods: AuthMethod[] = [];
     if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) methods.push("google");
-    if (env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET) methods.push("github");
     if (isEmailConfigured(env)) methods.push("email");
     return methods;
 }

@@ -39,8 +39,6 @@ const authEnv = {
     BETTER_AUTH_URL: baseURL,
     GOOGLE_CLIENT_ID: "e2e",
     GOOGLE_CLIENT_SECRET: "e2e",
-    GITHUB_CLIENT_ID: "e2e",
-    GITHUB_CLIENT_SECRET: "e2e",
     EMAIL_PROVIDER: "console",
     EMAIL_CONSOLE_FILE: ACCOUNTS_INBOX,
 };

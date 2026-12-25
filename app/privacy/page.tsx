@@ -12,7 +12,7 @@ const SERVICES: Array<{ name: string; use: string }> = [
     { name: "Tavily", use: "Searches the web when you turn on Search or start research" },
     { name: "Supabase", use: "Stores accounts, projects and uploaded images" },
     { name: "Render", use: "Hosts this website" },
-    { name: "Google and GitHub", use: "Confirm who you are when you choose to continue with them" },
+    { name: "Google", use: "Confirms who you are when you choose to continue with it" },
     { name: "Gmail", use: "Sends confirmation and password emails if you sign up with an email address" },
     { name: "Stripe", use: "Handles payments and card details" },
     { name: "Arcjet", use: "Checks requests, including your IP address, for bots and abuse" },
@@ -59,7 +59,8 @@ export default function PrivacyPage() {
                         </li>
                         <li>
                             <strong className="font-medium text-z-ink">Your plan:</strong> credits, how they were used, and
-                            payment records. Card details go straight to Stripe and never reach us.
+                            payment records. Card details go straight to Stripe and never reach us. Stripe also asks
+                            for your name and billing address.
                         </li>
                         <li>
                             <strong className="font-medium text-z-ink">Security and performance:</strong> the IP address and
@@ -68,11 +69,11 @@ export default function PrivacyPage() {
                     </ul>
                 </Section>
 
-                <Section title="When you continue with Google or GitHub">
+                <Section title="When you continue with Google">
                     <p>
                         We receive your name, email address, profile picture and an ID that identifies your account. We use
-                        them only to create your account and sign you in. We can&apos;t read your email, files, contacts or
-                        repositories, and we never see your password.
+                        them only to create your account and sign you in. We can&apos;t read your email, files, contacts, and
+                        we never see your password.
                     </p>
                 </Section>
 

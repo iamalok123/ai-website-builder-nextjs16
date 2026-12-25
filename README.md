@@ -64,7 +64,7 @@ A full-stack, enterprise-grade AI Web Application & Component Builder powered by
 - **Bi-Directional Code Synchronization:** Automatic 300ms debounced sync from the editor to the active cloud sandbox, with 3000ms debounced persistence to PostgreSQL.
 
 ### 🔐 Authentication & Atomic Credit Economy
-- **Sign-in:** Google, GitHub, or email and password through Better Auth, with sessions stored in Postgres. A method appears once its keys are set. The build stops when Google sign-in isn't set up.
+- **Sign-in:** Google, or email and password through Better Auth, with sessions stored in Postgres. A method appears once its keys are set. The build stops when Google sign-in isn't set up.
 - **Credits:** A new site costs 10, a polish 5, a change 4 and an error fix 2. Credits are reserved when a run starts, kept when it saves, and returned when it fails or is stopped. Every movement is a row in an append-only history.
 - **Plans:** Free (100 credits a month), Standard (500) and Pro (1,500). `lib/plans/entitlements.ts` is the one place that says what each plan includes. The server enforces it and the pricing page reads from it.
 - **Payments:** Stripe Checkout and customer portal, in test mode only. Credit packs never expire.
@@ -104,7 +104,7 @@ graph TD
 | **Code Editor** | CodeMirror 6 (`@uiw/react-codemirror`) | `^4.25.12` | Pure black IDE editor with multi-language syntax highlighting |
 | **Testing Suite** | Vitest / Playwright | `^5.0.5` / `^1.65.2` | Unit/integration specs & Chromium E2E smoke tests |
 | **Database & ORM** | Prisma / Supabase | `^7.8.0` / `^2.110.6` | PostgreSQL relational database, snapshots & storage |
-| **Authentication** | Better Auth | `1.7.32` | Google, GitHub, email and password |
+| **Authentication** | Better Auth | `1.7.32` | Google, email and password |
 | **Payments** | Stripe (test mode) | `23.4.0` | Plans, credit packs, customer portal |
 | **Security Shield** | Arcjet (`@arcjet/next`) | `^1.8.0` | Bot detection, rate-limiting & Zod schema validation |
 | **Styling** | Tailwind CSS v4 | `^4` | CSS-first utility styling (`@import "tailwindcss";`) |
@@ -202,7 +202,7 @@ ai_website_builder_nextjs_16/
 
 ## ⚙️ Environment Configuration
 
-Copy `.env.example` to `.env` and fill in the values. The **Required** part is needed to run the app. Email login, Stripe payments and GitHub login turn on once their keys are filled in.
+Copy `.env.example` to `.env` and fill in the values. The **Required** part is needed to run the app. Email login and Stripe payments turn on once their keys are filled in.
 
 ---
 

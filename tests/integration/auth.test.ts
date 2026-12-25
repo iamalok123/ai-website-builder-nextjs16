@@ -17,8 +17,6 @@ beforeAll(async () => {
         BETTER_AUTH_URL: ORIGIN,
         GOOGLE_CLIENT_ID: "google-id",
         GOOGLE_CLIENT_SECRET: "google-secret",
-        GITHUB_CLIENT_ID: "github-id",
-        GITHUB_CLIENT_SECRET: "github-secret",
         EMAIL_PROVIDER: "console",
         EMAIL_CONSOLE_FILE: inbox,
         RENDER: "",

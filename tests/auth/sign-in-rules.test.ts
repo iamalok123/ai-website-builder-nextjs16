@@ -43,7 +43,7 @@ describe("which sign-in methods a build offers", () => {
         for (const key of Object.keys(ready)) expect(missingAuthSettings({ ...ready, [key]: "" })).toHaveLength(1);
     });
 
-    it("offers GitHub and email only when they can work", () => {
+    it("offers email only when it can work", () => {
         const gmail = {
             EMAIL_PROVIDER: "gmail",
             GMAIL_SENDER: "a@example.test",
@@ -51,9 +51,8 @@ describe("which sign-in methods a build offers", () => {
             GMAIL_CLIENT_SECRET: "b",
             GMAIL_REFRESH_TOKEN: "c",
         };
-        expect(resolveAuthMethods({ ...ready, GITHUB_CLIENT_ID: "a", GITHUB_CLIENT_SECRET: "b", ...gmail })).toEqual([
+        expect(resolveAuthMethods({ ...ready, ...gmail })).toEqual([
             "google",
-            "github",
             "email",
         ]);
         expect(resolveAuthMethods({ ...ready, ...gmail, GMAIL_REFRESH_TOKEN: "" })).toEqual(["google"]);
