@@ -30,13 +30,11 @@ if (!databaseUrl || !["localhost", "127.0.0.1"].includes(new URL(databaseUrl).ho
     throw new Error("Set E2E_DATABASE_URL to a migrated Postgres database on this computer.");
 }
 
-// Clerk by default. E2E_AUTH=better-auth tests the new sign-in instead.
-const betterAuth = process.env.E2E_AUTH === "better-auth";
 export const ACCOUNTS_INBOX = path.resolve(__dirname, "test-results", "inbox.jsonl");
 
-const PORT = Number(process.env.PLAYWRIGHT_PORT || (betterAuth ? 3098 : 3099));
+const PORT = Number(process.env.PLAYWRIGHT_PORT || 3099);
 const baseURL = process.env.PLAYWRIGHT_BASE_URL || `http://localhost:${PORT}`;
-const betterAuthEnv = {
+const authEnv = {
     BETTER_AUTH_SECRET: "browser-tests-only-0123456789abcdef",
     BETTER_AUTH_URL: baseURL,
     GOOGLE_CLIENT_ID: "e2e",
@@ -49,7 +47,7 @@ const betterAuthEnv = {
 
 export default defineConfig({
     testDir: "./tests/e2e",
-    outputDir: betterAuth ? "test-results/accounts" : "test-results/smoke",
+    outputDir: "test-results/browser",
     fullyParallel: false,
     forbidOnly: Boolean(process.env.CI),
     retries: process.env.CI ? 1 : 0,
@@ -61,7 +59,7 @@ export default defineConfig({
         screenshot: "only-on-failure",
     },
     webServer: {
-        // The build that ships, not the development server: faster pages and the real sign-in choice.
+        // The build that ships, not the development server: faster pages and the real sign-in.
         command: `${process.env.E2E_SKIP_BUILD ? "" : "node ./node_modules/next/dist/bin/next build && "}node ./node_modules/next/dist/bin/next start -p ${PORT}`,
         url: `${baseURL}/api/health`,
         stdout: "pipe",
@@ -76,23 +74,13 @@ export default defineConfig({
                 STRIPE_SECRET_KEY: "",
                 NODE_ENV: "production",
                 ARCJET_KEY: "",
-                ...(betterAuth ? betterAuthEnv : { BETTER_AUTH_SECRET: "" }),
-                NEXT_DIST_DIR: betterAuth ? ".next-playwright/accounts" : ".next-playwright/smoke",
+                ...authEnv,
+                NEXT_DIST_DIR: ".next-playwright/browser",
                 NEXT_TSCONFIG_PATH: "tsconfig.playwright.json",
             }).filter(
                 (entry): entry is [string, string] => typeof entry[1] === "string"
             )
         ),
     },
-    projects: betterAuth
-        ? [{ name: "accounts", testMatch: /accounts\.spec\.ts/, use: { ...devices["Desktop Chrome"] } }]
-        : [
-              { name: "setup", testMatch: /global\.setup\.ts/ },
-              {
-                  name: "chromium",
-                  testMatch: /smoke\.spec\.ts/,
-                  dependencies: ["setup"],
-                  use: { ...devices["Desktop Chrome"] },
-              },
-          ],
+    projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

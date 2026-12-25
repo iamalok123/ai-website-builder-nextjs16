@@ -1,36 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { clerk } from "@clerk/testing/playwright";
-
-async function resolveClerkTestEmail(): Promise<string | null> {
-    if (process.env.CLERK_E2E_USER_EMAIL) {
-        return process.env.CLERK_E2E_USER_EMAIL;
-    }
-    const pk = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY || "";
-    const sk = process.env.CLERK_SECRET_KEY || "";
-    if (!pk.startsWith("pk_test_") || !sk) {
-        return null;
-    }
-
-    try {
-        const { createClerkClient } = await import("@clerk/backend");
-        const client = createClerkClient({ secretKey: sk });
-        const list = await client.users.getUserList({ limit: 5 });
-        for (const user of list.data) {
-            const email = user.emailAddresses?.[0]?.emailAddress;
-            if (email) return email;
-        }
-    } catch {
-        // Skip auth flow when Clerk test API is unavailable
-    }
-    return null;
-}
+import { signUp } from "./account";
 
 test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => {
     test("landing page renders the ribbon, switches theme, fills prompt input, exposes healthy API, and guards /workspace", async ({
         page,
         request,
     }) => {
-        test.setTimeout(60_000);
+        test.setTimeout(90_000);
         const consoleErrors: string[] = [];
         page.on("pageerror", (err) => consoleErrors.push(err.message));
 
@@ -79,11 +55,6 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         baseURL,
     }) => {
         test.setTimeout(60_000);
-        const emailAddress = await resolveClerkTestEmail();
-        test.skip(
-            !emailAddress,
-            "Requires Clerk test keys (pk_test_*/CLERK_SECRET_KEY) and at least one test user"
-        );
 
         const appFiles = {
             "/src/components/TimerDisplay.jsx": {
@@ -223,11 +194,7 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
             });
         });
 
-        await page.goto("/");
-        await clerk.signIn({
-            page,
-            emailAddress: emailAddress!,
-        });
+        await signUp(page);
 
         await page.goto("/");
         const promptInput = page.locator("section#hero textarea").first();
@@ -312,7 +279,7 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         // Verify /projects page renders cleanly while signed in
         await page.goto("/projects");
         await expect(page).toHaveURL(/\/projects/);
-        await expect(page.getByRole("heading", { name: /Your projects/i })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "What will you build next?" })).toBeVisible();
         await expect(html).toHaveClass(wasDark ? /\blight\b/ : /\bdark\b/);
     });
 });

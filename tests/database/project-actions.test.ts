@@ -14,7 +14,7 @@ const mockStorageRemove = vi.fn();
 vi.mock("@/lib/auth/viewer", () => {
   const getIdentity = async () => {
     const { userId } = await mockAuth();
-    return userId ? { userId: "db_owner", legacyClerkId: userId } : null;
+    return userId ? { userId: "db_owner" } : null;
   };
   const getViewer = async () => {
     const identity = await getIdentity();
@@ -65,7 +65,7 @@ describe("Real Project Server Actions (actions/projects.ts)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://demo.supabase.co";
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-key";
   });
 
   it("redirects unauthenticated callers and queries summary fields without full messages JSONB", async () => {
@@ -74,7 +74,7 @@ describe("Real Project Server Actions (actions/projects.ts)", () => {
     mockAuth.mockResolvedValueOnce({ userId: null });
     await expect(getUserProjects()).rejects.toThrow("NEXT_REDIRECT:/sign-in?next=%2Fprojects");
 
-    mockAuth.mockResolvedValueOnce({ userId: "clerk_1" });
+    mockAuth.mockResolvedValueOnce({ userId: "auth_1" });
     const now = new Date("2026-12-01T10:00:00Z");
     mockWorkspaceFindMany.mockResolvedValueOnce([
         {
@@ -114,7 +114,7 @@ describe("Real Project Server Actions (actions/projects.ts)", () => {
     mockAuth.mockResolvedValueOnce({ userId: null });
     expect(await deleteProject("ws_1")).toEqual({ success: false, error: "Unauthorized" });
 
-    mockAuth.mockResolvedValue({ userId: "clerk_owner" });
+    mockAuth.mockResolvedValue({ userId: "auth_owner" });
     mockSharedAssets.mockResolvedValue([]);
 
     mockWorkspaceFindFirst.mockResolvedValueOnce(null);
@@ -172,7 +172,7 @@ describe("Real Project Server Actions (actions/projects.ts)", () => {
 
   it("keeps duplicating behind the Standard plan", async () => {
     const { duplicateProject } = await import("@/actions/projects");
-    mockAuth.mockResolvedValue({ userId: "clerk_owner" });
+    mockAuth.mockResolvedValue({ userId: "auth_owner" });
     expect(await duplicateProject("ws_owned")).toMatchObject({ success: false, upgrade: true });
     expect(mockWorkspaceFindFirst).not.toHaveBeenCalled();
   });

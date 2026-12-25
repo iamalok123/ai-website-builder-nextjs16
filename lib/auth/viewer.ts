@@ -1,9 +1,9 @@
 import "server-only";
 import { cache } from "react";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/prisma";
-import { isBetterAuth } from "@/lib/auth/mode";
-import type { Identity } from "@/lib/auth/legacy-ids";
+import { auth } from "@/lib/auth/server";
 import { settleAccountRow } from "@/lib/credits/account";
 import type { Plan } from "@/lib/plans/catalog";
 
@@ -11,6 +11,10 @@ import type { Plan } from "@/lib/plans/catalog";
  * The one place that answers "who is this?". Routes, pages and actions never talk to
  * the sign-in provider directly and never trust a user ID sent by the browser.
  */
+export interface Identity {
+    userId: string;
+}
+
 export interface Viewer extends Identity {
     name: string;
     email: string;
@@ -27,10 +31,8 @@ export interface Viewer extends Identity {
 
 /** Cheap identity check, for requests that need neither plan nor balance. */
 export const getIdentity = cache(async (): Promise<Identity | null> => {
-    const provider = isBetterAuth
-        ? await import("@/lib/auth/providers/better-auth")
-        : await import("@/lib/auth/providers/clerk");
-    return provider.getIdentity();
+    const session = await auth.api.getSession({ headers: await headers() });
+    return session && { userId: session.user.id };
 });
 
 /** The signed-in person with their current plan and credits, or null. */
@@ -41,7 +43,6 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
         where: { id: identity.userId },
         select: {
             id: true,
-            clerkId: true,
             name: true,
             email: true,
             emailVerified: true,
@@ -61,7 +62,7 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
         ...identity,
         name: row.name,
         email: row.email,
-        emailVerified: row.emailVerified || row.clerkId !== null,
+        emailVerified: row.emailVerified,
         imageUrl: row.imageUrl,
         plan: account.plan,
         credits: account.credits,

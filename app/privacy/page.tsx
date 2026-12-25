@@ -12,7 +12,6 @@ const SERVICES: Array<{ name: string; use: string }> = [
     { name: "Tavily", use: "Searches the web when you turn on Search or start research" },
     { name: "Supabase", use: "Stores accounts, projects and uploaded images" },
     { name: "Render", use: "Hosts this website" },
-    { name: "Clerk", use: "Signs people in, and is being replaced by our own sign-in" },
     { name: "Google and GitHub", use: "Confirm who you are when you choose to continue with them" },
     { name: "Gmail", use: "Sends confirmation and password emails if you sign up with an email address" },
     { name: "Stripe", use: "Handles payments and card details" },

@@ -9,7 +9,7 @@ const mockWorkspaceDeleteMany = vi.fn();
 vi.mock("@/lib/auth/viewer", () => {
   const getIdentity = async () => {
     const { userId } = await mockAuth();
-    return userId ? { userId: "db_user_1", legacyClerkId: userId } : null;
+    return userId ? { userId: "db_user_1" } : null;
   };
   const getViewer = async () => {
     const identity = await getIdentity();
@@ -52,7 +52,7 @@ vi.mock("@/lib/prisma", () => ({
 describe("actions/projects deleteProject cleanup", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockAuth.mockResolvedValue({ userId: "clerk_1" });
+    mockAuth.mockResolvedValue({ userId: "auth_1" });
   });
 
   it("terminates active workspace sandbox after deleting an owned project", async () => {

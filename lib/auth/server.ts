@@ -4,7 +4,6 @@ import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { nextCookies } from "better-auth/next-js";
 import { db } from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
-import { clerkBridge } from "@/lib/auth/clerk-bridge";
 import { appUrlFrom, isEmailConfigured } from "@/lib/auth/mode";
 import { CREDIT_SCALE } from "@/lib/credits/account";
 
@@ -12,7 +11,6 @@ const env = process.env;
 const appUrl = appUrlFrom(env);
 const signInUrl = `${appUrl}/sign-in`;
 
-/** Loaded only when this build uses Better Auth. See lib/auth/mode.ts. */
 export const auth = betterAuth({
     appName: "Zephyre",
     baseURL: appUrl,
@@ -112,5 +110,5 @@ export const auth = betterAuth({
         },
     },
     // nextCookies has to be last.
-    plugins: [clerkBridge(), nextCookies()],
+    plugins: [nextCookies()],
 });

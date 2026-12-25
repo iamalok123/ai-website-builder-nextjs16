@@ -26,7 +26,6 @@ interface LockedRow {
     plan: string;
     legacyPlanUntil: Date | null;
     emailVerified: boolean;
-    clerkId: string | null;
     lastCreditGrantKey: string | null;
 }
 
@@ -134,13 +133,11 @@ function planHasLapsed(row: Pick<LockedRow, "plan" | "legacyPlanUntil">, now: Da
 }
 
 function isFreeRefillDue(
-    row: Pick<LockedRow, "emailVerified" | "clerkId" | "lastCreditGrantKey">,
+    row: Pick<LockedRow, "emailVerified" | "lastCreditGrantKey">,
     plan: Plan,
     now: Date
 ): boolean {
-    // Accounts that came from Clerk were verified there.
-    const verified = row.emailVerified || row.clerkId !== null;
-    return plan === "free" && verified && row.lastCreditGrantKey !== freeRefillMarker(now);
+    return plan === "free" && row.emailVerified && row.lastCreditGrantKey !== freeRefillMarker(now);
 }
 
 /**
@@ -151,7 +148,7 @@ function isFreeRefillDue(
 export async function lockAccount(tx: Tx, userId: string, now = new Date()): Promise<CreditAccount | null> {
     const rows = await tx.$queryRaw<LockedRow[]>`
         SELECT "id", "credits", "purchasedCredits", "creditScale", "plan", "legacyPlanUntil",
-               "emailVerified", "clerkId", "lastCreditGrantKey"
+               "emailVerified", "lastCreditGrantKey"
         FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
     const row = rows[0];
     if (!row) return null;
@@ -232,7 +229,6 @@ export async function getCreditAccount(userId: string, now = new Date()): Promis
             plan: true,
             legacyPlanUntil: true,
             emailVerified: true,
-            clerkId: true,
             lastCreditGrantKey: true,
         },
     });

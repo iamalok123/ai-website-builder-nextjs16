@@ -12,6 +12,7 @@ import { clawBackPackCredits, grantPackCredits, grantPlanCredits } from "@/lib/c
 import { recordTokens } from "@/lib/credits/token-recorder";
 import { claimDailyRun, withUsageTracking } from "@/lib/credits/usage";
 import { ACTION_COST, type CreditAction } from "@/lib/plans/catalog";
+import { reconcileStaleRuns } from "@/lib/run-reconcile";
 import { balance, createUser, historySum } from "./helpers";
 
 const reserve = (userId: string, action: CreditAction = "new_site", extra: { workspaceId?: string; requestId?: string } = {}) =>
@@ -124,7 +125,7 @@ describe("settling runs", () => {
 
 describe("refills and the new scale", () => {
     it("moves an old balance to the new scale once and tops it up", async () => {
-        const user = await createUser({ credits: 8, creditScale: 1, clerkId: randomUUID(), emailVerified: false, lastCreditGrantKey: null });
+        const user = await createUser({ credits: 8, creditScale: 1, lastCreditGrantKey: null });
         await Promise.all([1, 2, 3, 4].map(() => getCreditAccount(user.id)));
         expect((await balance(user.id)).credits).toBe(100);
         const rows = await db.creditTransaction.findMany({ where: { userId: user.id }, orderBy: { createdAt: "asc" } });
@@ -231,4 +232,16 @@ describe("database security", () => {
             WHERE nspname = 'public' AND relkind = 'r' AND NOT relrowsecurity AND relname LIKE ANY (ARRAY['Auth%','Credit%','AiUsage','Subscription','Payment','StripeEvent'])`;
         expect(open).toEqual([]);
     });
+});
+
+it("returns the credit of a run that the previous version left unfinished, once", async () => {
+    const user = await createUser({ credits: 50 });
+    const old = new Date(Date.now() - 3_600_000);
+    const ws = await db.workspace.create({
+        data: { userId: user.id, title: "t", messages: [], activeRequestId: `pending:${randomUUID()}` },
+    });
+    await db.$executeRaw`UPDATE "Workspace" SET "updatedAt" = ${old} WHERE id = ${ws.id}`;
+    await Promise.all([reconcileStaleRuns(), reconcileStaleRuns()]);
+    await reconcileStaleRuns();
+    expect((await balance(user.id)).credits).toBe(60);
 });

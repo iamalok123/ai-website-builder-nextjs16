@@ -17,7 +17,7 @@ const mockWorkspaceMessageCreateMany = vi.fn();
 vi.mock("@/lib/auth/viewer", () => {
   const getIdentity = async () => {
     const { userId } = await mockAuth();
-    return userId ? { userId: "db_owner", legacyClerkId: userId } : null;
+    return userId ? { userId: "db_owner" } : null;
   };
   const getViewer = async () => {
     const identity = await getIdentity();
@@ -180,7 +180,7 @@ describe("Workspace Data Schemas, Normalization & Snapshots", () => {
       const { updateWorkspaceFileData, revertWorkspaceSnapshot } = await import("@/actions/workspace");
       const { compressWorkspaceFileData } = await import("@/lib/workspace-persistence");
 
-      mockAuth.mockResolvedValue({ userId: "clerk_owner" });
+      mockAuth.mockResolvedValue({ userId: "auth_owner" });
       mockUserFindUnique.mockResolvedValue({ id: "db_owner" });
 
       // Simulated conflict when another tab / AI run already bumped version

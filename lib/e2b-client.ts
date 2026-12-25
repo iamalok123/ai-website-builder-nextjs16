@@ -174,17 +174,16 @@ export async function createE2bSandbox(
 
 /**
  * Verifies that the requested E2B sandbox exists and belongs to the signed-in user.
- * Previews started before the sign-in change are tagged with the user's old Clerk ID.
  */
 export async function verifySandboxOwnership(
     sandboxId: string,
-    owner: { userId: string; legacyClerkId: string | null }
+    owner: { userId: string }
 ): Promise<"authorized" | "forbidden" | "not_found"> {
     const apiKey = getE2bApiKey();
     try {
         const info = await Sandbox.getInfo(sandboxId, { apiKey });
         const metadataOwner = info?.metadata?.ownerId;
-        if (!metadataOwner || (metadataOwner !== owner.userId && metadataOwner !== owner.legacyClerkId)) {
+        if (!metadataOwner || metadataOwner !== owner.userId) {
             return "forbidden";
         }
         return "authorized";

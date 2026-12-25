@@ -41,7 +41,7 @@ const mockAjProtect = vi.fn();
 vi.mock("@/lib/auth/viewer", () => {
   const getIdentity = async () => {
     const { userId } = await mockAuth();
-    return userId ? { userId: "db_user_a", legacyClerkId: userId } : null;
+    return userId ? { userId: "db_user_a" } : null;
   };
   const getViewer = async () => {
     const identity = await getIdentity();
@@ -165,7 +165,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
   it("blocks cross-user sandbox access with 403 and sets HttpOnly proxy cookie without leaking token in JSON", async () => {
     const { POST } = await import("@/app/api/sandbox/route");
 
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a" });
     mockVerifySandboxOwnership.mockResolvedValue("forbidden");
 
     const forbiddenReq = new NextRequest("http://localhost/api/sandbox", {
@@ -176,6 +176,21 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
 
     const forbiddenRes = await POST(forbiddenReq);
     expect(forbiddenRes.status).toBe(403);
+    expect(mockConnectE2bSandbox).not.toHaveBeenCalled();
+
+    // The person's own project still points at a preview with an old owner label:
+    // it is reported as expired, so a fresh one starts, and the old one is never opened.
+    mockWorkspaceFindFirst.mockResolvedValueOnce({ id: "ws_own" });
+    const oldLabel = await POST(new NextRequest(forbiddenReq.url, {
+      method: "POST",
+      body: JSON.stringify({ action: "sync", sandboxId: "sb-old", changedFiles: { "/src/App.jsx": { code: "" } } }),
+      headers: { "Content-Type": "application/json" },
+    }));
+    expect(oldLabel.status).toBe(404);
+    expect((await oldLabel.json()).code).toBe("SANDBOX_EXPIRED");
+    expect(mockWorkspaceFindFirst).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { userId: "db_user_a", sandboxId: "sb-old" } })
+    );
     expect(mockConnectE2bSandbox).not.toHaveBeenCalled();
 
     mockCreateE2bSandbox.mockResolvedValue({ sandboxId: "sb-owned-1" });
@@ -205,7 +220,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
 
   it("supports POST in /api/sandbox/proxy, reads HttpOnly cookie token, and blocks external 3xx SSRF redirects", async () => {
     const { POST } = await import("@/app/api/sandbox/proxy/route");
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a" });
     mockVerifySandboxOwnership.mockResolvedValue("authorized");
 
     const fetchSpy = vi
@@ -253,7 +268,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
     const { POST: improvePost } = await import("@/app/api/improve/route");
 
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a" });
     mockUserFindUnique.mockResolvedValue({ id: "db_user_a", credits: 10, plan: "pro" });
     mockWorkspaceFindUnique.mockResolvedValue(null);
 
@@ -290,7 +305,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
   it("rejects malformed fileData payloads in updateWorkspaceFileData via Zod schema", async () => {
     const { updateWorkspaceFileData } = await import("@/actions/workspace");
 
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a" });
     mockUserFindUnique.mockResolvedValue({ id: "db_user_a" });
 
     await updateWorkspaceFileData(
@@ -305,7 +320,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
   it("gates /api/improve and image prompts by plan before any AI call or charge", async () => {
     const { POST: improvePost } = await import("@/app/api/improve/route");
     const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a" });
     const send = (post: typeof genPost, url: string, body: object) =>
       post(new NextRequest(`http://localhost${url}`, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }));
     const improve = { workspaceId: "ws_1", userRequest: "Add dark mode" };
@@ -332,7 +347,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     clearNpmValidationCache();
 
     mockAuth.mockResolvedValue({
-      userId: "clerk_user_a",
+      userId: "auth_user_a",
       has: ({ plan }: { plan: string }) => plan === "pro",
     });
     mockUserFindUnique
@@ -481,7 +496,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     const { POST: improvePost } = await import("@/app/api/improve/route");
 
     mockAuth.mockResolvedValue({
-      userId: "clerk_user_a",
+      userId: "auth_user_a",
       has: ({ plan }: { plan: string }) => plan === "pro",
     });
     mockUserFindUnique
@@ -553,7 +568,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     process.env.ARCJET_KEY = "ajkey_test_mock";
 
     try {
-      mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+      mockAuth.mockResolvedValue({ userId: "auth_user_a" });
 
       mockAjProtect.mockResolvedValueOnce({
         isErrored: () => false,
@@ -631,7 +646,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
     const { GET: getWorkspace } = await import("@/app/api/workspace/[id]/route");
 
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a" });
 
     // 1. Not enough credits stops the run before any AI call
     mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 1, plan: "free" });
@@ -721,7 +736,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     const { GET: queryProxyGet } = await import("@/app/api/sandbox/proxy/route");
     const { GET: pathProxyGet } = await import("@/app/api/sandbox/proxy/[sandboxId]/[[...path]]/route");
 
-    mockAuth.mockResolvedValue({ userId: "clerk_attacker" });
+    mockAuth.mockResolvedValue({ userId: "auth_attacker" });
     mockVerifySandboxOwnership.mockResolvedValue("forbidden");
 
     const forbiddenQueryRes = await queryProxyGet(
@@ -735,7 +750,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     );
     expect(forbiddenPathRes.status).toBe(403);
 
-    mockAuth.mockResolvedValue({ userId: "clerk_owner" });
+    mockAuth.mockResolvedValue({ userId: "auth_owner" });
     mockVerifySandboxOwnership.mockResolvedValue("authorized");
 
     const fetchSpy = vi
@@ -798,7 +813,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
   it("persists workspace.sandboxId, removes deleted files during sync, and reports backendError on health checks", async () => {
     const { POST: sandboxPost } = await import("@/app/api/sandbox/route");
 
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a" });
     mockWorkspaceFindFirst.mockResolvedValueOnce({ id: "ws_1", sandboxId: "sb_stale_old" });
     mockCreateE2bSandbox.mockResolvedValueOnce({ sandboxId: "sb_new_2" });
     mockWriteFilesToSandbox.mockResolvedValueOnce({ stack: "react-node" });
@@ -886,7 +901,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
   it("emits incremental SSE file events during streaming before final done event", async () => {
     const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
 
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a" });
     mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 5, plan: "free" });
     mockWorkspaceCreate.mockResolvedValue({ id: "ws_stream_1" });
     mockWorkspaceUpdate.mockResolvedValue({ id: "ws_stream_1" });
@@ -947,7 +962,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
   it("streams tagged-protocol files, adds the starter kit, and records the prompt version", async () => {
     const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
 
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a" });
     mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 5, plan: "free" });
     mockWorkspaceCreate.mockResolvedValue({ id: "ws_tags_1" });
     mockWorkspaceUpdate.mockResolvedValue({ id: "ws_tags_1" });
@@ -1013,7 +1028,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
   it("applies tagged follow-up edits, repairs a failed SEARCH block on the light model, and uses Lite for small edits", async () => {
     const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
 
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a" });
     mockUserFindUnique.mockResolvedValue({ id: "db_user_a", credits: 5, plan: "free" });
     mockWorkspaceFindUnique.mockResolvedValue({
       id: "ws_edit_1",
@@ -1102,7 +1117,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
 
   it("validates request payloads with Zod, skips historical binary image fetches to cap memory, and enables conditional search/URL tools", async () => {
     const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a" });
 
     // A message without text should fail validation with 400
     const badReqRes = await genPost(
@@ -1222,7 +1237,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
   it("gates /api/research to Pro users cleanly and executes Tavily search + Gemini Flash synthesis", async () => {
     const { POST: researchPost } = await import("@/app/api/research/route");
 
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a", has: () => false });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a", has: () => false });
     mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "free" });
     const freeRes = await researchPost(
       new NextRequest("http://localhost/api/research", {
@@ -1235,7 +1250,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
 
     const prevKey = process.env.TAVILY_API_KEY;
     delete process.env.TAVILY_API_KEY;
-    mockAuth.mockResolvedValue({ userId: "clerk_user_a", has: ({ plan }: { plan: string }) => plan === "pro" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_a", has: ({ plan }: { plan: string }) => plan === "pro" });
     mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "pro" });
     const missingKeyRes = await researchPost(
       new NextRequest("http://localhost/api/research", {
@@ -1309,7 +1324,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(unauthRes.status).toBe(401);
 
     // 2. Cross-user workspace ownership rejected with 403 on /api/visual-audit
-    mockAuth.mockResolvedValueOnce({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValueOnce({ userId: "auth_user_a" });
     mockWorkspaceFindFirst.mockResolvedValueOnce(null);
     const foreignWsRes = await auditPost(
       new NextRequest("http://localhost/api/visual-audit", {
@@ -1321,7 +1336,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(foreignWsRes.status).toBe(403);
 
     // 3. Cross-user sandbox ownership rejected with 403 on /api/sandbox screenshot
-    mockAuth.mockResolvedValueOnce({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValueOnce({ userId: "auth_user_a" });
     mockVerifySandboxOwnership.mockResolvedValueOnce("forbidden");
     const foreignShotRes = await sandboxPost(
       new NextRequest("http://localhost/api/sandbox", {
@@ -1333,7 +1348,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(foreignShotRes.status).toBe(403);
 
     // 4. Owned /api/visual-audit captures sandbox screenshots and returns Vision + telemetry critique
-    mockAuth.mockResolvedValueOnce({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValueOnce({ userId: "auth_user_a" });
     mockWorkspaceFindFirst.mockResolvedValueOnce({
       id: "ws_1",
       userId: "db_user_a",
@@ -1385,7 +1400,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(auditJson.surgicalFixPrompt).toContain("Collapse header navigation");
 
     // 5. Classified 422 response when sandbox preview port 3000 is not responding
-    mockAuth.mockResolvedValueOnce({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValueOnce({ userId: "auth_user_a" });
     mockWorkspaceFindFirst.mockResolvedValueOnce({
       id: "ws_1",
       userId: "db_user_a",
@@ -1410,7 +1425,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(previewDownJson.code).toBe("PREVIEW_NOT_READY");
 
     // 6. Classified 503 response when Chromium shared libs remain unavailable
-    mockAuth.mockResolvedValueOnce({ userId: "clerk_user_a" });
+    mockAuth.mockResolvedValueOnce({ userId: "auth_user_a" });
     mockWorkspaceFindFirst.mockResolvedValueOnce({
       id: "ws_1",
       userId: "db_user_a",

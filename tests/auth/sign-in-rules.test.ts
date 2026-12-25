@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveAuthSetup } from "@/lib/auth/mode";
+import { appUrlFrom, missingAuthSettings, resolveAuthMethods } from "@/lib/auth/mode";
 import { safeReturnPath } from "@/lib/auth/return-path";
 
 describe("where people go after signing in", () => {
@@ -23,7 +23,14 @@ describe("where people go after signing in", () => {
     });
 });
 
-describe("which sign-in system a build uses", () => {
+it("follows the development server's port on localhost, and nowhere else", () => {
+    const local = { BETTER_AUTH_URL: "http://localhost:3000", PORT: "3001" };
+    expect(appUrlFrom({ ...local, NODE_ENV: "development" })).toBe("http://localhost:3001");
+    expect(appUrlFrom({ ...local, NODE_ENV: "production" })).toBe("http://localhost:3000");
+    expect(appUrlFrom({ BETTER_AUTH_URL: "https://app.example.test/", PORT: "10000", NODE_ENV: "development" })).toBe("https://app.example.test");
+});
+
+describe("which sign-in methods a build offers", () => {
     const ready = {
         BETTER_AUTH_SECRET: "x".repeat(32),
         RENDER_EXTERNAL_URL: "https://app.example.test",
@@ -31,11 +38,9 @@ describe("which sign-in system a build uses", () => {
         GOOGLE_CLIENT_SECRET: "secret",
     };
 
-    it("switches only when the secret, the address and Google are all set", () => {
-        expect(resolveAuthSetup(ready)).toEqual({ provider: "better-auth", methods: ["google"] });
-        for (const key of Object.keys(ready)) {
-            expect(resolveAuthSetup({ ...ready, [key]: "" }).provider).toBe("clerk");
-        }
+    it("refuses to build a site nobody could sign in to", () => {
+        expect(missingAuthSettings(ready)).toEqual([]);
+        for (const key of Object.keys(ready)) expect(missingAuthSettings({ ...ready, [key]: "" })).toHaveLength(1);
     });
 
     it("offers GitHub and email only when they can work", () => {
@@ -46,11 +51,11 @@ describe("which sign-in system a build uses", () => {
             GMAIL_CLIENT_SECRET: "b",
             GMAIL_REFRESH_TOKEN: "c",
         };
-        expect(resolveAuthSetup({ ...ready, GITHUB_CLIENT_ID: "a", GITHUB_CLIENT_SECRET: "b", ...gmail }).methods).toEqual([
+        expect(resolveAuthMethods({ ...ready, GITHUB_CLIENT_ID: "a", GITHUB_CLIENT_SECRET: "b", ...gmail })).toEqual([
             "google",
             "github",
             "email",
         ]);
-        expect(resolveAuthSetup({ ...ready, ...gmail, GMAIL_REFRESH_TOKEN: "" }).methods).toEqual(["google"]);
+        expect(resolveAuthMethods({ ...ready, ...gmail, GMAIL_REFRESH_TOKEN: "" })).toEqual(["google"]);
     });
 });

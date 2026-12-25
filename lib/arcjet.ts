@@ -6,7 +6,7 @@ import arcjet, {
 
 // Note: Route-level Arcjet client for /api/gen-ai-code and /api/improve.
 // shield + detectBot handled globally in proxy.ts,
-// Characteristics: "userId" means each Clerk user gets their own token bucket,
+// Characteristics: "userId" means each user gets their own token bucket,
 // so corporate offices / VPNs sharing an IP don't share rate limits.
 
 const warnedContexts = new Set<string>();

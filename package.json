@@ -23,7 +23,6 @@
     "@babel/parser": "^7.29.7",
     "@base-ui/react": "^1.6.0",
     "@better-auth/prisma-adapter": "1.7.32",
-    "@clerk/nextjs": "^7.5.18",
     "@codemirror/lang-css": "^6.3.1",
     "@codemirror/lang-html": "^6.4.12",
     "@codemirror/lang-javascript": "^6.2.5",
@@ -58,7 +57,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@clerk/testing": "^2.3.13",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^22",

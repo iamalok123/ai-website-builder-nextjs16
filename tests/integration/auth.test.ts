@@ -7,12 +7,6 @@ import { db } from "@/lib/prisma";
 
 const ORIGIN = "http://localhost:3000";
 const inbox = path.join(mkdtempSync(path.join(tmpdir(), "mail-")), "inbox.jsonl");
-const clerkUser = vi.fn();
-vi.mock("@clerk/nextjs/server", () => ({
-    createClerkClient: () => ({
-        authenticateRequest: async () => ({ isSignedIn: Boolean(clerkUser()), toAuth: () => ({ userId: clerkUser() }) }),
-    }),
-}));
 
 let handler: (req: Request) => Promise<Response>;
 let ip = 0;
@@ -27,8 +21,6 @@ beforeAll(async () => {
         GITHUB_CLIENT_SECRET: "github-secret",
         EMAIL_PROVIDER: "console",
         EMAIL_CONSOLE_FILE: inbox,
-        CLERK_SECRET_KEY: "sk_test_x",
-        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_x",
         RENDER: "",
     });
     handler = (await import("@/lib/auth/server")).auth.handler;
@@ -153,10 +145,10 @@ describe("email and password", () => {
 });
 
 describe("Google", () => {
-    it("opens the existing account of someone who came from Clerk, with everything in it", async () => {
+    it("opens the existing account of someone from before the move, with everything in it", async () => {
         const email = newEmail();
         const existing = await db.user.create({
-            data: { clerkId: `clerk_${randomUUID()}`, name: "Old", email, imageUrl: "", emailVerified: true, credits: 48, creditScale: 1, plan: "standard" },
+            data: { clerkId: `old_${randomUUID()}`, name: "Old", email, imageUrl: "", emailVerified: true, credits: 48, creditScale: 1, plan: "standard" },
         });
         await db.workspace.create({ data: { userId: existing.id, title: "Mine", messages: [] } });
         const b = browser();
@@ -194,34 +186,5 @@ describe("Google", () => {
         await google(browser(), { sub: randomUUID(), email, email_verified: true });
         const account = await db.authAccount.findFirstOrThrow({ where: { user: { email } } });
         expect(account.accessToken).not.toBe("a");
-    });
-});
-
-describe("people already signed in with Clerk", () => {
-    it("carries the session over, and signing out really signs out", async () => {
-        const clerkId = `clerk_${randomUUID()}`;
-        const user = await db.user.create({ data: { clerkId, name: "Old", email: newEmail(), imageUrl: "", emailVerified: true } });
-        const b = browser();
-        b.jar.set("__session", "clerk-token");
-        b.jar.set("__client_uat", "1700000000");
-        clerkUser.mockReturnValue(clerkId);
-        const res = await b.go("/clerk-bridge?next=%2Fprojects");
-        expect(res.headers.get("location")).toBe("/projects");
-        expect((await b.user())?.id).toBe(user.id);
-        expect(b.jar.has("__session")).toBe(false);
-        await b.go("/sign-out", {});
-        expect(await b.user()).toBeNull();
-    });
-
-    it("never signs in someone it can't verify, and never makes an account", async () => {
-        const before = await db.user.count();
-        for (const id of [null, `clerk_${randomUUID()}`]) {
-            clerkUser.mockReturnValue(id);
-            const b = browser();
-            const res = await b.go("/clerk-bridge?next=https%3A%2F%2Fevil.test");
-            expect(res.headers.get("location")).toBe("/sign-in?next=%2F");
-            expect(await b.user()).toBeNull();
-        }
-        expect(await db.user.count()).toBe(before);
     });
 });

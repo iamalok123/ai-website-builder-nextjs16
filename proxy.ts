@@ -1,9 +1,6 @@
 import arcjet, { detectBot, shield } from "@arcjet/next";
-import { clerkMiddleware } from "@clerk/nextjs/server";
 import { getSessionCookie } from "better-auth/cookies";
-import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
-import { mayHaveClerkSession } from "@/lib/auth/clerk-cookies";
-import { isBetterAuth } from "@/lib/auth/mode";
+import { NextResponse, type NextRequest } from "next/server";
 
 
 // Global Arcjet client 
@@ -84,51 +81,16 @@ async function guardRequest(req: NextRequest): Promise<NextResponse | null> {
 const isMachineRoute = (pathname: string) =>
     ["/api/health", "/api/webhooks", "/api/inngest"].some((prefix) => pathname.startsWith(prefix));
 
-const withClerk = clerkMiddleware(async (auth, req) => {
-    if (isMachineRoute(req.nextUrl.pathname)) return NextResponse.next();
-    const blocked = await guardRequest(req);
-    if (blocked) return blocked;
-
-    const { userId } = await auth();
-    if (!userId && isProtected(req.nextUrl.pathname)) return toSignIn(req);
-    return NextResponse.next();
-});
-
-/** Lets Clerk check an old session, then hands it over to the new system. */
-const withClerkBridge = clerkMiddleware(async (auth, req) => {
-    const { userId } = await auth();
-    const next = `${req.nextUrl.pathname}${req.nextUrl.search}`;
-    if (userId) {
-        const url = new URL("/api/auth/clerk-bridge", req.url);
-        url.searchParams.set("next", next);
-        return NextResponse.redirect(url);
-    }
-    return isProtected(req.nextUrl.pathname) ? toSignIn(req) : NextResponse.next();
-});
-
-const bridgeIsOn = () =>
-    process.env.CLERK_BRIDGE !== "off" &&
-    Boolean(process.env.CLERK_SECRET_KEY && process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
-
-async function withBetterAuth(req: NextRequest, event: NextFetchEvent) {
+export default async function proxy(req: NextRequest) {
     const { pathname } = req.nextUrl;
     if (isMachineRoute(pathname)) return NextResponse.next();
     const blocked = await guardRequest(req);
     if (blocked) return blocked;
 
     // A cookie proves nothing by itself. Pages, actions and routes do the real check.
-    if (pathname.startsWith("/api/") || getSessionCookie(req, { cookiePrefix: "zephyre" })) {
-        return NextResponse.next();
-    }
-    const isPageVisit = req.method === "GET" && req.headers.get("next-router-prefetch") !== "1";
-    const isAuthPage = /^\/(sign-in|sign-up|forgot-password|reset-password)(\/|$)/.test(pathname);
-    if (isPageVisit && !isAuthPage && bridgeIsOn() && mayHaveClerkSession(req.cookies.getAll())) {
-        return withClerkBridge(req, event);
-    }
-    return isProtected(pathname) ? toSignIn(req) : NextResponse.next();
+    if (isProtected(pathname) && !getSessionCookie(req, { cookiePrefix: "zephyre" })) return toSignIn(req);
+    return NextResponse.next();
 }
-
-export default isBetterAuth ? withBetterAuth : withClerk;
 
 
 export const config = {
@@ -137,7 +99,5 @@ export const config = {
         '/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)',
         // Always run for API routes
         '/(api|trpc)(.*)',
-        // Always run for Clerk-specific frontend API routes
-        '/__clerk/(.*)',
     ],
 }

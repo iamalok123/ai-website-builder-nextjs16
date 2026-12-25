@@ -14,7 +14,7 @@ datasource db {
 
 model User {
   id                 String    @id @default(cuid())
-  /// Only for accounts created before the move to Better Auth.
+  /// ID from the sign-in service used before December 2026. No longer read.
   clerkId            String?   @unique
   name               String
   email              String    @unique
@@ -27,7 +27,7 @@ model User {
   /// 1 = balance from the old "1 credit per generation" scale, 10 = current scale.
   creditScale        Int       @default(1)
   plan               String    @default("free")
-  /// End of a month that was paid through Clerk Billing.
+  /// End of a month that was paid before the move to Stripe.
   legacyPlanUntil    DateTime?
   stripeCustomerId   String?   @unique
   lastCreditGrantKey String?

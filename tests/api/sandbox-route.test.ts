@@ -19,7 +19,7 @@ const mockWorkspaceUpdateMany = vi.fn();
 vi.mock("@/lib/auth/viewer", () => {
   const getIdentity = async () => {
     const { userId } = await mockAuth();
-    return userId ? { userId: "db_user_1", legacyClerkId: userId } : null;
+    return userId ? { userId: "db_user_1" } : null;
   };
   const getViewer = async () => {
     const identity = await getIdentity();
@@ -70,7 +70,7 @@ vi.mock("@/lib/prisma", () => ({
 describe("Real /api/sandbox & /api/sandbox/proxy Handlers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockAuth.mockResolvedValue({ userId: "clerk_user_1" });
+    mockAuth.mockResolvedValue({ userId: "auth_user_1" });
     mockVerifySandboxOwnership.mockResolvedValue("authorized");
     mockWorkspaceUpdateMany.mockResolvedValue({ count: 1 });
   });

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getIdentity } from "@/lib/auth/viewer";
-import type { Identity } from "@/lib/auth/legacy-ids";
+import type { Identity } from "@/lib/auth/viewer";
 import { verifySandboxOwnership } from "@/lib/e2b";
 import {
     extractE2bSandboxIdFromHost,

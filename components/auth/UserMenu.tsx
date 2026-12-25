@@ -1,6 +1,6 @@
 "use client";
 
-import { CreditCardIcon, FolderIcon, LogOutIcon, ReceiptTextIcon, UserIcon } from "lucide-react";
+import { CreditCardIcon, FolderIcon, LogOutIcon, ReceiptTextIcon } from "lucide-react";
 import Link from "next/link";
 import { useSession } from "@/components/auth/session-context";
 import { PlanBadge } from "@/components/PlanBadge";
@@ -18,7 +18,7 @@ import { openBillingPortal } from "@/lib/billing/client";
 import { openPricing } from "@/lib/pricing-dialog";
 
 export function UserMenu() {
-    const { name, email, imageUrl, signOut, manageAccount } = useSession();
+    const { name, email, imageUrl, signOut } = useSession();
     const { plan, hasBilling } = useAccount(true);
 
     return (
@@ -54,12 +54,6 @@ export function UserMenu() {
                         <DropdownMenuItem onClick={() => void openBillingPortal()}>
                             <ReceiptTextIcon />
                             Billing and invoices
-                        </DropdownMenuItem>
-                    ) : null}
-                    {manageAccount ? (
-                        <DropdownMenuItem onClick={manageAccount}>
-                            <UserIcon />
-                            Account settings
                         </DropdownMenuItem>
                     ) : null}
                 </DropdownMenuGroup>

@@ -1,5 +1,5 @@
 import { getIdentity } from "@/lib/auth/viewer";
-import type { Identity } from "@/lib/auth/legacy-ids";
+import type { Identity } from "@/lib/auth/viewer";
 import { emitInngestEvent } from "@/lib/inngest/client";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -35,7 +35,16 @@ async function ensureOwnedSandbox(
     owner: Identity,
     expiredMessage = "Sandbox is not running or has expired. Please re-boot."
 ): Promise<{ expired: boolean; errorResponse?: NextResponse }> {
-    const access = await verifySandboxOwnership(sandboxId, owner);
+    let access = await verifySandboxOwnership(sandboxId, owner);
+    if (access === "forbidden") {
+        // A preview from before December 2026 carries an older owner label. When it is the one saved
+        // on the person's own project, start a fresh preview. The old one is never opened.
+        const ownProject = await db.workspace.findFirst({
+            where: { userId: owner.userId, sandboxId },
+            select: { id: true },
+        });
+        if (ownProject) access = "not_found";
+    }
     if (access === "forbidden") {
         return {
             expired: false,

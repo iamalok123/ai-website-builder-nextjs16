@@ -28,7 +28,7 @@ export async function userIdForCustomer(customer: string | { id: string } | null
     return user?.id ?? null;
 }
 
-/** The best plan any live subscription gives, or what is left of a month paid through Clerk. */
+/** The best plan any live subscription gives, or what is left of a month paid before the move to Stripe. */
 async function currentPlan(tx: Tx, userId: string, now = new Date()): Promise<{ plan: Plan; fromStripe: boolean }> {
     const live = await tx.subscription.findMany({
         where: { userId, status: { in: [...ENTITLING_STATUSES] } },

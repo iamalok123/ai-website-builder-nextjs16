@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Funnel_Display, Funnel_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider"
+import { AuthProvider } from "@/components/auth/BetterAuthProvider";
 import Header from "@/components/Header";
 import { LazyPricingDialog } from "@/components/LazyPricingDialog";
 import { Toaster } from "@/components/ui/sonner";
@@ -43,12 +44,6 @@ export const metadata: Metadata = {
     apple: "/apple-touch-icon.png",
   },
 };
-
-/** Only the sign-in system this build uses reaches the browser. */
-const { AuthProvider } =
-  process.env.NEXT_PUBLIC_AUTH_PROVIDER === "better-auth"
-    ? await import("@/components/auth/BetterAuthProvider")
-    : await import("@/components/auth/ClerkAuthProvider");
 
 export default function RootLayout({
   children,
