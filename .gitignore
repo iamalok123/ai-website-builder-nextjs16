@@ -60,3 +60,5 @@ detail.mdx
 
 # live eval reports
 /evals/results/
+.claude
+skills-lock.json
