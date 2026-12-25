@@ -64,9 +64,10 @@ A full-stack, enterprise-grade AI Web Application & Component Builder powered by
 - **Bi-Directional Code Synchronization:** Automatic 300ms debounced sync from the editor to the active cloud sandbox, with 3000ms debounced persistence to PostgreSQL.
 
 ### 🔐 Authentication & Atomic Credit Economy
-- **Clerk Authentication:** Frictionless user sign-up, sign-in, and session management (`@clerk/nextjs`) with resilient fallback handlers for concurrent user creation.
-- **Atomic Credit Ledger:** New users receive 10 initial credits. Deductions use conditional atomic operations (`credits: { gte: CREDIT_COST }`) executed only upon successful stream completion, safeguarding users from credit loss during network disconnects.
-- **Non-Blocking Credit Streaming:** Credits are fetched asynchronously via client-side `UserCreditBadge`, keeping navbar rendering blazing fast without blocking SSR.
+- **Sign-in:** Google, GitHub, or email and password through Better Auth, with sessions stored in Postgres. The site keeps using Clerk until the new keys are set, and people who are signed in with Clerk are carried over.
+- **Credits:** A new site costs 10, a polish 5, a change 4 and an error fix 2. Credits are reserved when a run starts, kept when it saves, and returned when it fails or is stopped. Every movement is a row in an append-only history.
+- **Plans:** Free (100 credits a month), Standard (500) and Pro (1,500). `lib/plans/entitlements.ts` is the one place that says what each plan includes. The server enforces it and the pricing page reads from it.
+- **Payments:** Stripe Checkout and customer portal, in test mode only. Credit packs never expire.
 
 ### 🛡️ Enterprise-Grade Security
 - **Arcjet Security Engine:** Integrated `@arcjet/next` to block bot pings, mitigate AI prompt injection attacks, and shield against malicious rate abuse.
@@ -79,7 +80,7 @@ A full-stack, enterprise-grade AI Web Application & Component Builder powered by
 ```mermaid
 graph TD
     User([User Browser]) -->|HTTP / SSE Request| NextApp[Next.js 16 App Router]
-    NextApp -->|Session Auth| Clerk[Clerk Auth Provider]
+    NextApp -->|Session Auth| Auth[Better Auth or Clerk]
     NextApp -->|Bot & Threat Check| Arcjet[Arcjet Security Engine]
     NextApp -->|Stream Prompt & History| Gemini[Google Gemini 4 Hydrogen / 3.8 Flash]
     NextApp -->|Validate NPM Packages| NPMRegistry[NPM Registry API]
@@ -103,7 +104,8 @@ graph TD
 | **Code Editor** | CodeMirror 6 (`@uiw/react-codemirror`) | `^4.25.12` | Pure black IDE editor with multi-language syntax highlighting |
 | **Testing Suite** | Vitest / Playwright | `^5.0.5` / `^1.65.2` | Unit/integration specs & Chromium E2E smoke tests |
 | **Database & ORM** | Prisma / Supabase | `^7.8.0` / `^2.110.6` | PostgreSQL relational database, snapshots & storage |
-| **Authentication** | Clerk | `^7.5.18` | User identity, billing plans & webhook verification |
+| **Authentication** | Better Auth (Clerk until switched) | `1.7.32` | Google, GitHub, email and password |
+| **Payments** | Stripe (test mode) | `23.4.0` | Plans, credit packs, customer portal |
 | **Security Shield** | Arcjet (`@arcjet/next`) | `^1.8.0` | Bot detection, rate-limiting & Zod schema validation |
 | **Styling** | Tailwind CSS v4 | `^4` | CSS-first utility styling (`@import "tailwindcss";`) |
 
@@ -118,7 +120,7 @@ ai_website_builder_nextjs_16/
 │   ├── user.ts                      # Asynchronous credit & subscription plan retrieval
 │   └── workspace.ts                 # Workspace retrieval and file update mutations
 ├── app/                             # Next.js 16 App Router Entry Point
-│   ├── (auth)/                      # Clerk authentication routes (Sign In / Sign Up)
+│   ├── (auth)/                      # Sign in, sign up and password reset
 │   │   ├── sign-in/[[...sign-in]]/  # Sign-in route handlers
 │   │   └── sign-up/[[...sign-up]]/  # Sign-up route handlers
 │   ├── (main)/                      # Main Application Area
@@ -138,7 +140,7 @@ ai_website_builder_nextjs_16/
 │   │   ├── workspace/[id]/          # Workspace recovery polling endpoint
 │   │   └── health/                  # Healthcheck endpoint for Render / Uptime monitoring
 │   ├── globals.css                  # Global styles & custom animations
-│   ├── layout.tsx                   # Root layout, theme providers, & Clerk provider
+│   ├── layout.tsx                   # Root layout, theme and sign-in providers
 │   ├── not-found.tsx                # Custom 404 page
 │   └── page.tsx                     # Landing page with demo preview & marquee suggestions
 ├── components/                      # Reusable UI Components
@@ -159,10 +161,13 @@ ai_website_builder_nextjs_16/
 │   ├── ai-json-parser.ts            # Resilient JSON parser, auto-closer, sanitizer & file canonicalizer
 │   ├── ai-prompts.ts                # System prompts (React/Vite, Python/FastAPI, Improve, AST repair)
 │   ├── ai-request-schema.ts         # Zod API request schemas, 16MB cap & SSRF-safe URL extraction
-│   ├── ai-route-guard.ts            # Unified Arcjet checks & atomic credit reserve/refund helpers
+│   ├── ai-route-guard.ts            # Unified Arcjet checks
 │   ├── arcjet.ts                    # Arcjet security rules configuration
-│   ├── checkUser.ts                 # Resilient Clerk-to-Prisma user sync & auto-provisioning
-│   ├── constants.ts                 # Application constants (e.g. credit cost rules)
+│   ├── auth/                        # Sign-in: provider choice, sessions, Clerk hand-over
+│   ├── billing/                     # Stripe: checkout, webhooks, refunds, daily check
+│   ├── credits/                     # Balances, reservations, grants, AI usage records
+│   ├── email/                       # Templates and Gmail API sending
+│   ├── plans/                       # Prices, what each plan includes, server-side gates
 │   ├── deep-research.ts             # Deep Research prompt/multimodal/steps/citations helpers
 │   ├── e2b-client.ts                # E2B microVM lifecycle, prewarm, pruning & sync engine
 │   ├── e2b.ts                       # E2B helper barrel & script builders
@@ -171,11 +176,10 @@ ai_website_builder_nextjs_16/
 │   ├── generation-pipeline.ts       # NPM validation, AST self-healing, DB save & snapshot commits
 │   ├── media-resolver.ts            # Concurrent Unsplash 404 detector & verified URL replacement
 │   ├── prisma.ts                    # Prisma Client instance with universal globalThis caching
-│   ├── user-sync.ts                 # Clerk + plan synchronization & authorization helper
 │   └── workspace-persistence.ts     # Message hydration & compressed snapshot storage
 ├── prisma/                          # Database Modeling & Migrations
 │   └── schema.prisma                # Relational User, Workspace, Message, Snapshot & Webhook schemas
-├── proxy.ts                         # Next.js 16 Proxy guard (Clerk auth + Arcjet bot/shield)
+├── proxy.ts                         # Next.js 16 Proxy guard (sign-in + Arcjet bot/shield)
 ├── render.yaml                      # Render deployment blueprint (384MB heap cap & env vars)
 ├── tests/                           # Vitest & Playwright Verification Suite
 │   ├── ai/                          # AI parser, fallback, patch engine, prompts, Zod & media tests
@@ -201,11 +205,13 @@ ai_website_builder_nextjs_16/
 Create a `.env` file in the project root directory using `.env.example` as a template:
 
 ```env
-# Clerk Authentication
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
-CLERK_SECRET_KEY=sk_test_...
-NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in
-NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
+# Sign-in, email and Stripe: see .env.example for every setting
+BETTER_AUTH_SECRET=...
+BETTER_AUTH_URL=http://localhost:3000
+GOOGLE_CLIENT_ID=...
+GOOGLE_CLIENT_SECRET=...
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
 
 # Google Gemini AI Configuration
 GEMINI_API_KEY=AIzaSy...
@@ -227,9 +233,6 @@ DIRECT_URL="postgresql://user:password@aws-0-region.pooler.supabase.com:5432/pos
 # Arcjet Security Key
 ARCJET_KEY=ajkey_...
 
-# Optional Subscription Plan IDs
-NEXT_PUBLIC_CLERK_STANDARD_PLAN_ID=cplan_...
-NEXT_PUBLIC_CLERK_PRO_PLAN_ID=cplan_...
 ```
 
 ---
@@ -279,7 +282,8 @@ Open [http://localhost:3000](http://localhost:3000) in your browser to start bui
 | `npm run build` | Builds Next.js production bundle via `scripts/build.mjs` |
 | `npm start` | Starts Next.js production server (`next start -H 0.0.0.0`) |
 | `npm test` | Runs Vitest unit & integration test suite |
-| `npm run test:e2e` | Runs Playwright Chromium end-to-end smoke tests |
+| `npm run test:integration` | Credit, payment and sign-in tests on a local Postgres (`TEST_DATABASE_URL`) |
+| `npm run test:e2e` | Browser tests on a production build and a local Postgres (`E2E_DATABASE_URL`). Add `E2E_AUTH=better-auth` for the new sign-in |
 | `npm run postinstall` | Automatically triggers `prisma generate` after package installs |
 | `npm run lint` | Runs ESLint validation across all TypeScript and React files |
 
@@ -290,8 +294,8 @@ Open [http://localhost:3000](http://localhost:3000) in your browser to start bui
 ### 1. `POST /api/gen-ai-code`
 - **Description:** Generates or iterates on workspace components and files from user prompts, optional multi-format attachments, and optional Web Search / URL Context grounding.
 - **Workflow:**
-  1. Authenticates Clerk user session and validates request body + `16 MB` ceiling via Zod (`GenAiCodeRequestSchema`).
-  2. Runs Arcjet threat/bot/shield checks and atomically locks user credits (`lockAtomicCredit`).
+  1. Checks the signed-in user and validates request body + `16 MB` ceiling via Zod (`GenAiCodeRequestSchema`).
+  2. Runs Arcjet threat/bot/shield checks and atomically locks user credits (`reserveCredits`).
   3. Loads binary `inlineData` attachments strictly for the latest user turn (`12 MB` RAM budget) so multi-turn chats stay Render-Free safe.
   4. Streams thoughts & JSON via `streamGeminiWithFallback` (optionally enabling `googleSearch` and SSRF-safe `urlContext` with automatic tool-compatibility downgrade).
   5. Parses/repairs JSON, validates NPM dependencies, runs AST syntax self-healing, replaces broken Unsplash 404 image links (`healBrokenUnsplashUrls`), and commits atomically with compressed workspace snapshots (`commitWorkspaceTurn`).
@@ -325,7 +329,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser to start bui
 2. Render automatically detects `render.yaml` blueprint.
 3. Node engine is pinned via `.node-version` (`22.24.0`).
 4. Health checks run against `/api/health`.
-5. Set required secret environment variables (`GEMINI_API_KEY`, `DATABASE_URL`, `CLERK_SECRET_KEY`, `ARCJET_KEY`) in the Render Dashboard.
+5. Set required secret environment variables (`GEMINI_API_KEY`, `DATABASE_URL`, `DIRECT_URL`, `ARCJET_KEY`, sign-in and Stripe keys) in the Render Dashboard. Choose **Save, rebuild, and deploy**: the sign-in choice is made during the build.
 
 ### Deploying to Vercel
 1. Import repository into **Vercel**.
