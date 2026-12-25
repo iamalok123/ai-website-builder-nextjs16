@@ -32,7 +32,7 @@ export function hasClientIp(headers: Headers): boolean {
     return CLIENT_IP_HEADERS.some((name) => Boolean(headers.get(name)?.trim()));
 }
 
-const isProtected = (pathname: string) => pathname.startsWith("/workspace") || pathname.startsWith("/projects");
+const isProtected = (pathname: string) => ["/workspace", "/projects", "/password"].some((prefix) => pathname.startsWith(prefix));
 
 function toSignIn(req: NextRequest) {
     const url = new URL("/sign-in", req.url);

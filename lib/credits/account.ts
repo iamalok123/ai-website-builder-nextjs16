@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "@/lib/prisma";
+import { isEmailAccepted } from "@/lib/auth/mode";
 import type { Prisma } from "@/lib/generated/prisma/client";
 import { PLANS, toPlan, type Plan } from "@/lib/plans/catalog";
 
@@ -137,7 +138,7 @@ function isFreeRefillDue(
     plan: Plan,
     now: Date
 ): boolean {
-    return plan === "free" && row.emailVerified && row.lastCreditGrantKey !== freeRefillMarker(now);
+    return plan === "free" && isEmailAccepted(row.emailVerified) && row.lastCreditGrantKey !== freeRefillMarker(now);
 }
 
 /**

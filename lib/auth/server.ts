@@ -5,10 +5,12 @@ import { nextCookies } from "better-auth/next-js";
 import { db } from "@/lib/prisma";
 import { sendEmail } from "@/lib/email";
 import { appUrlFrom, isEmailConfigured } from "@/lib/auth/mode";
+import { PASSWORD_MAX, PASSWORD_MIN, secureBeforeLinking, sharedAccount } from "@/lib/auth/shared-account";
 import { CREDIT_SCALE } from "@/lib/credits/account";
 
 const env = process.env;
 const appUrl = appUrlFrom(env);
+const sendsEmail = isEmailConfigured(env);
 const signInUrl = `${appUrl}/sign-in`;
 
 export const auth = betterAuth({
@@ -40,7 +42,8 @@ export const auth = betterAuth({
         modelName: "authAccount",
         encryptOAuthTokens: true,
         // No trusted providers, on purpose: accounts are only joined when both sides verified the email.
-        accountLinking: { enabled: true },
+        // An unconfirmed account may be joined, because secureBeforeLinking makes that safe first.
+        accountLinking: { enabled: true, requireLocalEmailVerified: false },
     },
     verification: { modelName: "authVerification", storeIdentifier: "hashed" },
     rateLimit: {
@@ -48,7 +51,11 @@ export const auth = betterAuth({
         storage: "database",
         modelName: "authRateLimit",
         // Read on every page. It is signed or a cheap lookup, and must not write to the database.
-        customRules: { "/get-session": false },
+        customRules: {
+            "/get-session": false,
+            // Every account starts with free credits, so one address can't open them without end.
+            "/sign-up/email": { window: 60 * 60, max: 10 },
+        },
     },
     advanced: {
         // Said out loud because the library drops this check when a TEST variable happens to be set.
@@ -60,14 +67,16 @@ export const auth = betterAuth({
     onAPIError: { errorURL: signInUrl },
 
     emailAndPassword: {
-        enabled: isEmailConfigured(env),
-        requireEmailVerification: true,
-        minPasswordLength: 8,
-        maxPasswordLength: 128,
+        enabled: true,
+        requireEmailVerification: sendsEmail,
+        minPasswordLength: PASSWORD_MIN,
+        maxPasswordLength: PASSWORD_MAX,
         revokeSessionsOnPasswordReset: true,
-        sendResetPassword: async ({ user, url }) => {
-            void sendEmail({ kind: "reset-password", to: user.email, url });
-        },
+        sendResetPassword: sendsEmail
+            ? async ({ user, url }) => {
+                  void sendEmail({ kind: "reset-password", to: user.email, url });
+              }
+            : undefined,
         // Opening the emailed link proves the person owns the address.
         onPasswordReset: async ({ user }) => {
             await db.user.update({ where: { id: user.id }, data: { emailVerified: true }, select: { id: true } });
@@ -77,12 +86,14 @@ export const auth = betterAuth({
         },
     },
     emailVerification: {
-        sendOnSignUp: true,
-        sendOnSignIn: true,
+        sendOnSignUp: sendsEmail,
+        sendOnSignIn: sendsEmail,
         autoSignInAfterVerification: true,
-        sendVerificationEmail: async ({ user, url }) => {
-            void sendEmail({ kind: "verify-email", to: user.email, url });
-        },
+        sendVerificationEmail: sendsEmail
+            ? async ({ user, url }) => {
+                  void sendEmail({ kind: "verify-email", to: user.email, url });
+              }
+            : undefined,
     },
     socialProviders: {
         ...(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -96,10 +107,11 @@ export const auth = betterAuth({
             : {}),
     },
     databaseHooks: {
+        account: { create: { before: secureBeforeLinking } },
         user: {
             create: {
                 // New accounts start at 0. The first monthly refill gives them their Free
-                // credits, once the email is verified.
+                // credits, once the email is accepted.
                 before: async (user) => ({
                     data: { ...user, image: user.image ?? "", credits: 0, creditScale: CREDIT_SCALE, plan: "free" },
                 }),
@@ -107,5 +119,5 @@ export const auth = betterAuth({
         },
     },
     // nextCookies has to be last.
-    plugins: [nextCookies()],
+    plugins: [sharedAccount, nextCookies()],
 });

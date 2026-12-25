@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth/client";
-import { AUTH_METHODS } from "@/lib/auth/mode";
+import { AUTH_METHODS, SENDS_EMAIL } from "@/lib/auth/mode";
 import { cn } from "@/lib/utils";
 
 export type AuthView = "sign-in" | "sign-up" | "forgot" | "check-email" | "reset-sent";
@@ -14,7 +14,7 @@ export type AuthView = "sign-in" | "sign-up" | "forgot" | "check-email" | "reset
 export const AUTH_TEXT: Record<AuthView, { title: string; description: string }> = {
     "sign-in": { title: "Log in", description: "Your projects are where you left them." },
     "sign-up": { title: "Create your account", description: "Free every month. No credit card required." },
-    forgot: { title: "Reset your password", description: "We'll email you a link to choose a new one." },
+    forgot: { title: "Reset your password", description: SENDS_EMAIL ? "We'll email you a link to choose a new one." : "Confirm it's you with Google, then choose a new one." },
     "check-email": { title: "Check your email", description: "Open the link we sent to finish." },
     "reset-sent": { title: "Check your email", description: "If an account uses that address, a link is on its way." },
 };
@@ -23,13 +23,16 @@ type AuthError = { code?: string; status?: number; message?: string };
 
 const ERROR_TEXT: Record<string, string> = {
     INVALID_EMAIL_OR_PASSWORD:
-        "That email and password don't match. If you usually continue with Google, use that, or reset your password to set one.",
+        "That email and password don't match. If you usually continue with Google, do that, then add a password from your account menu.",
+    INVALID_PASSWORD: "The current password isn't right.",
+    USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL:
+        "This email already has an account. Log in, or continue with Google and add a password from your account menu.",
     INVALID_EMAIL: "Enter a valid email address.",
     PASSWORD_TOO_SHORT: "Use at least 8 characters for the password.",
     PASSWORD_TOO_LONG: "Use 128 characters or fewer for the password.",
 };
 
-function errorText(error: AuthError): string {
+export function errorText(error: AuthError): string {
     if (error.status === 429) return "Too many tries. Wait a minute, then try again.";
     return ERROR_TEXT[error.code ?? ""] ?? "Something went wrong. Please try again.";
 }
@@ -44,6 +47,13 @@ export function redirectErrorText(code: string | undefined): string | null {
     if (code === "email_not_found") return "That account doesn't share an email address. Try another way to sign in.";
     if (/token|expired/i.test(code)) return "That link has expired. Ask for a new one.";
     return "Sign-in didn't finish. Please try again.";
+}
+
+/** A full load, so everything on screen belongs to the person who just signed in. */
+function leaveFor(path: string) {
+    window.location.assign(absolute(path));
+    // Only the part after # differs, which a browser treats as the same page.
+    if (path.includes("#")) window.location.reload();
 }
 
 const absolute = (path: string) => new URL(path, window.location.origin).toString();
@@ -90,12 +100,14 @@ export function AuthForm({ view, onViewChange, returnTo, initialError = null, in
         setBusy(null);
     };
 
+    /** Without email, a forgotten password is replaced after confirming with Google. */
+    const socialReturn = view === "forgot" ? "/password" : returnTo;
     const continueWith = (provider: "google") =>
         run(provider, () =>
             authClient.signIn.social({
                 provider,
-                callbackURL: absolute(returnTo),
-                errorCallbackURL: absolute(`/sign-in?next=${encodeURIComponent(returnTo)}`),
+                callbackURL: absolute(socialReturn),
+                errorCallbackURL: absolute(`/sign-in?next=${encodeURIComponent(socialReturn)}`),
             })
         );
 
@@ -106,7 +118,7 @@ export function AuthForm({ view, onViewChange, returnTo, initialError = null, in
             void run(
                 "email",
                 () => authClient.signUp.email({ name: name.trim(), email: address, password, callbackURL: absolute(returnTo) }),
-                () => show("check-email")
+                () => (SENDS_EMAIL ? show("check-email") : leaveFor(returnTo))
             );
         } else if (view === "forgot") {
             void run(
@@ -150,12 +162,18 @@ export function AuthForm({ view, onViewChange, returnTo, initialError = null, in
         );
     }
 
-    const withEmail = AUTH_METHODS.includes("email");
-    const socials = view === "forgot" ? [] : (["google"] as const).filter((m) => AUTH_METHODS.includes(m));
+    const forgotByGoogle = view === "forgot" && !SENDS_EMAIL;
+    const withEmail = AUTH_METHODS.includes("email") && !forgotByGoogle;
+    const socials = view === "forgot" && SENDS_EMAIL ? [] : (["google"] as const).filter((m) => AUTH_METHODS.includes(m));
 
     return (
         <div className="flex flex-col gap-5">
             <Notices error={error} notice={notice} />
+            {forgotByGoogle ? (
+                <p className="text-[15px] text-z-muted">
+                    Use the Google account with the same email address. Your projects and credits stay as they are.
+                </p>
+            ) : null}
             {socials.length > 0 ? (
                 <div className="flex flex-col gap-2.5">
                     {socials.map((provider) => (

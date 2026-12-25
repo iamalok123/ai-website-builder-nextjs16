@@ -1,6 +1,6 @@
 "use client";
 
-import { CreditCardIcon, FolderIcon, LogOutIcon, ReceiptTextIcon } from "lucide-react";
+import { CreditCardIcon, FolderIcon, KeyRoundIcon, LogOutIcon, ReceiptTextIcon } from "lucide-react";
 import Link from "next/link";
 import { useSession } from "@/components/auth/session-context";
 import { PlanBadge } from "@/components/PlanBadge";
@@ -56,6 +56,10 @@ export function UserMenu() {
                             Billing and invoices
                         </DropdownMenuItem>
                     ) : null}
+                    <DropdownMenuItem render={<Link href="/password" />}>
+                        <KeyRoundIcon />
+                        Password
+                    </DropdownMenuItem>
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>

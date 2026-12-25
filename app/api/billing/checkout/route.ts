@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isEmailAccepted } from "@/lib/auth/mode";
 import { getViewer, unauthorized } from "@/lib/auth/viewer";
 import { startCheckout } from "@/lib/billing/checkout";
 import { billingError, isSameOrigin } from "@/lib/billing/http";
@@ -13,7 +14,7 @@ export async function POST(req: Request) {
     if (!isSameOrigin(req)) return Response.json({ message: "Request blocked." }, { status: 403 });
     const viewer = await getViewer();
     if (!viewer) return unauthorized();
-    if (!viewer.emailVerified) {
+    if (!isEmailAccepted(viewer.emailVerified)) {
         return Response.json({ message: "Confirm your email address first." }, { status: 403 });
     }
     const body = Body.safeParse(await req.json().catch(() => null));
