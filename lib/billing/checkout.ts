@@ -55,7 +55,13 @@ export async function startCheckout(input: { userId: string; product: ProductKey
             client_reference_id: userId,
             line_items: [{ price: price.id, quantity: 1 }],
             metadata,
-            ...(isPackKey(product) ? { payment_intent_data: { metadata } } : { subscription_data: { metadata } }),
+            // Stripe accounts in India can only charge cards from other countries with a name,
+            // an address and a description. Saved on the customer, so renewals have them too.
+            billing_address_collection: "required",
+            customer_update: { name: "auto", address: "auto" },
+            ...(isPackKey(product)
+                ? { payment_intent_data: { metadata, description: `${CREDIT_PACKS[product].credits} Zephyre credits` } }
+                : { subscription_data: { metadata } }),
             // Stripe replaces this placeholder, so it must not be URL-encoded.
             success_url: `${back.toString()}&session_id={CHECKOUT_SESSION_ID}`,
             cancel_url: siteUrl() + returnPath,

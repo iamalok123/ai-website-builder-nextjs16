@@ -8,8 +8,8 @@
  */
 import "dotenv/config";
 import { createHash, randomBytes } from "node:crypto";
-import fs from "node:fs";
 import http from "node:http";
+import { saveEnv } from "./save-env.mjs";
 
 const { GMAIL_CLIENT_ID: clientId, GMAIL_CLIENT_SECRET: clientSecret } = process.env;
 if (!clientId || !clientSecret) {
@@ -20,15 +20,6 @@ if (!clientId || !clientSecret) {
 const redirectUri = "http://localhost:5555/callback";
 const state = randomBytes(24).toString("base64url");
 const verifier = randomBytes(48).toString("base64url");
-
-function save(token) {
-    const line = `GMAIL_REFRESH_TOKEN=${token}`;
-    const current = fs.readFileSync(".env", "utf8");
-    const next = /^GMAIL_REFRESH_TOKEN=.*$/m.test(current)
-        ? current.replace(/^GMAIL_REFRESH_TOKEN=.*$/m, () => line)
-        : `${current.replace(/\n*$/, "\n")}${line}\n`;
-    fs.writeFileSync(".env", next);
-}
 
 const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, redirectUri);
@@ -56,7 +47,7 @@ const server = http.createServer(async (req, res) => {
         });
         const data = await response.json();
         if (!data.refresh_token) return finish(false, `Google didn't return a token (${data.error ?? response.status}).`);
-        save(data.refresh_token);
+        saveEnv("GMAIL_REFRESH_TOKEN", data.refresh_token);
         finish(true, "Saved GMAIL_REFRESH_TOKEN in .env. You can close this page.");
     } catch {
         finish(false, "Couldn't reach Google. Try again.");

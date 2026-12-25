@@ -68,6 +68,14 @@ describe("POST /api/billing/checkout", () => {
 });
 
 describe("Stripe keys", () => {
+    it("accepts only test keys, including one from a sandbox without an account", async () => {
+        const { isBillingConfigured } = await import("@/lib/billing/stripe");
+        for (const [key, ok] of [["sk_test_1", true], ["rk_test_1", true], ["rkcs_test_1", true], ["sk_live_1", false], ["rk_live_1", false], ["pk_test_1", false], ["", false]] as const) {
+            vi.stubEnv("STRIPE_SECRET_KEY", key);
+            expect(isBillingConfigured(), key).toBe(ok);
+        }
+    });
+
     it("refuses a live key", async () => {
         const { getStripe, isBillingConfigured } = await import("@/lib/billing/stripe");
         vi.stubEnv("STRIPE_SECRET_KEY", "sk_live_123");

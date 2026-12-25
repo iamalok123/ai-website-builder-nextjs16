@@ -28,7 +28,7 @@ export function warnIfArcjetUnconfigured(context: string): void {
 }
 
 const API_KEY_PATTERN =
-    /^(?:sk-[a-zA-Z0-9_-]{20,}|(?:sk|pk|rk)_(?:live|test)_[a-zA-Z0-9]{16,}|AIza[0-9A-Za-z_-]{30,}|gh[pou]_[a-zA-Z0-9]{30,}|github_pat_[a-zA-Z0-9_]{30,}|e2b_[a-zA-Z0-9]{20,}|xox[baprs]-[a-zA-Z0-9-]{15,}|ajkey_[a-zA-Z0-9]{20,})$/;
+    /^(?:sk-[a-zA-Z0-9_-]{20,}|(?:sk|pk|rk|rkcs)_(?:live|test)_[a-zA-Z0-9]{16,}|AIza[0-9A-Za-z_-]{30,}|gh[pou]_[a-zA-Z0-9]{30,}|github_pat_[a-zA-Z0-9_]{30,}|e2b_[a-zA-Z0-9]{20,}|xox[baprs]-[a-zA-Z0-9-]{15,}|ajkey_[a-zA-Z0-9]{20,})$/;
 const AWS_KEY_PATTERN = /^AKIA[0-9A-Z]{16}$/;
 
 /**

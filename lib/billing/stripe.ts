@@ -14,8 +14,9 @@ export class BillingUnavailableError extends Error {
 
 let client: Stripe | undefined;
 
+/** `rkcs_test_` is the key of a sandbox made without a Stripe account. */
 export function isBillingConfigured(): boolean {
-    return /^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? "");
+    return /^(sk|rk|rkcs)_test_/.test(process.env.STRIPE_SECRET_KEY ?? "");
 }
 
 export function getStripe(): Stripe {
@@ -23,7 +24,7 @@ export function getStripe(): Stripe {
     const key = process.env.STRIPE_SECRET_KEY;
     if (!key) throw new BillingUnavailableError("Payments are being set up. Please check back soon.");
     if (!isBillingConfigured()) {
-        console.error("[billing] STRIPE_SECRET_KEY is not a test key. Only keys starting with sk_test_ or rk_test_ are accepted.");
+        console.error("[billing] STRIPE_SECRET_KEY is not a test key. Only test keys are accepted, such as sk_test_.");
         throw new BillingUnavailableError();
     }
     client = new Stripe(key, {

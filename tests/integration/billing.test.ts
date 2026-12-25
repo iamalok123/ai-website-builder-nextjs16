@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type Stripe from "stripe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/prisma";
+import setupEvents from "@/scripts/stripe-events.json";
 import { balance, createUser, historySum } from "./helpers";
 
 /** A small stand-in for Stripe that keeps its own state, like the real one. */
@@ -66,7 +67,7 @@ vi.mock("@/lib/billing/stripe", async (original) => ({
 }));
 
 const { startCheckout, fulfilCheckout } = await import("@/lib/billing/checkout");
-const { processStripeEvent } = await import("@/lib/billing/webhook");
+const { HANDLED_EVENTS, processStripeEvent } = await import("@/lib/billing/webhook");
 const { getPrice } = await import("@/lib/billing/catalog");
 const { reconcileBilling } = await import("@/lib/billing/reconcile");
 
@@ -126,6 +127,18 @@ beforeEach(() => {
 });
 
 describe("credit packs", () => {
+    it("asks for the details that dollar payments to an Indian account need", async () => {
+        const user = await customer();
+        for (const product of ["pack_5", "standard"] as const) {
+            await startCheckout({ userId: user.id, product, returnTo: "/" });
+            expect(state.created.at(-1)).toMatchObject({
+                billing_address_collection: "required",
+                customer_update: { name: "auto", address: "auto" },
+            });
+        }
+        expect(state.created.at(-2)).toMatchObject({ payment_intent_data: { description: "140 Zephyre credits" } });
+    });
+
     it.each([["pack_3", 80], ["pack_5", 140], ["pack_10", 300], ["pack_20", 640]] as const)("%s delivers %i bought credits", async (pack, credits) => {
         const user = await customer();
         const session = await buyPack(user.id, pack);
@@ -236,6 +249,10 @@ describe("plans", () => {
 });
 
 describe("webhook records", () => {
+    it("handles exactly the events the setup script asks Stripe for", () => {
+        expect([...HANDLED_EVENTS].sort()).toEqual([...setupEvents].sort());
+    });
+
     it("asks for a retry when something fails, then finishes", async () => {
         const user = await customer();
         const session = await buyPack(user.id, "pack_3");
