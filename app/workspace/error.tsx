@@ -6,10 +6,10 @@ import { Button } from "@/components/ui/button";
 
 interface WorkspaceErrorProps {
     error: Error & { digest?: string };
-    reset: () => void;
+    retry: () => void;
 }
 
-export default function WorkspaceError({ error, reset }: WorkspaceErrorProps) {
+export default function WorkspaceError({ error, retry }: WorkspaceErrorProps) {
     useEffect(() => {
         console.error("Workspace error caught by boundary:", error);
     }, [error]);
@@ -31,7 +31,7 @@ export default function WorkspaceError({ error, reset }: WorkspaceErrorProps) {
 
                 <div className="mt-6 flex flex-wrap gap-2">
                     <Button
-                        onClick={() => reset()}
+                        onClick={() => retry()}
                         className="h-11 cursor-pointer rounded-lg px-5 text-base"
                     >
                         Try again

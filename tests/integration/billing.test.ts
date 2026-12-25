@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type Stripe from "stripe";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/prisma";
 import setupEvents from "@/scripts/stripe-events.json";
-import { balance, createUser, historySum } from "./helpers";
+import { balance, createUser, historySum, dropLeftovers } from "./helpers";
+
+beforeAll(dropLeftovers);
 
 /** A small stand-in for Stripe that keeps its own state, like the real one. */
 const state = {

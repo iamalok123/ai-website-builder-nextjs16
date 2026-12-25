@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/prisma";
 import { applyCreditChange, CREDIT_TX_OPTIONS, getCreditAccount, lockAccount } from "@/lib/credits/account";
 import {
@@ -13,7 +13,9 @@ import { recordTokens } from "@/lib/credits/token-recorder";
 import { claimDailyRun, withUsageTracking } from "@/lib/credits/usage";
 import { ACTION_COST, type CreditAction } from "@/lib/plans/catalog";
 import { reconcileStaleRuns, settleUnsavedRun } from "@/lib/run-reconcile";
-import { balance, createUser, historySum } from "./helpers";
+import { balance, createUser, historySum, dropLeftovers } from "./helpers";
+
+beforeAll(dropLeftovers);
 
 const reserve = (userId: string, action: CreditAction = "new_site", extra: { workspaceId?: string; requestId?: string } = {}) =>
     reserveCredits({ userId, action, requestId: extra.requestId ?? randomUUID(), workspaceId: extra.workspaceId ?? null });

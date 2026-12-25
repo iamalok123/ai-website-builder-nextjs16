@@ -309,6 +309,27 @@ Open [http://localhost:3000](http://localhost:3000) in your browser to start bui
 
 ---
 
+## Backups and alerts
+
+Three free GitHub Actions jobs look after the live site. GitHub emails the owner when one fails.
+
+- **Tests** (`tests.yml`): types, style, unit, database and browser tests on every push.
+- **Site is up** (`uptime.yml`): asks the live site and its database for a sign of life about twice an hour.
+- **Daily backup** (`backup.yml`): copies the database, restores the copy to prove it works, encrypts it and keeps it for 90 days. It needs the `BACKUP_DATABASE_URL` repository secret, with the same value as `DIRECT_URL`. Uploaded images are not part of it.
+
+GitHub pauses scheduled jobs after 60 days without a commit. Turn them back on in the Actions tab.
+
+To open a backup, download `zephyre-backup` from a run of the job, unzip it, and use the private key, which is never stored in this repository:
+
+```bash
+node scripts/backup-crypto.mjs open zephyre-2026-12-25.zbk backup.dump path/to/backup-private-key.pem
+pg_restore --no-owner --no-privileges -d "postgresql://..." backup.dump
+```
+
+Restore into a new, empty database first and check it before replacing anything.
+
+---
+
 ## 🤝 Contributing
 
 Contributions, issues, and feature requests are welcome! Feel free to check out the repository issues page.

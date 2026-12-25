@@ -1,0 +1,28 @@
+name: Site is up
+
+# Asks the live site and its database for a sign of life. GitHub emails the owner when this fails.
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: uptime
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Ask the site
+        run: |
+          # Several tries over about four minutes, so a restart or a new deploy is not an alarm.
+          for attempt in 1 2 3 4 5 6; do
+            answer=$(curl -s --max-time 30 https://zephyre-q590.onrender.com/api/health || true)
+            echo "Try $attempt: ${answer:-no answer}"
+            case "$answer" in *'"status":"ok"'*) exit 0 ;; esac
+            sleep 20
+          done
+          echo "::error::The site or its database is not answering."
+          exit 1

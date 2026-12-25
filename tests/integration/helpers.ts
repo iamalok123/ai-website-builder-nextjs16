@@ -30,3 +30,10 @@ export async function historySum(userId: string) {
     });
     return { credits: r._sum.amount ?? 0, purchased: r._sum.purchasedAmount ?? 0 };
 }
+
+/** The cleanup jobs take the oldest records first, so unfinished ones from earlier test runs would go before a new one. */
+export async function dropLeftovers() {
+    const user = { email: { endsWith: "@example.test" } };
+    await db.creditReservation.deleteMany({ where: { status: "reserved", user } });
+    await db.payment.deleteMany({ where: { status: "pending", user } });
+}

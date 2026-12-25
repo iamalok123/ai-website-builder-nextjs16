@@ -433,7 +433,7 @@ export function WorkspaceClient({
                     return;
                 }
                 if (!res.ok || !res.body) {
-                    let errMsg = "Generation failed";
+                    let errMsg = "Zephyre can't be reached right now. Please try again in a minute.";
                     try {
                         const errData = await res.json();
                         errMsg = errData.message || errData.error || errMsg;
@@ -721,7 +721,7 @@ export function WorkspaceClient({
                     return;
                 }
                 if (!res.ok || !res.body) {
-                    let errMsg = "Improve failed";
+                    let errMsg = "Zephyre can't be reached right now. Please try again in a minute.";
                     try {
                         const errData = await res.json();
                         errMsg = errData.message || errData.error || errMsg;
