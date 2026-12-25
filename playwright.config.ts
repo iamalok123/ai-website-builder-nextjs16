@@ -30,8 +30,6 @@ if (!databaseUrl || !["localhost", "127.0.0.1"].includes(new URL(databaseUrl).ho
     throw new Error("Set E2E_DATABASE_URL to a migrated Postgres database on this computer.");
 }
 
-export const ACCOUNTS_INBOX = path.resolve(__dirname, "test-results", "inbox.jsonl");
-
 const PORT = Number(process.env.PLAYWRIGHT_PORT || 3099);
 const baseURL = process.env.PLAYWRIGHT_BASE_URL || `http://localhost:${PORT}`;
 const authEnv = {
@@ -39,8 +37,8 @@ const authEnv = {
     BETTER_AUTH_URL: baseURL,
     GOOGLE_CLIENT_ID: "e2e",
     GOOGLE_CLIENT_SECRET: "e2e",
-    EMAIL_PROVIDER: "console",
-    EMAIL_CONSOLE_FILE: ACCOUNTS_INBOX,
+    // The way the site runs until Gmail is set up.
+    EMAIL_PROVIDER: "",
 };
 
 export default defineConfig({
@@ -53,6 +51,8 @@ export default defineConfig({
     reporter: [["list"]],
     use: {
         baseURL,
+        // Sign-ups are limited per address, and the test database remembers earlier runs.
+        extraHTTPHeaders: { "x-forwarded-for": Array.from({ length: 4 }, () => 1 + Math.floor(Math.random() * 250)).join(".") },
         trace: "on-first-retry",
         screenshot: "only-on-failure",
     },

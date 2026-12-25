@@ -59,12 +59,21 @@ describe("POST /api/billing/checkout", () => {
         expect((await POST(post(url, { product: "pro" }, { origin: "https://evil.test" }))).status).toBe(403);
         expect((await POST(post(url, { product: "pro" }))).status).toBe(403);
         expect((await POST(post(url, { product: "pack_1" }, origin))).status).toBe(400);
+        vi.stubEnv("EMAIL_PROVIDER", "console");
         viewer.mockResolvedValueOnce({ ...me, emailVerified: false });
         expect((await POST(post(url, { product: "pro" }, origin))).status).toBe(403);
         viewer.mockResolvedValueOnce(null);
         expect((await POST(post(url, { product: "pro" }, origin))).status).toBe(401);
         expect(startCheckout).not.toHaveBeenCalled();
     });
+});
+
+it("sells to an unconfirmed email while the site can't send confirmations", async () => {
+    const { POST } = await import("@/app/api/billing/checkout/route");
+    vi.stubEnv("EMAIL_PROVIDER", "");
+    viewer.mockResolvedValueOnce({ ...me, emailVerified: false });
+    const answer = await POST(post("https://app.example.test/api/billing/checkout", { product: "pro" }, { origin: "https://app.example.test" }));
+    expect(answer.status).toBe(200);
 });
 
 describe("Stripe keys", () => {

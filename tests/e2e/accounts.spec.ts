@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { PASSWORD, signUp } from "./account";
 
-test("sign up, confirm, see the plan, meet the gates, sign out and back in", async ({ page }) => {
+test("sign up, see the plan, meet the gates, sign out and back in", async ({ page }) => {
     test.setTimeout(120_000);
 
     await page.goto("/projects");
@@ -38,4 +38,48 @@ test("sign up, confirm, see the plan, meet the gates, sign out and back in", asy
     await page.getByLabel("Password").fill(PASSWORD);
     await page.getByRole("main").getByRole("button", { name: "Log in", exact: true }).click();
     await expect(page).toHaveURL(/\/projects$/);
+});
+
+test("an email that is taken, a forgotten password and a changed one", async ({ page }) => {
+    test.setTimeout(90_000);
+    const email = await signUp(page);
+
+    await page.getByLabel("Open account menu").first().click();
+    await page.getByRole("menuitem", { name: "Password" }).click();
+    await expect(page.getByRole("heading", { name: "Change your password" })).toBeVisible();
+    await page.getByLabel("Current password").fill("not the right one");
+    await page.getByLabel("New password").fill("a different password");
+    await page.getByRole("button", { name: "Save password" }).click();
+    await expect(page.getByText("The current password isn't right.")).toBeVisible();
+    await page.getByLabel("Current password").fill(PASSWORD);
+    await page.getByRole("button", { name: "Save password" }).click();
+    await expect(page.getByRole("heading", { name: "Password saved" })).toBeVisible();
+
+    await page.context().clearCookies();
+    await page.goto("/password");
+    await expect(page).toHaveURL(/\/sign-in\?next=%2Fpassword/);
+
+    const main = page.getByRole("main");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(PASSWORD);
+    await main.getByRole("button", { name: "Log in", exact: true }).click();
+    await expect(page.getByText(/That email and password don't match/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Forgot password?" }).click();
+    await expect(page.getByText(/Use the Google account with the same email/)).toBeVisible();
+    await expect(page.getByLabel("Email")).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to log in" }).click();
+
+    await page.getByRole("button", { name: "Create an account" }).click();
+    await page.getByLabel("Name").fill("Someone Else");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(PASSWORD);
+    await main.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByText(/This email already has an account/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Log in", exact: true }).last().click();
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill("a different password");
+    await main.getByRole("button", { name: "Log in", exact: true }).click();
+    await expect(page.getByLabel("Open account menu").first()).toBeVisible();
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/prisma";
 import { applyCreditChange, CREDIT_TX_OPTIONS, getCreditAccount, lockAccount } from "@/lib/credits/account";
 import {
@@ -142,9 +142,14 @@ describe("refills and the new scale", () => {
         expect(await getCreditAccount(user.id)).toMatchObject({ credits: 740, purchased: 640 });
     });
 
-    it("gives nothing before the email is verified", async () => {
+    it("waits for a confirmed email only when the site can ask for one", async () => {
         const user = await createUser({ emailVerified: false, lastCreditGrantKey: null });
+        vi.stubEnv("EMAIL_PROVIDER", "console");
         expect((await getCreditAccount(user.id))?.credits).toBe(0);
+        vi.stubEnv("EMAIL_PROVIDER", "");
+        expect((await getCreditAccount(user.id))?.credits).toBe(100);
+        expect((await getCreditAccount(user.id))?.credits).toBe(100);
+        vi.unstubAllEnvs();
     });
 
     it("moves to Free when the old paid month ends, and refills at most once a month", async () => {
