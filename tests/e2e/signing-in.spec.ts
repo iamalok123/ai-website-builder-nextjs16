@@ -17,7 +17,7 @@ const comeBack = (page: Page) => page.evaluate(() => document.dispatchEvent(new 
 async function logIn(page: Page, email: string) {
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Email").fill(email);
-    await dialog.getByLabel("Password").fill(PASSWORD);
+    await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await dialog.getByRole("button", { name: "Log in", exact: true }).click();
 }
 
@@ -55,7 +55,7 @@ test("a browser that refuses cookies is explained", async ({ page }) => {
     await page.route("**/api/auth/sign-in/email", (route) => route.fulfill({ json: { redirect: false, token: "x", user: { id: "x" } } }));
     await page.goto("/sign-in");
     await page.getByLabel("Email").fill("someone@example.test");
-    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await page.getByRole("main").getByRole("button", { name: "Log in", exact: true }).click();
     await expect(page.getByText(/Allow cookies for this site/)).toBeVisible();
 });
@@ -172,10 +172,31 @@ test.describe("inside the LinkedIn app", () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         await main.getByLabel("Name").fill("Link Person");
         await main.getByLabel("Email").fill(`app-${Date.now()}@example.test`);
-        await main.getByLabel("Password").fill(PASSWORD);
+        await main.getByLabel("Password", { exact: true }).fill(PASSWORD);
         await main.getByRole("button", { name: "Create account" }).click();
         await expect(page).toHaveURL(/\/projects$/);
     });
+});
+
+test("a typed password can be shown and hidden again", async ({ page }) => {
+    for (const address of ["/sign-in", "/sign-up"]) {
+        await page.goto(address);
+        const password = page.getByRole("main").getByLabel("Password", { exact: true });
+        await password.fill("my secret words");
+        await expect(password).toHaveAttribute("type", "password");
+        await page.getByRole("button", { name: "Show password" }).click();
+        await expect(password).toHaveAttribute("type", "text");
+        await expect(password).toHaveValue("my secret words");
+        await page.getByRole("button", { name: "Hide password" }).click();
+        await expect(password).toHaveAttribute("type", "password");
+    }
+    await signUp(page);
+    await page.goto("/password");
+    await page.getByLabel("New password").fill("another secret");
+    // Each box has its own button, so showing one leaves the other hidden.
+    await page.getByRole("button", { name: "Show password" }).last().click();
+    await expect(page.getByLabel("New password")).toHaveAttribute("type", "text");
+    await expect(page.getByLabel("Current password")).toHaveAttribute("type", "password");
 });
 
 test("a normal browser doesn't see the app notice", async ({ page }) => {

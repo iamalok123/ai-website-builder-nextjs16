@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { InAppNotice } from "@/components/auth/InAppNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -276,6 +277,7 @@ export function Field({
     onChange,
     hint,
     action,
+    type,
     ...input
 }: {
     label: string;
@@ -289,6 +291,8 @@ export function Field({
     maxLength?: number;
 }) {
     const id = useId();
+    const isPassword = type === "password";
+    const [shown, setShown] = useState(false);
     return (
         <div className="flex flex-col gap-1.5">
             <div className="flex items-baseline justify-between gap-3">
@@ -297,15 +301,30 @@ export function Field({
                 </label>
                 {action}
             </div>
-            <Input
-                id={id}
-                required
-                value={value}
-                onChange={(event) => onChange(event.target.value)}
-                aria-describedby={hint ? `${id}-hint` : undefined}
-                className="h-11 rounded-lg bg-z-surface text-base md:text-base"
-                {...input}
-            />
+            <div className="relative">
+                <Input
+                    id={id}
+                    required
+                    type={isPassword && shown ? "text" : type}
+                    value={value}
+                    onChange={(event) => onChange(event.target.value)}
+                    aria-describedby={hint ? `${id}-hint` : undefined}
+                    // Edge draws an eye of its own, which would sit next to ours.
+                    className={cn("h-11 rounded-lg bg-z-surface text-base md:text-base", isPassword && "pr-12 [&::-ms-reveal]:hidden")}
+                    {...input}
+                    {...(isPassword ? { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } : {})}
+                />
+                {isPassword ? (
+                    <button
+                        type="button"
+                        onClick={() => setShown(!shown)}
+                        aria-label={shown ? "Hide password" : "Show password"}
+                        className="absolute inset-y-0 right-0 grid w-11 cursor-pointer place-items-center rounded-lg text-z-muted transition-colors hover:text-z-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-z-accent-text"
+                    >
+                        {shown ? <EyeOffIcon aria-hidden="true" className="size-5" /> : <EyeIcon aria-hidden="true" className="size-5" />}
+                    </button>
+                ) : null}
+            </div>
             {hint ? (
                 <p id={`${id}-hint`} className="text-sm text-z-muted">
                     {hint}

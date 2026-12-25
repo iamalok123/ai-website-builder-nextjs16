@@ -11,7 +11,7 @@ export async function signUp(page: Page): Promise<string> {
     await expect(dialog.getByRole("button", { name: "Continue with Google" })).toBeVisible();
     await dialog.getByLabel("Name").fill("E2E Person");
     await dialog.getByLabel("Email").fill(email);
-    await dialog.getByLabel("Password").fill(PASSWORD);
+    await dialog.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await dialog.getByRole("button", { name: "Create account" }).click();
     await expect(page.getByText("100 / 100 credits").first()).toBeVisible();
     return email;

@@ -35,7 +35,7 @@ test("sign up, see the plan, meet the gates, sign out and back in", async ({ pag
     await expect(page.getByRole("button", { name: "Log in" }).first()).toBeVisible();
     await page.goto("/projects");
     await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await page.getByRole("main").getByRole("button", { name: "Log in", exact: true }).click();
     await expect(page).toHaveURL(/\/projects$/);
 });
@@ -62,7 +62,7 @@ test("an email that is taken, a forgotten password and a changed one", async ({ 
 
     const main = page.getByRole("main");
     await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await main.getByRole("button", { name: "Log in", exact: true }).click();
     await expect(page.getByText(/That email and password don't match/)).toBeVisible();
 
@@ -88,13 +88,13 @@ test("an email that is taken, a forgotten password and a changed one", async ({ 
     await page.getByRole("button", { name: "Create an account" }).click();
     await page.getByLabel("Name").fill("Someone Else");
     await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password").fill(PASSWORD);
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await main.getByRole("button", { name: "Create account" }).click();
     await expect(page.getByText(/This email already has an account/)).toBeVisible();
 
     await page.getByRole("button", { name: "Log in", exact: true }).last().click();
     await page.getByLabel("Email").fill(email);
-    await page.getByLabel("Password").fill("a different password");
+    await page.getByLabel("Password", { exact: true }).fill("a different password");
     await main.getByRole("button", { name: "Log in", exact: true }).click();
     await expect(page.getByLabel("Open account menu").first()).toBeVisible();
 });
