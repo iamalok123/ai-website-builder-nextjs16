@@ -72,7 +72,10 @@ export function CtaAndFooterSection() {
                     </div>
                 </div>
                 <p className="mx-auto max-w-330 px-5 pb-28 text-[15px] text-z-muted sm:px-8 sm:pb-10">
-                    © 2026 Zephyre AI. All rights reserved. Made by Alok Hotta.
+                    © 2026 Zephyre AI. All rights reserved. Made by Alok Hotta.{" "}
+                    <Link href="/privacy" className="inline-block py-1.5 text-z-ink underline underline-offset-4">
+                        Privacy policy
+                    </Link>
                 </p>
             </footer>
         </>
