@@ -1,0 +1,26 @@
+import { z } from "zod";
+import { getViewer, unauthorized } from "@/lib/auth/viewer";
+import { startCheckout } from "@/lib/billing/checkout";
+import { billingError, isSameOrigin } from "@/lib/billing/http";
+import { PRODUCT_KEYS } from "@/lib/plans/catalog";
+
+export const runtime = "nodejs";
+
+const Body = z.object({ product: z.enum(PRODUCT_KEYS), returnTo: z.string().max(2048).default("/") });
+
+/** Starts a payment and returns the address of Stripe's page. */
+export async function POST(req: Request) {
+    if (!isSameOrigin(req)) return Response.json({ message: "Request blocked." }, { status: 403 });
+    const viewer = await getViewer();
+    if (!viewer) return unauthorized();
+    if (!viewer.emailVerified) {
+        return Response.json({ message: "Confirm your email address first." }, { status: 403 });
+    }
+    const body = Body.safeParse(await req.json().catch(() => null));
+    if (!body.success) return Response.json({ message: "Unknown product." }, { status: 400 });
+    try {
+        return Response.json({ url: await startCheckout({ userId: viewer.userId, ...body.data }) });
+    } catch (err) {
+        return billingError(err, "checkout");
+    }
+}
