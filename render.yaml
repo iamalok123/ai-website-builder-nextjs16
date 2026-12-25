@@ -17,21 +17,11 @@ services:
         value: production
       - key: DB_POOL_MAX
         value: "3"
-      - key: NEXT_PUBLIC_CLERK_SIGN_IN_URL
-        value: /sign-in
-      - key: NEXT_PUBLIC_CLERK_SIGN_UP_URL
-        value: /sign-up
       - key: DATABASE_URL
         sync: false
       - key: DIRECT_URL
         sync: false
-      - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-        sync: false
-      - key: CLERK_SECRET_KEY
-        sync: false
-      - key: CLERK_WEBHOOK_SIGNING_SECRET
-        sync: false
-      # New sign-in and Stripe test payments. Optional: without them the site keeps Clerk and no payments.
+      # Sign-in. BETTER_AUTH_SECRET and the Google keys are required; GitHub, Gmail and Stripe are optional.
       - key: BETTER_AUTH_SECRET
         sync: false
       - key: GOOGLE_CLIENT_ID
@@ -57,8 +47,6 @@ services:
       - key: STRIPE_WEBHOOK_SECRET
         sync: false
       - key: NEXT_PUBLIC_SUPABASE_URL
-        sync: false
-      - key: NEXT_PUBLIC_SUPABASE_ANON_KEY
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
