@@ -50,18 +50,30 @@ export function workspaceTarget(prompt: string, webSearch: boolean) {
     return `/workspace?prompt=${encodeURIComponent(prompt)}${webSearch ? "&webSearch=1" : ""}`;
 }
 
-/** The workspace reads this after sign-in, because attachments cannot travel in the URL. */
-export function persistPendingProject({ prompt, webSearch, files }: LandingPrompt) {
+/**
+ * The workspace reads this after sign-in, because attachments cannot travel in the URL.
+ * Tells what the browser had room for.
+ */
+export function persistPendingProject({ prompt, webSearch, files }: LandingPrompt): "all" | "prompt" | "nothing" {
+    const store = (attachedFiles: AttachedFile[]) => {
+        try {
+            sessionStorage.setItem(
+                "zephyre_pending_project",
+                JSON.stringify({
+                    prompt: prompt.trim(),
+                    ...(webSearch ? { useWebSearch: true } : {}),
+                    ...(attachedFiles.length > 0 ? { attachedFiles } : {}),
+                })
+            );
+            return true;
+        } catch {
+            return false;
+        }
+    };
+    if (store(files)) return "all";
     try {
-        sessionStorage.setItem(
-            "zephyre_pending_project",
-            JSON.stringify({
-                prompt: prompt.trim(),
-                ...(webSearch ? { useWebSearch: true } : {}),
-                ...(files.length > 0 ? { attachedFiles: files } : {}),
-            })
-        );
-    } catch {
-        // Ignore sessionStorage restrictions in private/constrained browsers
-    }
+        // An older prompt must not be built in place of this one.
+        sessionStorage.removeItem("zephyre_pending_project");
+    } catch {}
+    return files.length > 0 && store([]) ? "prompt" : "nothing";
 }

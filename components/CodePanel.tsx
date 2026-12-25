@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { toast } from "sonner";
+import { sessionEnded } from "@/lib/auth/session-ended";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -55,8 +56,8 @@ interface CodePanelProps {
     onVisualCodeVisibilityChange?: (isVisible: boolean) => void;
     isGenerating: boolean;
     statusLog: StatusStep[];
-    onImprove: (userRequest: string, options?: { displayContent?: string }) => Promise<void>;
-    onFixError: (error: string, displayMessage?: string) => Promise<void>;
+    onImprove: (userRequest: string, options?: { displayContent?: string }) => Promise<boolean>;
+    onFixError: (error: string, displayMessage?: string) => Promise<boolean>;
     onFilePatch: (patches: FileData, options?: { replaceFiles?: boolean }) => void;
     appTitle: string | null;
     isImproving: boolean;
@@ -487,7 +488,10 @@ export function CodePanel({
         if (!trimmed || isImproving) return;
         setImproveInput("");
         setShowImproveInput(false);
-        await onImprove(trimmed);
+        if (await onImprove(trimmed)) return;
+        // It was refused or lost, so what was typed comes back.
+        setImproveInput((current) => current || trimmed);
+        setShowImproveInput(true);
     };
 
     // The Pro agent polishes on Pro. Other plans use the normal builder.
@@ -510,6 +514,11 @@ export function CodePanel({
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ sandboxId, workspaceId }),
             });
+            if (res.status === 401) {
+                toast.dismiss(toastId);
+                sessionEnded();
+                return;
+            }
             const data = await res.json().catch(() => null);
             if (!res.ok || !data) {
                 toast.error(data?.error || `Visual UI audit failed (${res.status})`, { id: toastId });

@@ -18,6 +18,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ACTION_COST, FREE_STOPS_PER_DAY, type Plan } from "@/lib/plans/catalog";
 import { getUserCreditInfo } from "@/actions/user";
 import { publishAccount, useAccount } from "@/lib/account-store";
+import { useSession } from "@/components/auth/session-context";
+import { explainFailure, sessionEnded } from "@/lib/auth/session-ended";
 import { explainRefusal, refuseForCredits } from "@/lib/run-refusal";
 import { toast } from "sonner";
 import { extractThoughtSectionDetail } from "@/lib/agent-trace";
@@ -232,6 +234,11 @@ export function WorkspaceClient({
             });
             return false;
         }
+        if (outcome === "signed-out") {
+            sessionEnded();
+            setFailedSaves((count) => count + 1);
+            return false;
+        }
         if (outcome === "failed") {
             toast.error("Your last edit isn't saved yet. Keep this tab open, we'll keep trying.", { id: SAVE_TOAST, duration: Infinity });
             setFailedSaves((count) => count + 1);
@@ -243,6 +250,12 @@ export function WorkspaceClient({
         }
         return true;
     }, [flushEdits]);
+
+    // Signed in again on this page: whatever couldn't be saved goes now, not at the next retry.
+    const isSignedIn = useSession().status === "signed-in";
+    useEffect(() => {
+        if (isSignedIn && saverRef.current.dirty) void saveEdits();
+    }, [isSignedIn, saveEdits]);
 
     // Save hand edits after a short pause in typing. A build saves its own result.
     useEffect(() => {
@@ -353,19 +366,20 @@ export function WorkspaceClient({
         );
     }, [updateStatusLog]);
 
+    /** Resolves to false when the message was taken back, so whoever typed it can put it in the box again. */
     const handleGenerate = useCallback(
         async (
             prompt: string,
             attachmentOrUrl?: AttachedFile[] | string,
             displayContent?: string,
             options?: { useWebSearch?: boolean }
-        ) => {
-            if (inFlightRunRef.current || isGenerating || isImproving) return;
+        ): Promise<boolean> => {
+            if (inFlightRunRef.current || isGenerating || isImproving) return false;
             const savedFiles = fileDataRef.current?.files;
             const action = !savedFiles || Object.keys(savedFiles).length === 0 ? "new_site" : prompt.startsWith("🚨") ? "fix" : "change";
             if (credits < ACTION_COST[action]) {
                 refuseForCredits(ACTION_COST[action], credits);
-                return;
+                return false;
             }
             inFlightRunRef.current = true;
 
@@ -405,7 +419,7 @@ export function WorkspaceClient({
                 inFlightRunRef.current = false;
                 setIsGenerating(false);
                 updateStatusLog([]);
-                return;
+                return false;
             }
 
             // Create a fresh AbortController and requestId for mobile recovery & stop tracking
@@ -443,11 +457,11 @@ export function WorkspaceClient({
                 });
                 runTimer.mark("response");
 
-                if ([402, 403, 409, 429].includes(res.status)) {
+                if ([401, 402, 403, 409, 429].includes(res.status)) {
                     await explainRefusal(res, "This can't run right now. Please try again.");
                     cancelRun(preGenerateFileData);
                     setMessages((prev) => prev.slice(0, -1));
-                    return;
+                    return false;
                 }
                 if (!res.ok || !res.body) {
                     let errMsg = "Zephyre can't be reached right now. Please try again in a minute.";
@@ -578,7 +592,7 @@ export function WorkspaceClient({
                                 toast.error(event.message);
                                 cancelRun(preGenerateFileData);
                                 setMessages((prev) => prev.slice(0, -1));
-                                return;
+                                return false;
                             }
                         }
                     }
@@ -587,11 +601,11 @@ export function WorkspaceClient({
                         toast.error("Connection ended before finishing. Please try again.");
                         cancelRun(preGenerateFileData);
                         setMessages((prev) => prev.slice(0, -1));
-                        return;
+                        return false;
                     }
                 } catch (streamErr) {
                     if (receivedDone) {
-                        return;
+                        return true;
                     }
                     if (streamErr instanceof Error && streamErr.name === "AbortError") {
                         throw streamErr;
@@ -622,7 +636,7 @@ export function WorkspaceClient({
                                     publishAccount({ credits: recData.credits });
                                 }
                                 toast.success("Reconnected — your changes were saved.");
-                                return;
+                                return true;
                             }
                         } catch {
                             // Fall through to standard error recovery message
@@ -632,14 +646,15 @@ export function WorkspaceClient({
                     toast.error("Connection lost, please try again");
                     cancelRun(preGenerateFileData);
                     setMessages((prev) => prev.slice(0, -1));
-                    return;
+                    return false;
                 }
+                return true;
             } catch (err) {
                 // User-initiated stop — silently roll back the user message
                 if (err instanceof Error && err.name === "AbortError") {
                     cancelRun(preGenerateFileData);
                     setMessages((prev) => prev.slice(0, -1));
-                    return;
+                    return true;
                 }
                 console.error(err);
                 toast.error(
@@ -647,6 +662,7 @@ export function WorkspaceClient({
                 );
                 cancelRun(preGenerateFileData);
                 setMessages((prev) => prev.slice(0, -1));
+                return false;
             } finally {
                 inFlightRunRef.current = false;
                 generateAbortRef.current = null;
@@ -663,17 +679,17 @@ export function WorkspaceClient({
         async (
             userRequest: string,
             options?: { displayContent?: string; useWebSearch?: boolean }
-        ) => {
-            if (inFlightRunRef.current || isGenerating || isImproving) return;
+        ): Promise<boolean> => {
+            if (inFlightRunRef.current || isGenerating || isImproving) return false;
             if (credits < ACTION_COST.polish) {
                 refuseForCredits(ACTION_COST.polish, credits);
-                return;
+                return false;
             }
-            if (!workspaceIdRef.current) return;
+            if (!workspaceIdRef.current) return false;
 
             // Read fileData from ref — never stale, never causes recreating this fn
             const currentFileData = fileDataRef.current;
-            if (!currentFileData) return;
+            if (!currentFileData) return false;
 
             inFlightRunRef.current = true;
             setIsImproving(true);
@@ -696,7 +712,7 @@ export function WorkspaceClient({
                 inFlightRunRef.current = false;
                 setIsImproving(false);
                 updateStatusLog([]);
-                return;
+                return false;
             }
 
             const requestId =
@@ -724,11 +740,11 @@ export function WorkspaceClient({
                     }),
                 });
 
-                if ([402, 403, 409, 429].includes(res.status)) {
+                if ([401, 402, 403, 409, 429].includes(res.status)) {
                     await explainRefusal(res, "This can't run right now. Please try again.");
                     cancelRun(currentFileData);
                     setMessages((prev) => prev.slice(0, -2));
-                    return;
+                    return false;
                 }
                 if (!res.ok || !res.body) {
                     let errMsg = "Zephyre can't be reached right now. Please try again in a minute.";
@@ -846,7 +862,7 @@ export function WorkspaceClient({
                                 toast.error(event.message);
                                 cancelRun(currentFileData);
                                 setMessages((prev) => prev.slice(0, -2));
-                                return;
+                                return false;
                             }
                         }
                     }
@@ -855,11 +871,11 @@ export function WorkspaceClient({
                         toast.error("Connection ended before finishing. Please try again.");
                         cancelRun(currentFileData);
                         setMessages((prev) => prev.slice(0, -2));
-                        return;
+                        return false;
                     }
                 } catch (streamErr) {
                     if (receivedDone) {
-                        return;
+                        return true;
                     }
                     if (streamErr instanceof Error && streamErr.name === "AbortError") {
                         throw streamErr;
@@ -890,7 +906,7 @@ export function WorkspaceClient({
                                     publishAccount({ credits: recData.credits });
                                 }
                                 toast.success("Reconnected — improvements were saved.");
-                                return;
+                                return true;
                             }
                         } catch {}
                     }
@@ -898,18 +914,20 @@ export function WorkspaceClient({
                     toast.error("Connection lost, please try again");
                     cancelRun(currentFileData);
                     setMessages((prev) => prev.slice(0, -2));
-                    return;
+                    return false;
                 }
+                return true;
             } catch (err) {
                 // User-initiated stop — silently roll back the user + placeholder messages
                 if (err instanceof Error && err.name === "AbortError") {
                     cancelRun(currentFileData);
                     setMessages((prev) => prev.slice(0, -2));
-                    return;
+                    return true;
                 }
                 toast.error(err instanceof Error ? err.message : "Improve failed.");
                 cancelRun(currentFileData);
                 setMessages((prev) => prev.slice(0, -2));
+                return false;
             } finally {
                 inFlightRunRef.current = false;
                 improveAbortRef.current = null;
@@ -974,7 +992,7 @@ export function WorkspaceClient({
                 if (!(await saveEdits())) return;
                 const res = await revertWorkspaceSnapshot(currentId, snapshotId);
                 if (!res.success || !res.fileData) {
-                    toast.error(res.error || "Failed to restore snapshot");
+                    explainFailure(res, "Failed to restore snapshot");
                     return;
                 }
                 saverRef.current.reset();

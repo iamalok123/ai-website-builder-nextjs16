@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { InAppNotice } from "@/components/auth/InAppNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -20,7 +21,7 @@ type AuthError = { code?: string; status?: number; message?: string };
 
 const ERROR_TEXT: Record<string, string> = {
     INVALID_EMAIL_OR_PASSWORD:
-        "That email and password don't match. If you usually continue with Google, do that, then add a password from your account menu.",
+        "That email and password don't match. No account yet? Create one below. If you usually continue with Google, do that, then add a password from your account menu.",
     INVALID_PASSWORD: "The current password isn't right.",
     USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL:
         "This email already has an account. Log in, or continue with Google and add a password from your account menu.",
@@ -32,9 +33,16 @@ const ERROR_TEXT: Record<string, string> = {
     PASSWORD_TOO_LONG: "Use 128 characters or fewer for the password.",
 };
 
-export function errorText(error: AuthError): string {
-    if (error.status === 429) return "Too many tries. Wait a while, then try again, or continue with Google.";
-    return ERROR_TEXT[error.code ?? ""] ?? "Something went wrong. Please try again.";
+export function errorText(error: AuthError, view?: AuthView): string {
+    if (error.status === 429) {
+        return view === "sign-up"
+            ? "Too many new accounts from your network. Continue with Google, or try again in an hour."
+            : "Too many tries from your network. Wait a minute, then try again.";
+    }
+    const known = ERROR_TEXT[error.code ?? ""];
+    if (known) return known;
+    if (error.status && error.status >= 500) return "Zephyre can't be reached right now. Please try again in a minute.";
+    return "Something went wrong. Please try again.";
 }
 
 /** Codes that come back in the address after Google. */
@@ -53,10 +61,25 @@ export function redirectErrorText(code: string | undefined): string | null {
 
 /** A full load, so everything on screen belongs to the person who just signed in. */
 function leaveFor(path: string) {
-    window.location.assign(absolute(path));
-    // Only the part after # differs, which a browser treats as the same page.
-    if (path.includes("#")) window.location.reload();
+    const { location, history } = window;
+    const target = new URL(path, location.origin);
+    if (target.pathname !== location.pathname || target.search !== location.search) {
+        location.assign(target);
+        return;
+    }
+    // Only the part after # can differ here, and a browser doesn't load the page again for that.
+    history.replaceState(history.state, "", target);
+    location.reload();
 }
+
+/** A browser that refuses cookies forgets the sign-in at once, which looks like nothing happened. */
+async function wasForgotten(): Promise<boolean> {
+    const answer = await authClient.getSession().catch(() => null);
+    return answer !== null && !answer.error && !answer.data;
+}
+
+/** Leaving can fail or be cancelled, so the buttons don't stay locked for good. */
+const UNLOCK_AFTER_MS = 15_000;
 
 const absolute = (path: string) => new URL(path, window.location.origin).toString();
 
@@ -65,31 +88,49 @@ interface AuthFormProps {
     onViewChange: (view: AuthView) => void;
     returnTo: string;
     initialError?: string | null;
+    /** Runs instead of loading the next page, so work on this page stays. */
+    onSignedIn?: () => void;
 }
 
-export function AuthForm({ view, onViewChange, returnTo, initialError = null }: AuthFormProps) {
+export function AuthForm({ view, onViewChange, returnTo, initialError = null, onSignedIn }: AuthFormProps) {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [name, setName] = useState("");
     const [error, setError] = useState<string | null>(initialError);
     const [busy, setBusy] = useState<string | null>(null);
 
+    const unlockTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+    useEffect(() => {
+        // The Back button can bring this page back exactly as it was left, with its buttons locked.
+        const onPageShow = (event: PageTransitionEvent) => {
+            if (event.persisted) setBusy(null);
+        };
+        window.addEventListener("pageshow", onPageShow);
+        return () => {
+            window.removeEventListener("pageshow", onPageShow);
+            clearTimeout(unlockTimer.current);
+        };
+    }, []);
+
     const show = (next: AuthView) => {
         setError(null);
         onViewChange(next);
     };
 
-    /** Runs one request, keeping the buttons locked until it ends. */
-    const run = async (key: string, action: () => Promise<{ error: AuthError | null }>, onDone?: () => void) => {
+    /** Runs one request, keeping the buttons locked until it ends or the next page opens. */
+    const run = async (key: string, action: () => Promise<{ error: AuthError | null }>) => {
+        clearTimeout(unlockTimer.current);
         setBusy(key);
         setError(null);
         try {
             const result = await action();
-            if (result.error) setError(errorText(result.error));
-            else {
-                onDone?.();
-                // The browser is about to leave for the next page, so the button stays busy.
-                if (!onDone) return;
+            if (result.error) setError(errorText(result.error, view));
+            else if (key === "email" && (await wasForgotten())) {
+                setError("Your browser didn't keep the login. Allow cookies for this site, then try again.");
+            } else {
+                if (key === "email") (onSignedIn ?? (() => leaveFor(returnTo)))();
+                unlockTimer.current = setTimeout(() => setBusy(null), UNLOCK_AFTER_MS);
+                return;
             }
         } catch {
             setError("Couldn't connect. Check your internet and try again.");
@@ -112,15 +153,11 @@ export function AuthForm({ view, onViewChange, returnTo, initialError = null }: 
     const handleSubmit = (event: FormEvent) => {
         event.preventDefault();
         const address = email.trim();
-        if (view === "sign-up") {
-            void run(
-                "email",
-                () => authClient.signUp.email({ name: name.trim(), email: address, password, callbackURL: absolute(returnTo) }),
-                () => leaveFor(returnTo)
-            );
-        } else {
-            void run("email", () => authClient.signIn.email({ email: address, password, callbackURL: absolute(returnTo) }));
-        }
+        void run("email", () =>
+            view === "sign-up"
+                ? authClient.signUp.email({ name: name.trim(), email: address, password })
+                : authClient.signIn.email({ email: address, password })
+        );
     };
 
     const withEmail = AUTH_METHODS.includes("email") && !forgot;
@@ -129,6 +166,7 @@ export function AuthForm({ view, onViewChange, returnTo, initialError = null }: 
     return (
         <div className="flex flex-col gap-5">
             <Notices error={error} />
+            <InAppNotice path={forgot ? "/forgot-password" : `/${view}?next=${encodeURIComponent(returnTo)}`} emailWorks={withEmail} />
             {forgot ? (
                 <div className="flex flex-col gap-2 text-[15px] text-z-muted">
                     <p>Use the Google account with the same email address. Your projects and credits stay as they are.</p>

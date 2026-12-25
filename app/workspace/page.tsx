@@ -3,18 +3,18 @@ import { WorkspaceClient } from "@/components/WorkspaceClient";
 import { getWorkspaceUser, getWorkspaceById } from "@/actions/workspace";
 
 interface WorkspacePageProps {
-    searchParams: Promise<{ prompt?: string; id?: string }>;
+    searchParams: Promise<{ prompt?: string; id?: string; webSearch?: string }>;
 }
 
 export default async function WorkspacePage({
     searchParams,
 }: WorkspacePageProps) {
-    const { prompt, id } = await searchParams;
+    const { prompt, id, webSearch } = await searchParams;
 
     const returnTo = id
         ? `/workspace?id=${encodeURIComponent(id)}`
         : prompt
-          ? `/workspace?prompt=${encodeURIComponent(prompt)}`
+          ? `/workspace?prompt=${encodeURIComponent(prompt)}${webSearch === "1" ? "&webSearch=1" : ""}`
           : "/workspace";
     const user = await getWorkspaceUser(returnTo);
     const workspace = id ? await getWorkspaceById(id, user.id) : null;

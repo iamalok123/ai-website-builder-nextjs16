@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { explainFailure } from "@/lib/auth/session-ended";
 import {
     AlertDialog,
     AlertDialogAction,
@@ -43,7 +44,7 @@ export function DeleteProjectModal({
             try {
                 const res = await deleteProject(project.id);
                 if (res?.success === false) {
-                    toast.error(res.error || "Failed to delete project.");
+                    explainFailure(res, "Failed to delete project.");
                     return;
                 }
                 toast.success(`"${project.title ?? "Project"}" deleted`);

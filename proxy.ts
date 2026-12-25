@@ -109,7 +109,9 @@ export default async function proxy(req: NextRequest) {
     if (blocked) return blocked;
 
     // A cookie proves nothing by itself. Pages, actions and routes do the real check.
-    if (isProtected(pathname) && !getSessionCookie(req, { cookiePrefix: "zephyre" })) return toSignIn(req);
+    // An open page that saves something needs to hear "signed out", not get the sign-in page as an answer.
+    const isAction = req.method === "POST" && req.headers.has("next-action");
+    if (isProtected(pathname) && !isAction && !getSessionCookie(req, { cookiePrefix: "zephyre" })) return toSignIn(req);
     return NextResponse.next();
 }
 

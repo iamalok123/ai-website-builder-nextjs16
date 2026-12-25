@@ -71,6 +71,15 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
     };
 });
 
+/**
+ * For the sign-in pages. Asks the database, because a session that ended elsewhere stays readable from
+ * its cookie for a minute, and sending that person back would bounce them between two pages.
+ */
+export async function hasLiveSession(): Promise<boolean> {
+    const session = await auth.api.getSession({ headers: await headers(), query: { disableCookieCache: true } });
+    return session !== null && (await getViewer()) !== null;
+}
+
 /** For pages. Sends visitors to sign-in and brings them back afterwards. */
 export async function requireViewer(returnTo = "/"): Promise<Viewer> {
     const viewer = await getViewer();

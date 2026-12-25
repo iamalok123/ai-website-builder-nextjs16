@@ -7,6 +7,7 @@ import { Prisma } from "@/lib/generated/prisma/client";
 import { db } from "@/lib/prisma";
 import { storable } from "@/lib/storable";
 import { getIdentity, getViewer, requireViewer } from "@/lib/auth/viewer";
+import { SIGNED_OUT } from "@/lib/auth/signed-out";
 import { hasFeature, MAX_INSTRUCTIONS_LENGTH, PLAN_LIMITS, upgradeMessage } from "@/lib/plans/entitlements";
 import {
     createPrunedWorkspaceSnapshot,
@@ -130,9 +131,11 @@ export async function updateWorkspaceFileData(
     userId: string,
     fileData: FileData,
     expectedVersion?: number
-): Promise<{ saved: boolean; version?: number; conflict?: boolean }> {
+): Promise<{ saved: boolean; version?: number; conflict?: boolean; signedOut?: boolean }> {
     const identity = await getIdentity();
-    if (!identity || !workspaceId || identity.userId !== userId) return { saved: false };
+    // Another person signed in from another tab counts as signed out here.
+    if (identity?.userId !== userId) return { saved: false, signedOut: true };
+    if (!workspaceId) return { saved: false };
 
     const validated = WorkspaceFileDataSchema.safeParse(fileData);
     if (!validated.success) {
@@ -178,6 +181,7 @@ export async function revertWorkspaceSnapshot(
 ): Promise<{
     success: boolean;
     error?: string;
+    signedOut?: boolean;
     fileData?: FileData;
     version?: number;
     snapshots?: WorkspaceSnapshotSummary[];
@@ -185,7 +189,7 @@ export async function revertWorkspaceSnapshot(
     try {
         const viewer = await getViewer();
         if (!viewer) {
-            return { success: false, error: "Unauthorized" };
+            return SIGNED_OUT;
         }
         const { userId } = viewer;
         const keep = PLAN_LIMITS[viewer.plan].versions;
@@ -274,9 +278,9 @@ export async function revertWorkspaceSnapshot(
 export async function saveProjectInstructions(
     workspaceId: string,
     instructions: string
-): Promise<{ success: boolean; error?: string; upgrade?: boolean }> {
+): Promise<{ success: boolean; error?: string; upgrade?: boolean; signedOut?: boolean }> {
     const viewer = await getViewer();
-    if (!viewer) return { success: false, error: "Please sign in to continue." };
+    if (!viewer) return SIGNED_OUT;
     if (!hasFeature(viewer.plan, "project_instructions")) {
         return { success: false, upgrade: true, error: upgradeMessage("project_instructions") };
     }

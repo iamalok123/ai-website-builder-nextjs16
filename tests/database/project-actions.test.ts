@@ -112,7 +112,7 @@ describe("Real Project Server Actions (actions/projects.ts)", () => {
     const { deleteProject } = await import("@/actions/projects");
 
     mockAuth.mockResolvedValueOnce({ userId: null });
-    expect(await deleteProject("ws_1")).toEqual({ success: false, error: "Unauthorized" });
+    expect(await deleteProject("ws_1")).toMatchObject({ success: false, signedOut: true });
 
     mockAuth.mockResolvedValue({ userId: "auth_owner" });
     mockSharedAssets.mockResolvedValue([]);

@@ -6,6 +6,7 @@ import { formatDistanceToNow } from "date-fns";
 import { useRouter } from "next/navigation";
 import { ArrowUpRight, Copy, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { explainFailure } from "@/lib/auth/session-ended";
 import { duplicateProject, type ProjectSummary } from "@/actions/projects";
 import { TooltipButton } from "@/components/TooltipButton";
 import { PLANS, type Plan } from "@/lib/plans/catalog";
@@ -53,7 +54,7 @@ export function ProjectCard({ projects, plan }: ProjectCardProps) {
         const result = await duplicateProject(id).catch(() => null);
         setCopyingId(null);
         if (!result?.success) {
-            toast.error(result?.error || "Couldn't copy the project. Please try again.");
+            explainFailure(result, "Couldn't copy the project. Please try again.");
             return;
         }
         toast.success("Project copied");

@@ -110,6 +110,15 @@ describe("Proxy Quota Protection & Auth Routing (proxy.ts)", () => {
     expect((res as Response).headers.get("location")).toBe("http://localhost/sign-in?next=%2Fworkspace%3Fid%3Dws_1");
   });
 
+  it("lets a save from an open page reach the real check, and nothing else", async () => {
+    const { default: middleware } = await import("@/proxy");
+    const send = async (method: string, headers: Record<string, string>) =>
+      ((await middleware(new NextRequest("http://localhost/workspace?id=ws_1", { method, headers }))) as Response).status;
+    expect(await send("POST", { "next-action": "abc" })).toBe(200);
+    expect(await send("POST", {})).toBe(307);
+    expect(await send("GET", { "next-action": "abc" })).toBe(307);
+  });
+
   it("lets a session cookie through and ignores cookies left by the old sign-in", async () => {
     const { default: middleware } = await import("@/proxy");
     const visit = async (cookie: string) =>

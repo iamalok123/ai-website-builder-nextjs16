@@ -2,6 +2,7 @@
 
 import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { useSession } from "@/components/auth/session-context";
 import { getLandingPrompt, persistPendingProject, workspaceTarget } from "@/lib/landing-prompt";
 
@@ -39,7 +40,10 @@ export function useStartProject() {
     const start = () => {
         const current = getLandingPrompt();
         if (!current.prompt.trim()) return false;
-        persistPendingProject(current);
+        const kept = persistPendingProject(current);
+        if (kept !== "all" && current.files.length > 0) {
+            toast.info("Your files are too large to carry over. Add them again in the workspace.");
+        }
         if (isLoaded) go();
         else setQueued(true);
         return true;

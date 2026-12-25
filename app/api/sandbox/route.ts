@@ -133,7 +133,7 @@ export async function POST(req: NextRequest) {
     const identity = await getIdentity();
     const userId = identity?.userId;
     if (!identity || !userId) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
     }
 
     const parsed = await parseJsonBodyWithSchema(req, SandboxRequestSchema, MAX_SANDBOX_BODY_BYTES);

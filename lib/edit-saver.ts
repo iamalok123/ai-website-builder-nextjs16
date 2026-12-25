@@ -2,12 +2,12 @@
  * Saves the code someone writes by hand. Saves run one after another: two at once would carry the
  * same version number, and the second would look like a change from another tab.
  */
-export type SaveOutcome = "clean" | "saved" | "conflict" | "failed";
+export type SaveOutcome = "clean" | "saved" | "conflict" | "signed-out" | "failed";
 
 export interface EditTarget<T> {
     /** The newest code on screen. */
     read: () => T | null;
-    save: (data: T, version: number) => Promise<{ saved: boolean; version?: number; conflict?: boolean }>;
+    save: (data: T, version: number) => Promise<{ saved: boolean; version?: number; conflict?: boolean; signedOut?: boolean }>;
 }
 
 export class EditSaver<T> {
@@ -53,7 +53,7 @@ export class EditSaver<T> {
             const data = read();
             if (!data) return outcome;
             const answer = await save(data, this.version).catch(() => null);
-            if (!answer?.saved) return answer?.conflict ? "conflict" : "failed";
+            if (!answer?.saved) return answer?.conflict ? "conflict" : answer?.signedOut ? "signed-out" : "failed";
             // A reset while this was on its way brought a newer version from the server.
             if (this.resets !== resets) return "saved";
             this.version = answer.version ?? this.version + 1;

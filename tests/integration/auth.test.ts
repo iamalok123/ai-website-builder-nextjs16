@@ -19,9 +19,11 @@ describe("email and password", () => {
     it("slows down password guessing", async () => {
         const b = browser();
         const codes: number[] = [];
-        for (let i = 0; i < 6; i++) codes.push((await b.go("/sign-in/email", { email: "x@example.test", password: `guess ${i} word` })).status);
-        expect(codes).toContain(429);
-    });
+        for (let i = 0; i < 21; i++) codes.push((await b.go("/sign-in/email", { email: "x@example.test", password: `guess ${i} word` })).status);
+        // People who share a network each get their tries. Someone guessing still runs out.
+        expect(codes.slice(0, 20)).not.toContain(429);
+        expect(codes[20]).toBe(429);
+    }, 60_000);
 });
 
 describe("Google", () => {

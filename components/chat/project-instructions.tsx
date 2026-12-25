@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
+import { explainFailure } from "@/lib/auth/session-ended";
 import { saveProjectInstructions } from "@/actions/workspace";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -28,7 +29,7 @@ export function ProjectInstructions({ open, onOpenChange, workspaceId, value, on
         const result = await saveProjectInstructions(workspaceId, text).catch(() => null);
         setSaving(false);
         if (!result?.success) {
-            toast.error(result?.error || "Couldn't save the instructions. Please try again.");
+            explainFailure(result, "Couldn't save the instructions. Please try again.");
             return;
         }
         onSaved(text);

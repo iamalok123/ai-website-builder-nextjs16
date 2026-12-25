@@ -27,7 +27,7 @@ const VisualAuditRequestSchema = z.object({
 export async function POST(req: NextRequest) {
     const viewer = await getViewer();
     if (!viewer) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
     }
 
     let giveBack: (() => Promise<void>) | undefined;

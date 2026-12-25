@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/prisma";
 import { getIdentity, getViewer, requireViewer } from "@/lib/auth/viewer";
+import { SIGNED_OUT } from "@/lib/auth/signed-out";
 import { hasFeature, upgradeMessage } from "@/lib/plans/entitlements";
 import { killE2bSandbox } from "@/lib/e2b";
 import type { ProjectSummary } from "@/types/project";
@@ -105,9 +106,9 @@ async function withoutSharedAssets(paths: string[], userId: string): Promise<str
 
 export async function duplicateProject(
     workspaceId: string
-): Promise<{ success: boolean; id?: string; error?: string; upgrade?: boolean }> {
+): Promise<{ success: boolean; id?: string; error?: string; upgrade?: boolean; signedOut?: boolean }> {
     const viewer = await getViewer();
-    if (!viewer) return { success: false, error: "Please sign in to continue." };
+    if (!viewer) return SIGNED_OUT;
     if (!hasFeature(viewer.plan, "duplicate_project")) {
         return { success: false, upgrade: true, error: upgradeMessage("duplicate_project") };
     }
@@ -144,11 +145,11 @@ export async function duplicateProject(
 
 // ─── Delete a workspace ───────────────────────────────────────────────────────
 
-export async function deleteProject(workspaceId: string): Promise<{ success: boolean; error?: string }> {
+export async function deleteProject(workspaceId: string): Promise<{ success: boolean; error?: string; signedOut?: boolean }> {
     try {
         const identity = await getIdentity();
         if (!identity) {
-            return { success: false, error: "Unauthorized" };
+            return SIGNED_OUT;
         }
         const { userId } = identity;
 

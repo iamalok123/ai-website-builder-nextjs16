@@ -51,6 +51,9 @@ export const auth = betterAuth({
         // Read on every page. It is signed or a cheap lookup, and must not write to the database.
         customRules: {
             "/get-session": false,
+            // Per address. As slow for someone guessing passwords as the library's 3 per 10 seconds,
+            // but people who share a college or mobile network don't lock each other out.
+            "/sign-in/*": { window: 60, max: 20 },
             // Every account starts with free credits, so one address can't open them without end.
             // Rejected tries count too, so there is room for a class or an office behind one address.
             "/sign-up/email": { window: 60 * 60, max: 20 },

@@ -53,7 +53,7 @@ interface ChatPanelProps {
         attachmentOrUrl?: AttachedFile[] | string,
         displayContent?: string,
         options?: { useWebSearch?: boolean }
-    ) => Promise<void>;
+    ) => Promise<boolean>;
     onStop: () => void;
     workspaceId: string | null;
     instructions?: string | null;
@@ -121,6 +121,13 @@ export function ChatPanel({
     const [depth, setDepth] = useState<ResearchDepth>("standard");
     const research = useDeepResearch({ workspaceId, appTitle, workspaceFilePaths, onBrief: setInput });
 
+    /** Sends a message, and puts it back in the box when the run was refused or lost. */
+    const send = async (prompt: string, typed: string, attachments: AttachedFile[], useWebSearch: boolean) => {
+        if (await onGenerate(prompt, attachments, undefined, { useWebSearch })) return;
+        setInput((current) => current || typed);
+        setPendingFiles((current) => (current.length > 0 ? current : attachments));
+    };
+
     const hasAutoSubmittedRef = useRef(false);
     const hasShownNoCreditsToastRef = useRef(false);
     const isBusy = isGenerating || isImproving;
@@ -170,9 +177,7 @@ export function ChatPanel({
         // already started, which would leave the prompt marked as sent but never answered.
         const timer = setTimeout(() => {
             hasAutoSubmittedRef.current = true;
-            onGenerate(prompt, pending.attachedFiles, undefined, {
-                useWebSearch: Boolean(pending.useWebSearch || searchFromUrl),
-            });
+            void send(prompt, prompt, pending.attachedFiles ?? [], Boolean(pending.useWebSearch || searchFromUrl));
         }, 0);
         return () => clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -203,7 +208,7 @@ export function ChatPanel({
         setPendingFiles([]);
         research.clearSources();
         onClearTarget?.();
-        await onGenerate(prompt, attachments, undefined, { useWebSearch: webSearch });
+        await send(prompt, trimmed, attachments, webSearch);
     };
 
     const handleToggleResearch = () => {

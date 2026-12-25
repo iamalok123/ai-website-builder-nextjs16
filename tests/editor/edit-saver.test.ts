@@ -50,6 +50,16 @@ describe("saving what someone types", () => {
         expect(server.code).toBe("a");
     });
 
+    it("keeps the edit of someone who was signed out, and saves it once they are back", async () => {
+        const { saver, save, server, type, flush } = setup();
+        type("a");
+        save.mockResolvedValueOnce({ saved: false, signedOut: true } as never);
+        expect(await flush()).toBe("signed-out");
+        expect(saver.dirty).toBe(true);
+        expect(await flush()).toBe("saved");
+        expect(server.code).toBe("a");
+    });
+
     it("reports a change from another tab and never overwrites it", async () => {
         const { saver, server, type, flush } = setup();
         server.version = 2;
