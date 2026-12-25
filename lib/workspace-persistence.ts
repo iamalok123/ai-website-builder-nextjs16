@@ -132,13 +132,44 @@ export async function syncWorkspaceMessages(
 }
 
 /**
+ * Hand edits are saved without a restore point. Call this before something replaces the code, so work
+ * written by hand, also in another tab while a build ran, can still be brought back.
+ */
+export async function keepCurrentVersion(workspaceId: string, userId: string, keep: number): Promise<void> {
+    try {
+        const current = await db.workspace.findUnique({
+            where: { id_userId: { id: workspaceId, userId } },
+            select: {
+                version: true,
+                title: true,
+                fileData: true,
+                snapshots: { orderBy: { version: "desc" }, take: 1, select: { version: true } },
+            },
+        });
+        if (!current?.fileData || (current.snapshots?.[0]?.version ?? 0) >= current.version) return;
+        await createPrunedWorkspaceSnapshot({
+            workspaceId,
+            version: current.version,
+            source: "edit",
+            summary: "Your project before the next change",
+            title: current.title,
+            fileData: current.fileData as unknown as FileData,
+            keep,
+        });
+    } catch (err) {
+        // A missing restore point must not stop the save it comes before.
+        console.error("[keepCurrentVersion] failed:", err);
+    }
+}
+
+/**
  * Saves a restore point. Once a project has more than `keep`, each save removes the
  * oldest one, so the count stops growing. A smaller plan never wipes history at once.
  */
 export async function createPrunedWorkspaceSnapshot(params: {
     workspaceId: string;
     version: number;
-    source: "generate" | "improve" | "revert";
+    source: "generate" | "improve" | "revert" | "edit";
     summary: string;
     title?: string | null;
     fileData: FileData;

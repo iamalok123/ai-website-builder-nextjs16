@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/prisma";
-import { browser, google, loadAuth, newEmail, ORIGIN, password } from "./auth-browser";
+import { browser, google, loadAuth, newEmail, password } from "./auth-browser";
 
 beforeAll(() => loadAuth({}));
 afterEach(() => vi.restoreAllMocks());

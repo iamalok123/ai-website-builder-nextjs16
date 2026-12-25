@@ -43,6 +43,7 @@ import { buildErrorFixPrompt, formatErrorFixDisplay, parseRawError } from "@/lib
 import { sanitizeMessagesForPersistence } from "@/lib/message-sanitizer";
 import { useStreamingFileReveal } from "@/hooks/useStreamingFileReveal";
 import { waitForRunOutcome } from "@/lib/run-state";
+import { EditSaver } from "@/lib/edit-saver";
 import { createRunTimer } from "@/lib/client-timing";
 
 
@@ -66,6 +67,8 @@ interface WorkspaceClientProps {
 
 
 
+
+const SAVE_TOAST = "unsaved-edit";
 
 function parseMessages(raw: unknown): Message[] {
     if (!Array.isArray(raw)) return [];
@@ -121,10 +124,6 @@ export function WorkspaceClient({
     );
     const [isRevertingSnapshot, setIsRevertingSnapshot] = useState(false);
 
-    const workspaceVersionRef = useRef<number>(workspace?.version ?? 1);
-    useEffect(() => {
-        workspaceVersionRef.current = workspace?.version ?? 1;
-    }, [workspace?.version]);
 
     const { credits = userCredits, plan = userPlan } = useAccount();
     useEffect(() => {
@@ -174,8 +173,7 @@ export function WorkspaceClient({
     const userStoppedRef = useRef(false);
 
     // Track whether fileData was modified manually by the user (prevents auto-save spam on mount)
-    const isManualEditRef = useRef(false);
-    const editRevisionRef = useRef(0);
+    const saverRef = useRef(new EditSaver<FileData>(workspace?.version ?? 1));
 
     // Abort any in-flight SSE streams when navigating away so URL/state never corrupt the next page
     useEffect(() => {
@@ -209,44 +207,70 @@ export function WorkspaceClient({
         workspaceIdRef.current = workspaceId;
     }, [workspaceId]);
 
-    // Auto-save manual edits to the database (only when user actively typed in editor)
+    const flushEdits = useCallback(
+        () =>
+            saverRef.current.flush({
+                read: () => fileDataRef.current,
+                save: (data, version) => updateWorkspaceFileData(workspaceIdRef.current ?? "", userId, data, version),
+            }),
+        [fileDataRef, userId]
+    );
     useEffect(() => {
-        // If there's no workspaceId, it hasn't been created yet (first prompt pending).
-        if (!workspaceId || !fileData) return;
-        
-        // Skip auto-saving if AI is currently streaming, because the backend
-        // route itself handles saving the final result.
-        if (isGenerating || isImproving) return;
+        saverRef.current.setVersion(workspace?.version ?? 1);
+    }, [workspace?.version]);
+    const [failedSaves, setFailedSaves] = useState(0);
 
-        // Only save if the user actually made manual edits in the code editor
-        if (!isManualEditRef.current) return;
+    /** Stores what was typed. Says so when it can't, because the person would lose it otherwise. */
+    const saveEdits = useCallback(async (): Promise<boolean> => {
+        const outcome = await flushEdits();
+        if (outcome === "conflict") {
+            toast.error("This project was changed in another tab, so your last edit isn't saved.", {
+                id: SAVE_TOAST,
+                description: "Copy your edit, then reload to continue with the newest version.",
+                duration: Infinity,
+                action: { label: "Reload", onClick: () => window.location.reload() },
+            });
+            return false;
+        }
+        if (outcome === "failed") {
+            toast.error("Your last edit isn't saved yet. Keep this tab open, we'll keep trying.", { id: SAVE_TOAST, duration: Infinity });
+            setFailedSaves((count) => count + 1);
+            return false;
+        }
+        if (outcome === "saved") {
+            toast.dismiss(SAVE_TOAST);
+            setFailedSaves(0);
+        }
+        return true;
+    }, [flushEdits]);
 
-        const saveRevision = editRevisionRef.current;
-        const timeout = setTimeout(() => {
-            updateWorkspaceFileData(
-                workspaceId,
-                userId,
-                fileData,
-                workspaceVersionRef.current
-            )
-                .then((res) => {
-                    if (res?.saved && typeof res.version === "number") {
-                        workspaceVersionRef.current = res.version;
-                        // Only mark clean if no newer manual edits occurred while this save was in flight
-                        if (editRevisionRef.current === saveRevision) {
-                            isManualEditRef.current = false;
-                        }
-                    } else if (res?.conflict) {
-                        toast.info("Workspace updated in another session; auto-save skipped to prevent overwrite.");
-                    }
-                })
-                .catch((err) => {
-                    console.error("Auto-save failed:", err);
-                });
-        }, 3000); // 3 seconds of inactivity
-
+    // Save hand edits after a short pause in typing. A build saves its own result.
+    useEffect(() => {
+        if (!workspaceId || !fileData || isGenerating || isImproving || !saverRef.current.dirty) return;
+        const timeout = setTimeout(() => void saveEdits(), Math.min(3000 * 2 ** failedSaves, 60_000));
         return () => clearTimeout(timeout);
-    }, [fileData, workspaceId, userId, isGenerating, isImproving]);
+    }, [fileData, workspaceId, isGenerating, isImproving, failedSaves, saveEdits]);
+
+    // Leaving within that pause must not lose the edit.
+    useEffect(() => {
+        const saver = saverRef.current;
+        const onHide = () => {
+            if (document.visibilityState === "hidden" && saver.dirty) void flushEdits();
+        };
+        const onLeave = (event: BeforeUnloadEvent) => {
+            if (!saver.dirty) return;
+            void flushEdits();
+            event.preventDefault();
+        };
+        document.addEventListener("visibilitychange", onHide);
+        window.addEventListener("beforeunload", onLeave);
+        return () => {
+            document.removeEventListener("visibilitychange", onHide);
+            window.removeEventListener("beforeunload", onLeave);
+            toast.dismiss(SAVE_TOAST);
+            if (saver.dirty) void flushEdits();
+        };
+    }, [flushEdits]);
 
 
 
@@ -374,21 +398,14 @@ export function WorkspaceClient({
             updateStatusLog([{ label: "Thinking…", status: "running", kind: "thought" }]);
             beginRun(preGenerateFileData);
 
-            // Flush any pending manual editor changes so Postgres stays authoritative before generating
-            if (currentWorkspaceId && isManualEditRef.current && fileDataRef.current) {
-                const flushRevision = editRevisionRef.current;
-                const flushed = await updateWorkspaceFileData(
-                    currentWorkspaceId,
-                    userId,
-                    fileDataRef.current,
-                    workspaceVersionRef.current
-                ).catch(() => null);
-                if (flushed?.saved && typeof flushed.version === "number") {
-                    workspaceVersionRef.current = flushed.version;
-                    if (editRevisionRef.current === flushRevision) {
-                        isManualEditRef.current = false;
-                    }
-                }
+            // The server builds on the saved code. Without the last edit it would charge for work on an old version.
+            if (currentWorkspaceId && !(await saveEdits())) {
+                cancelRun(preGenerateFileData);
+                setMessages((prev) => prev.slice(0, -1));
+                inFlightRunRef.current = false;
+                setIsGenerating(false);
+                updateStatusLog([]);
+                return;
             }
 
             // Create a fresh AbortController and requestId for mobile recovery & stop tracking
@@ -500,7 +517,7 @@ export function WorkspaceClient({
                                 typeof event.path === "string" &&
                                 typeof event.code === "string"
                             ) {
-                                isManualEditRef.current = false;
+                                saverRef.current.reset();
                                 runTimer.markOnce("firstFile");
                                 enqueueStreamedFile(event.path, event.code);
                                 pushStep(`Writing ${event.path}`, "file", {
@@ -515,11 +532,11 @@ export function WorkspaceClient({
                                     sessionStorage.removeItem("zephyre_pending_project");
                                 } catch {}
                                 completeSteps();
-                                isManualEditRef.current = false;
+                                saverRef.current.reset();
                                 setWorkspaceId(event.workspaceId);
                                 finalizeAuthoritative(event.fileData);
                                 if (typeof event.version === "number") {
-                                    workspaceVersionRef.current = event.version;
+                                    saverRef.current.setVersion(event.version);
                                 }
                                 if (Array.isArray(event.snapshots)) {
                                     setSnapshots(event.snapshots);
@@ -589,11 +606,11 @@ export function WorkspaceClient({
                                 return recRes.ok ? recRes.json() : null;
                             }, requestId);
                             if (recData) {
-                                isManualEditRef.current = false;
+                                saverRef.current.reset();
                                 setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
                                 snapToAuthoritative(parseFileData(recData.workspace.fileData));
                                 if (typeof recData.workspace.version === "number") {
-                                    workspaceVersionRef.current = recData.workspace.version;
+                                    saverRef.current.setVersion(recData.workspace.version);
                                 }
                                 if (Array.isArray(recData.workspace.snapshots)) {
                                     setSnapshots(recData.workspace.snapshots);
@@ -639,7 +656,7 @@ export function WorkspaceClient({
                 updateLiveReasoning("");
             }
         },
-        [appendThoughtDetail, beginRun, cancelRun, completeSteps, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, pushStep, snapToAuthoritative, updateLivePlan, updateLiveReasoning, updateStatusLog, userId]
+        [appendThoughtDetail, beginRun, cancelRun, completeSteps, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, pushStep, snapToAuthoritative, updateLivePlan, updateLiveReasoning, updateStatusLog, saveEdits]
     );
 
     const handleImprove = useCallback(
@@ -673,20 +690,13 @@ export function WorkspaceClient({
                 { role: "assistant", content: "" }, // placeholder, updated live
             ]);
 
-            if (isManualEditRef.current) {
-                const flushRevision = editRevisionRef.current;
-                const flushed = await updateWorkspaceFileData(
-                    workspaceIdRef.current,
-                    userId,
-                    currentFileData,
-                    workspaceVersionRef.current
-                ).catch(() => null);
-                if (flushed?.saved && typeof flushed.version === "number") {
-                    workspaceVersionRef.current = flushed.version;
-                    if (editRevisionRef.current === flushRevision) {
-                        isManualEditRef.current = false;
-                    }
-                }
+            if (!(await saveEdits())) {
+                cancelRun(currentFileData);
+                setMessages((prev) => prev.slice(0, -2));
+                inFlightRunRef.current = false;
+                setIsImproving(false);
+                updateStatusLog([]);
+                return;
             }
 
             const requestId =
@@ -797,10 +807,10 @@ export function WorkspaceClient({
                                 receivedDone = true;
                                 completeSteps();
                                 // Finalize authoritative files for E2B/ZIP/DB while animation converges cleanly
-                                isManualEditRef.current = false;
+                                saverRef.current.reset();
                                 finalizeAuthoritative(event.fileData);
                                 if (typeof event.version === "number") {
-                                    workspaceVersionRef.current = event.version;
+                                    saverRef.current.setVersion(event.version);
                                 }
                                 if (Array.isArray(event.snapshots)) {
                                     setSnapshots(event.snapshots);
@@ -864,11 +874,11 @@ export function WorkspaceClient({
                                 return recRes.ok ? recRes.json() : null;
                             }, requestId);
                             if (recData) {
-                                isManualEditRef.current = false;
+                                saverRef.current.reset();
                                 setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
                                 snapToAuthoritative(parseFileData(recData.workspace.fileData));
                                 if (typeof recData.workspace.version === "number") {
-                                    workspaceVersionRef.current = recData.workspace.version;
+                                    saverRef.current.setVersion(recData.workspace.version);
                                 }
                                 if (Array.isArray(recData.workspace.snapshots)) {
                                     setSnapshots(recData.workspace.snapshots);
@@ -909,7 +919,7 @@ export function WorkspaceClient({
                 updateLiveReasoning("");
             }
         },
-        [appendThoughtDetail, beginRun, cancelRun, completeSteps, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, pushStep, snapToAuthoritative, updateLivePlan, updateLiveReasoning, updateStatusLog, userId]
+        [appendThoughtDetail, beginRun, cancelRun, completeSteps, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, pushStep, snapToAuthoritative, updateLivePlan, updateLiveReasoning, updateStatusLog, saveEdits]
     );
 
     // Cancel whichever stream is currently in-flight
@@ -931,8 +941,7 @@ export function WorkspaceClient({
 
     const handleFilePatch = useCallback(
         (patches: FileData, options?: { replaceFiles?: boolean }) => {
-            editRevisionRef.current += 1;
-            isManualEditRef.current = true;
+            saverRef.current.touch();
             applyManualFilePatch((prev) => {
                 if (!prev) return patches;
                 return {
@@ -961,15 +970,17 @@ export function WorkspaceClient({
             if (!currentId || isGenerating || isImproving || isRevertingSnapshot) return;
             setIsRevertingSnapshot(true);
             try {
+                // Keeps the last edit as a version of its own.
+                if (!(await saveEdits())) return;
                 const res = await revertWorkspaceSnapshot(currentId, snapshotId);
                 if (!res.success || !res.fileData) {
                     toast.error(res.error || "Failed to restore snapshot");
                     return;
                 }
-                isManualEditRef.current = false;
+                saverRef.current.reset();
                 snapToAuthoritative(res.fileData);
                 if (typeof res.version === "number") {
-                    workspaceVersionRef.current = res.version;
+                    saverRef.current.setVersion(res.version);
                 }
                 if (Array.isArray(res.snapshots)) {
                     setSnapshots(res.snapshots);
@@ -981,7 +992,7 @@ export function WorkspaceClient({
                 setIsRevertingSnapshot(false);
             }
         },
-        [isGenerating, isImproving, isRevertingSnapshot, snapToAuthoritative]
+        [isGenerating, isImproving, isRevertingSnapshot, saveEdits, snapToAuthoritative]
     );
 
     const toggleMobileView = useCallback(() => {

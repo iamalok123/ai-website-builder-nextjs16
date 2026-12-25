@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/prisma";
 import { applyCreditChange, CREDIT_TX_OPTIONS, getCreditAccount, lockAccount } from "@/lib/credits/account";
 import {

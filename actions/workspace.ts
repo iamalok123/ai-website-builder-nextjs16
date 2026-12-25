@@ -12,6 +12,7 @@ import {
     createPrunedWorkspaceSnapshot,
     decompressWorkspaceFileData,
     hydrateWorkspaceMessages,
+    keepCurrentVersion,
 } from "@/lib/workspace-persistence";
 import type {
     WorkspaceUser,
@@ -231,6 +232,7 @@ export async function revertWorkspaceSnapshot(
         }
 
         const restoredFileData: FileData = validated.data;
+        await keepCurrentVersion(workspaceId, userId, keep);
         const updatedWorkspace = await db.workspace.update({
             where: { id_userId: { id: workspaceId, userId } },
             data: {

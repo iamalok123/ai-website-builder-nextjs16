@@ -34,6 +34,7 @@ import {
 } from "@/lib/message-sanitizer";
 import {
     createPrunedWorkspaceSnapshot,
+    keepCurrentVersion,
     syncWorkspaceMessages,
 } from "@/lib/workspace-persistence";
 
@@ -457,6 +458,7 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
             },
             { maxWait: 10_000, timeout: 20_000 }
         );
+    if (workspaceId) await keepCurrentVersion(workspaceId, userId, PLAN_LIMITS[plan].versions);
     const savedWorkspace = await save().catch(async (err: unknown) => {
         // The build itself took minutes. One short network problem should not throw it away.
         console.warn("[commitWorkspaceTurn] Save failed, trying once more:", err);
