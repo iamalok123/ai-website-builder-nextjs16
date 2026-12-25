@@ -7,6 +7,8 @@ const HOUR_MS = 60 * 60 * 1000;
 /** Gmail allows 500 messages a day. These stop one person from using them up or flooding an inbox. */
 const PER_ADDRESS_PER_HOUR = 5;
 const TOTAL_PER_HOUR = 60;
+/** The rest is kept for password resets, so a wave of sign-ups can't lock people out. */
+const SIGN_UP_MAIL_PER_HOUR = 45;
 const sentAt = new Map<string, number[]>();
 
 function takeSlot(key: string, limit: number, now: number): boolean {
@@ -35,7 +37,11 @@ async function deliver(message: EmailMessage): Promise<void> {
 export async function sendEmail(message: EmailMessage): Promise<boolean> {
     const now = Date.now();
     if (sentAt.size > 2_000) sentAt.clear();
-    if (!takeSlot(message.to.toLowerCase(), PER_ADDRESS_PER_HOUR, now) || !takeSlot("*", TOTAL_PER_HOUR, now)) {
+    if (
+        !takeSlot(message.to.toLowerCase(), PER_ADDRESS_PER_HOUR, now) ||
+        (message.kind !== "reset-password" && !takeSlot("*sign-up", SIGN_UP_MAIL_PER_HOUR, now)) ||
+        !takeSlot("*", TOTAL_PER_HOUR, now)
+    ) {
         console.warn(`[email] Limit reached, ${message.kind} not sent.`);
         return false;
     }

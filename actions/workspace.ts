@@ -3,7 +3,9 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { Prisma } from "@/lib/generated/prisma/client";
 import { db } from "@/lib/prisma";
+import { storable } from "@/lib/storable";
 import { getIdentity, getViewer, requireViewer } from "@/lib/auth/viewer";
 import { hasFeature, MAX_INSTRUCTIONS_LENGTH, PLAN_LIMITS, upgradeMessage } from "@/lib/plans/entitlements";
 import {
@@ -142,10 +144,12 @@ export async function updateWorkspaceFileData(
             where: {
                 id: workspaceId,
                 userId,
+                // Edits need a built project. Otherwise saving one file would make a first build cost a change.
+                NOT: { fileData: { equals: Prisma.AnyNull } },
                 ...(typeof expectedVersion === "number" ? { version: expectedVersion } : {}),
             },
             data: {
-                fileData: validated.data as never,
+                fileData: storable(validated.data) as never,
                 version: { increment: 1 },
             },
         });
@@ -258,7 +262,7 @@ export async function revertWorkspaceSnapshot(
         console.error("[revertWorkspaceSnapshot] failed:", err);
         return {
             success: false,
-            error: err instanceof Error ? err.message : "Failed to restore snapshot",
+            error: "Couldn't restore this version. Please try again.",
         };
     }
 }

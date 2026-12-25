@@ -4,7 +4,7 @@ import { findRegistryComponentByImportPath } from "@/lib/design-registry";
 import { PREWARMED_V2_UI_DEPENDENCIES, normalizeCssForTailwindV4, stripTailwindCdnScript } from "@/lib/e2b-scripts";
 
 const STATIC_IMPORT_REGEX =
-    /^\s*import\s+(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']\s*;?/gm;
+    /^[ \t]{0,200}import\s{1,20}(?:[^\s'";][^'";]{0,3000}?\s{1,20}from\s{1,20})?["']([^"']+)["']\s{0,20};?/gm;
 
 function computeRelativeImportPath(fromFile: string, targetFile: string): string {
     const cleanFrom = fromFile.startsWith("/") ? fromFile.slice(1) : fromFile;

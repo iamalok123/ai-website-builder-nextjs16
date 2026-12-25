@@ -17,6 +17,12 @@ export const PLANS: Record<Plan, { label: string; credits: number; price: number
 export const ACTION_COST = { new_site: 10, polish: 5, change: 4, fix: 2 } as const;
 export type CreditAction = keyof typeof ACTION_COST;
 export const MIN_ACTION_COST = Math.min(...Object.values(ACTION_COST));
+/** The error-fix price holds for this many fixes in a row on a project. The next one costs a change. */
+export const FIXES_IN_A_ROW = 3;
+/** Stopping before any code appears is always free. After that, this many stops a day are. */
+export const FREE_STOPS_PER_DAY = 3;
+/** Failed runs are always free. After this many that already showed code in a day, new builds pause. */
+export const MAX_FAILED_RUNS_PER_DAY = 10;
 /** Below this balance the app gently offers more credits. */
 export const LOW_CREDIT_THRESHOLD = 20;
 

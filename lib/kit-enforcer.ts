@@ -105,7 +105,7 @@ interface ImportUse {
 
 function importsOf(path: string, code: string, paths: Set<string>, target: string): ImportUse[] {
     const uses: ImportUse[] = [];
-    for (const m of code.matchAll(/import\s+([^'";]+?)\s+from\s+['"]([^'"]+)['"]/g)) {
+    for (const m of code.matchAll(/import\s{1,20}([^\s'";][^'";]{0,3000}?)\s{1,20}from\s{1,20}['"]([^'"]+)['"]/g)) {
         if (resolveWorkspaceImport(path, m[2], paths) !== target) continue;
         const clause = m[1].trim();
         const use: ImportUse = { importer: path, named: [] };

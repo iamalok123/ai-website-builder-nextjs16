@@ -2,10 +2,33 @@ import { NextRequest, NextResponse } from "next/server";
 import { getIdentity } from "@/lib/auth/viewer";
 import type { Identity } from "@/lib/auth/viewer";
 import { verifySandboxOwnership } from "@/lib/e2b";
+import { readBodyBytes, readBodyText } from "@/lib/request-body";
 import {
     extractE2bSandboxIdFromHost,
     isAllowedE2bProxyHost,
 } from "@/lib/security";
+
+/**
+ * A preview is generated code, and this address is on our own site. Without this rule its scripts
+ * would run as the signed-in person. It puts every proxied page in an origin of its own, with no
+ * access to our cookies, storage or API.
+ */
+const PREVIEW_ISOLATION = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads";
+
+/** Everything else a preview sends (cookies, storage clearing, its own policies) stays behind. */
+const FORWARDED_RESPONSE_HEADERS = [
+    "content-type",
+    "content-language",
+    "content-disposition",
+    "content-range",
+    "accept-ranges",
+    "cache-control",
+    "etag",
+    "last-modified",
+    "location",
+];
+
+const MAX_PROXY_BODY_BYTES = 10 * 1024 * 1024;
 
 const VALID_SANDBOX_ID_REGEX = /^[a-zA-Z0-9_-]{4,128}$/;
 
@@ -19,6 +42,26 @@ function buildProxyFetchShim(proxyBasePath: string): string {
  */
 function escapeRegex(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const MAX_REWRITE_BYTES = 10 * 1024 * 1024;
+const REWRITE_TIMEOUT_MS = 30_000;
+
+/** Changes the code inside each script tag, reading the page once from start to end. */
+function mapScriptBodies(html: string, change: (code: string) => string): string {
+    const open = /<script\b[^>]{0,2000}>/gi;
+    const close = /<\/script>/gi;
+    let out = "";
+    let done = 0;
+    for (let tag = open.exec(html); tag; tag = open.exec(html)) {
+        close.lastIndex = open.lastIndex;
+        const end = close.exec(html);
+        if (!end) break;
+        out += html.slice(done, open.lastIndex) + change(html.slice(open.lastIndex, end.index));
+        done = end.index;
+        open.lastIndex = close.lastIndex;
+    }
+    return out + html.slice(done);
 }
 
 /**
@@ -58,17 +101,11 @@ export function rewriteProxyResponseBody(
         );
 
         // Rewrite Vite inline module script imports (e.g. `/@react-refresh`, `/src/main.jsx`)
-        html = html.replace(
-            /(<script\b[^>]*>)([\s\S]*?)(<\/script>)/gi,
-            (_match, openTag: string, inner: string, closeTag: string) => {
-                if (!inner.trim()) return `${openTag}${inner}${closeTag}`;
-                return `${openTag}${rewriteModuleSpecifiers(inner)}${closeTag}`;
-            }
-        );
+        html = mapScriptBodies(html, (code) => (code.trim() ? rewriteModuleSpecifiers(code) : code));
 
         const shim = buildProxyFetchShim(normalizedBase);
-        if (/<head\b[^>]*>/i.test(html)) {
-            html = html.replace(/<head\b[^>]*>/i, (headTag) => `${headTag}${shim}`);
+        if (/<head\b[^>]{0,1000}>/i.test(html)) {
+            html = html.replace(/<head\b[^>]{0,1000}>/i, (headTag) => `${headTag}${shim}`);
         } else {
             html = `${shim}${html}`;
         }
@@ -184,14 +221,19 @@ export async function forwardSandboxProxyRequest({
 
         const hasBody =
             req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS";
-        const bodyBuffer = hasBody ? await req.arrayBuffer() : undefined;
+        const bodyBuffer = hasBody ? await readBodyBytes(req, MAX_PROXY_BODY_BYTES) : undefined;
+        if (bodyBuffer === null) {
+            return NextResponse.json({ error: "Request is too large" }, { status: 413 });
+        }
 
+        const stop = new AbortController();
         const upstreamRes = await fetch(targetUrl.toString(), {
             method: req.method,
             headers: upstreamHeaders,
-            body: bodyBuffer && bodyBuffer.byteLength > 0 ? bodyBuffer : undefined,
+            body: bodyBuffer && bodyBuffer.byteLength > 0 ? new Uint8Array(bodyBuffer) : undefined,
             cache: "no-store",
             redirect: "manual",
+            signal: stop.signal,
         });
 
         // Prevent SSRF via upstream 3xx redirects pointing outside allowed E2B domains
@@ -220,19 +262,11 @@ export async function forwardSandboxProxyRequest({
         }
 
         const responseHeaders = new Headers();
-        upstreamRes.headers.forEach((value, key) => {
-            const lowerKey = key.toLowerCase();
-            if (
-                lowerKey === "x-frame-options" ||
-                lowerKey === "content-security-policy" ||
-                lowerKey === "content-length" ||
-                lowerKey === "content-encoding" ||
-                lowerKey === "transfer-encoding"
-            ) {
-                return;
-            }
-            responseHeaders.set(key, value);
-        });
+        for (const name of FORWARDED_RESPONSE_HEADERS) {
+            const value = upstreamRes.headers.get(name);
+            if (value !== null) responseHeaders.set(name, value);
+        }
+        responseHeaders.set("Content-Security-Policy", PREVIEW_ISOLATION);
 
         if (rewrittenLocation) {
             responseHeaders.set("location", rewrittenLocation);
@@ -252,7 +286,12 @@ export async function forwardSandboxProxyRequest({
 
         const upstreamType = upstreamRes.headers.get("content-type") || "";
         if (proxyBasePath && req.method !== "HEAD" && shouldRewriteContentType(upstreamType)) {
-            const rawText = await upstreamRes.text();
+            // The preview decides what it sends, so an endless page must not fill this server's memory.
+            const timer = setTimeout(() => stop.abort(), REWRITE_TIMEOUT_MS);
+            const rawText = await readBodyText(upstreamRes, MAX_REWRITE_BYTES).finally(() => clearTimeout(timer));
+            if (rawText === null) {
+                return NextResponse.json({ error: "This preview page is too large." }, { status: 502 });
+            }
             const rewrittenBody = rewriteProxyResponseBody(rawText, upstreamType, proxyBasePath);
             return new NextResponse(rewrittenBody, {
                 status: upstreamRes.status,
@@ -267,9 +306,9 @@ export async function forwardSandboxProxyRequest({
             headers: responseHeaders,
         });
     } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Proxy request failed";
+        console.warn("[Sandbox Proxy] Upstream failed:", err instanceof Error ? err.message : err);
         return NextResponse.json(
-            { error: `Failed to reach E2B sandbox upstream: ${message}` },
+            { error: "The preview isn't reachable right now." },
             { status: 502 }
         );
     }
@@ -296,7 +335,9 @@ export function resolvePathProxyTarget(
             const parsedOrigin = new URL(cookieOrigin);
             if (
                 (parsedOrigin.protocol === "https:" || parsedOrigin.protocol === "http:") &&
-                isAllowedE2bProxyHost(parsedOrigin.hostname)
+                isAllowedE2bProxyHost(parsedOrigin.hostname) &&
+                // The visitor can edit this cookie, and only this preview's owner was checked.
+                parsedOrigin.hostname.includes(sandboxId)
             ) {
                 baseOrigin = parsedOrigin.origin;
             }

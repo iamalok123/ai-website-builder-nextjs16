@@ -1,7 +1,10 @@
 import arcjet, {
+    createRemoteClient,
+    detectBot,
     tokenBucket,
     detectPromptInjection,
     sensitiveInfo,
+    validateEmail,
 } from "@arcjet/next";
 
 // Note: Route-level Arcjet client for /api/gen-ai-code and /api/improve.
@@ -101,8 +104,28 @@ export function classifyArcjetDenial(decision: {
     };
 }
 
+// Arcjet's default is half a second, which this small server often misses, and a missed check protects
+// nothing. An AI run takes many seconds and a sign-up happens once, so both can wait a little longer.
+const client = createRemoteClient({ timeout: 2_000 });
+
+/**
+ * Sign-ups give free credits, so throwaway addresses and scripts are turned away. One check per sign-up.
+ * No shield here: it refuses an address after about a dozen sign-ups, which would lock out people
+ * who share one (an office, a college, a mobile network).
+ */
+export const signUpGuard = arcjet({
+    key: process.env.ARCJET_KEY || "ajkey_placeholder",
+    client,
+    rules: [
+        // Only reports in development, where automated tests sign up too.
+        detectBot({ mode: process.env.NODE_ENV === "development" ? "DRY_RUN" : "LIVE", allow: [] }),
+        validateEmail({ mode: "LIVE", deny: ["DISPOSABLE", "INVALID", "NO_MX_RECORDS"] }),
+    ],
+});
+
 export const aj = arcjet({
     key: process.env.ARCJET_KEY || "ajkey_placeholder",
+    client,
     characteristics: ["userId"],
     rules: [
         // ── Per-user rate limit ────────────────────────────────────────────────

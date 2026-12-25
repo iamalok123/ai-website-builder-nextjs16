@@ -127,11 +127,12 @@ beforeEach(() => {
 });
 
 describe("credit packs", () => {
-    it("asks for the details that dollar payments to an Indian account need", async () => {
+    it("charges the price on our site, and asks for the details an Indian account needs", async () => {
         const user = await customer();
         for (const product of ["pack_5", "standard"] as const) {
             await startCheckout({ userId: user.id, product, returnTo: "/" });
             expect(state.created.at(-1)).toMatchObject({
+                adaptive_pricing: { enabled: false },
                 billing_address_collection: "required",
                 customer_update: { name: "auto", address: "auto" },
             });

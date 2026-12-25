@@ -1,4 +1,4 @@
-import { ACTION_COST, PLANS, type Plan } from "@/lib/plans/catalog";
+import { ACTION_COST, FIXES_IN_A_ROW, FREE_STOPS_PER_DAY, PLANS, type Plan } from "@/lib/plans/catalog";
 import { DAILY_LIMITS, FEATURES, hasFeature, PLAN_LIMITS, type Feature } from "@/lib/plans/entitlements";
 
 /** Text for the pricing cards, built from the rules the server enforces. */
@@ -46,7 +46,7 @@ export function creditsInWork(credits: number): string {
     )} changes`;
 }
 
-export const PRICE_SUMMARY = `A new site is ${ACTION_COST.new_site} credits, a change is ${ACTION_COST.change} and an error fix is ${ACTION_COST.fix}. You only pay when it works.`;
+export const PRICE_SUMMARY = `A new site is ${ACTION_COST.new_site} credits, a change is ${ACTION_COST.change} and an error fix is ${ACTION_COST.fix} (up to ${FIXES_IN_A_ROW} in a row). Runs that fail are free, and so are ${FREE_STOPS_PER_DAY} stopped runs a day.`;
 
 type Cell = boolean | string;
 const perPlan = (value: (plan: Plan) => Cell): Record<Plan, Cell> => ({

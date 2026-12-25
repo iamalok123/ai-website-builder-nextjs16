@@ -370,6 +370,9 @@ export interface StreamWithFallbackResult {
     usage?: GeminiUsageSummary;
 }
 
+/** After this many finished answers without a usable app, the prompt is the cause and not the model. */
+const MAX_INCOMPLETE_ANSWERS = 3;
+
 /**
  * Streams a Gemini response with automatic multi-model failover covering:
  * - Initial connection 503/429/404/504 errors
@@ -406,6 +409,7 @@ export async function streamGeminiWithFallback(
     let lastError: unknown;
     let lastEmitTime = 0;
 
+    let incompleteAnswers = 0;
     for (let idx = 0; idx < streamCandidates.length; idx++) {
         const model = streamCandidates[idx];
         let useThinking = config.thinkingConfig !== undefined;
@@ -586,7 +590,12 @@ export async function streamGeminiWithFallback(
                 if (!classified.isRetryable) {
                     throw err;
                 }
-                noteGeminiModelFailure(model, classified);
+                if (completedValidationFailed) {
+                    // The model works; this prompt just doesn't lead to a usable app. More models rarely help.
+                    if (++incompleteAnswers >= MAX_INCOMPLETE_ANSWERS) throw err;
+                } else {
+                    noteGeminiModelFailure(model, classified);
+                }
 
                 const nextModel = streamCandidates[idx + 1];
                 console.warn(
@@ -883,7 +892,8 @@ export interface RunGeminiImproveAgentOptions {
     systemInstruction: string;
     initialPrompt: string;
     files: Record<string, { code: string }>;
-    onThinkingText?: (text: string) => void;
+    /** `isThought` is false for the model's visible answer. */
+    onThinkingText?: (text: string, isThought: boolean) => void;
     onThoughtDelta?: (heading: string | null, accumulatedThought: string) => void;
     onToolAction?: (action: ImproveAgentToolEvent) => void;
     onStatus?: (message: string) => void;
@@ -1042,7 +1052,7 @@ export async function runGeminiImproveAgent(
                                     } else {
                                         turnAssistantText += part.text;
                                     }
-                                    onThinkingText?.(part.text);
+                                    onThinkingText?.(part.text, Boolean(part.thought));
                                 }
                                 if (part.functionCall?.name) {
                                     turnFunctionCalls.push({
@@ -1181,7 +1191,7 @@ export async function runGeminiImproveAgent(
                                         ];
                                     workingFiles[finalPath] = finalFile;
                                     agentUpdatedFiles[finalPath] = finalFile;
-                                    onThinkingText?.(`\n\nUpdating \`${finalPath}\`…`);
+                                    onThinkingText?.(`\n\nUpdating \`${finalPath}\`…`, true);
                                     onFilePatch(finalPath, finalFile.code, reason);
                                     toolOutput = { applied: true, path: finalPath, reason };
                                     onToolAction?.({
@@ -1202,7 +1212,7 @@ export async function runGeminiImproveAgent(
                             hasAppliedPatches = true;
                             workingFiles[normalizedPath] = normalizedFile;
                             agentUpdatedFiles[normalizedPath] = normalizedFile;
-                            onThinkingText?.(`\n\nUpdating \`${normalizedPath}\`…`);
+                            onThinkingText?.(`\n\nUpdating \`${normalizedPath}\`…`, true);
                             onFilePatch(normalizedPath, normalizedFile.code, reason);
                             toolOutput = { updated: true, path: normalizedPath, reason };
                             onToolAction?.({
@@ -1214,7 +1224,7 @@ export async function runGeminiImproveAgent(
                         } else if (fc.name === "done_improving") {
                             finalSummary = String(fc.args.summary ?? "Updated workspace files.");
                             doneCalled = true;
-                            onThinkingText?.("\n\nFinalizing improvements…");
+                            onThinkingText?.("\n\nFinalizing improvements…", true);
                             toolOutput = { done: true };
                             onToolAction?.({
                                 tool: "done_improving",

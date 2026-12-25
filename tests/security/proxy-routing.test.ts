@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const mockAjProtect = vi.fn();
@@ -59,6 +59,48 @@ describe("Proxy Quota Protection & Auth Routing (proxy.ts)", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  describe("in production, when Arcjet has no answer", () => {
+    const CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+    const status = async (path: string, agent = CHROME, extra: Record<string, string> = {}) => {
+      const { default: middleware } = await import("@/proxy");
+      const headers = { "x-forwarded-for": "203.0.113.9", "user-agent": agent, ...extra };
+      return ((await middleware(new NextRequest(`http://localhost${path}`, { headers }))) as Response).status;
+    };
+    beforeEach(() => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      mockAjProtect.mockResolvedValue({ isErrored: () => true, isDenied: () => false, reason: { message: "timeout" } });
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    });
+
+    it("lets people, search engines and link previews in", async () => {
+      expect(await status("/")).toBe(200);
+      expect(await status("/sign-in?next=%2Fworkspace%3Fid%3Dabc")).toBe(200);
+      expect(await status("/sign-in?next=" + encodeURIComponent("/workspace?prompt=explain <script> and UNION SELECT in ../lib"))).toBe(200);
+      expect(await status("/", "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 Version/19.0 Mobile/15E148 Safari/604.1")).toBe(200);
+      expect(await status("/", "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)")).toBe(200);
+      expect(await status("/", "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)")).toBe(200);
+    });
+
+    it("refuses scripts and attack addresses, also when they claim to be a prefetch", async () => {
+      for (const agent of ["curl/8.8.0", "python-requests/2.32", "node", "sqlmap/1.8", ""]) expect(await status("/", agent), agent).toBe(403);
+      for (const path of ["/.env", "/wp-login", "/a%2F..%2F..%2Fetc%2Fpasswd", "/.git/config"]) {
+        expect(await status(path), path).toBe(403);
+      }
+      expect(await status("/", "curl/8.8.0", { "next-router-prefetch": "1" })).toBe(403);
+    });
+
+    it("slows down one address that opens hundreds of pages a minute", async () => {
+      const results = [];
+      for (let i = 0; i < 601; i++) results.push(await status("/"));
+      expect(results.filter((s) => s === 200)).toHaveLength(600);
+      expect(results.at(-1)).toBe(429);
+    });
   });
 
   it("sends signed-out visitors of private pages to sign-in and remembers where they were going", async () => {

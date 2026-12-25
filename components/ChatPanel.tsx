@@ -155,15 +155,23 @@ export function ChatPanel({
         }
 
         // The stored prompt stays until generation completes, so a refresh mid-run keeps its attachments.
-        const prompt = pending?.prompt || initialPrompt;
-        if (!prompt) return;
+        const prompt = pending?.prompt;
+        if (!prompt) {
+            // Only the address holds a prompt, and anyone can send such a link. Its reader decides to spend credits.
+            if (!initialPrompt) return;
+            const fill = setTimeout(() => {
+                setInput(initialPrompt);
+                setWebSearch(searchFromUrl);
+            }, 0);
+            return () => clearTimeout(fill);
+        }
 
         // Wait one tick: in development React mounts twice, and the first unmount aborts any run
         // already started, which would leave the prompt marked as sent but never answered.
         const timer = setTimeout(() => {
             hasAutoSubmittedRef.current = true;
-            onGenerate(prompt, pending?.prompt ? pending.attachedFiles : undefined, undefined, {
-                useWebSearch: Boolean((pending?.prompt && pending.useWebSearch) || searchFromUrl),
+            onGenerate(prompt, pending.attachedFiles, undefined, {
+                useWebSearch: Boolean(pending.useWebSearch || searchFromUrl),
             });
         }, 0);
         return () => clearTimeout(timer);

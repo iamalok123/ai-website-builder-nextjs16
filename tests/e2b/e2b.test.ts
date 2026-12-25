@@ -86,7 +86,7 @@ describe("E2B Sandbox Configuration & Stack Detection", () => {
       vi.restoreAllMocks();
     });
 
-    it("prunes the requesting user's old sandboxes first and spares other users' recently started active sandboxes", async () => {
+    it("pauses, and never deletes, the requesting user's old sandboxes first and spares other users' recently started active sandboxes", async () => {
       process.env.E2B_SANDBOX_API_KEY = "e2b_test_valid_key_12345";
       const now = Date.now();
       const mockItems = [
@@ -100,14 +100,16 @@ describe("E2B Sandbox Configuration & Stack Detection", () => {
         nextItems: async () => mockItems,
       } as unknown as ReturnType<typeof Sandbox.list>);
       const killSpy = vi.spyOn(Sandbox, "kill").mockResolvedValue(true);
+      const pauseSpy = vi.spyOn(Sandbox, "pause").mockResolvedValue(true);
 
       const pruned = await pruneStaleSandboxes(2, "user_a");
       expect(pruned).toBe(2);
-      const killedIds = killSpy.mock.calls.map((c) => c[0]);
-      expect(killedIds).toContain("sb_owner_old");
-      expect(killedIds).toContain("sb_other_stale");
-      expect(killedIds).not.toContain("sb_other_fresh_1");
-      expect(killedIds).not.toContain("sb_other_fresh_2");
+      expect(killSpy).not.toHaveBeenCalled();
+      const pausedIds = pauseSpy.mock.calls.map((c) => c[0]);
+      expect(pausedIds).toContain("sb_owner_old");
+      expect(pausedIds).toContain("sb_other_stale");
+      expect(pausedIds).not.toContain("sb_other_fresh_1");
+      expect(pausedIds).not.toContain("sb_other_fresh_2");
     });
   });
 

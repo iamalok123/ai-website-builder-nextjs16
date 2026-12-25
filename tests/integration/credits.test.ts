@@ -12,7 +12,7 @@ import { clawBackPackCredits, grantPackCredits, grantPlanCredits } from "@/lib/c
 import { recordTokens } from "@/lib/credits/token-recorder";
 import { claimDailyRun, withUsageTracking } from "@/lib/credits/usage";
 import { ACTION_COST, type CreditAction } from "@/lib/plans/catalog";
-import { reconcileStaleRuns } from "@/lib/run-reconcile";
+import { reconcileStaleRuns, settleUnsavedRun } from "@/lib/run-reconcile";
 import { balance, createUser, historySum } from "./helpers";
 
 const reserve = (userId: string, action: CreditAction = "new_site", extra: { workspaceId?: string; requestId?: string } = {}) =>
@@ -120,6 +120,97 @@ describe("settling runs", () => {
         await age(dead.reservation.id, 11);
         expect((await reserve(user.id)).ok).toBe(true);
         expect((await balance(user.id)).credits).toBe(10);
+    });
+});
+
+describe("stopping a run after its code was shown", () => {
+    const run = async (userId: string, workspaceId: string | null = null) => {
+        const requestId = randomUUID();
+        const r = await reserve(userId, "new_site", { requestId });
+        if (!r.ok) throw new Error(r.reason);
+        return { reservationId: r.reservation.id, userId, workspaceId, requestId, contextLabel: "test" };
+    };
+    const newWorkspace = (userId: string) =>
+        db.workspace.create({ data: { userId, title: "T", messages: [] }, select: { id: true } });
+
+    it("is free three times a day, then charged, and free again the next day", async () => {
+        const user = await createUser({ credits: 100 });
+        const spent = [];
+        for (let i = 0; i < 5; i++) {
+            await settleUnsavedRun({ ...(await run(user.id)), reason: "stopped", codeShown: true });
+            spent.push(100 - (await balance(user.id)).credits);
+        }
+        expect(spent).toEqual([0, 0, 0, 10, 20]);
+        await db.creditReservation.updateMany({
+            where: { userId: user.id },
+            data: { settledAt: new Date(Date.now() - 25 * 60 * 60 * 1000) },
+        });
+        await settleUnsavedRun({ ...(await run(user.id)), reason: "stopped", codeShown: true });
+        expect((await balance(user.id)).credits).toBe(80);
+        expect(await historySum(user.id)).toEqual({ credits: -20, purchased: 0 });
+    });
+
+    it("can't be raced past the limit", async () => {
+        const user = await createUser({ credits: 200, plan: "pro" });
+        for (let i = 0; i < 2; i++) await settleUnsavedRun({ ...(await run(user.id)), reason: "stopped", codeShown: true });
+        const runs = [await run(user.id), await run(user.id), await run(user.id)];
+        await Promise.all(runs.map((r) => settleUnsavedRun({ ...r, reason: "stopped", codeShown: true })));
+        expect((await balance(user.id)).credits).toBe(180);
+    });
+
+    it("never charges for early stops or for our own failures", async () => {
+        const user = await createUser({ credits: 100 });
+        const ws = await newWorkspace(user.id);
+        for (let i = 0; i < 5; i++) {
+            await settleUnsavedRun({ ...(await run(user.id)), reason: "stopped", codeShown: false });
+            await settleUnsavedRun({ ...(await run(user.id, ws.id)), reason: "failed", codeShown: true });
+        }
+        expect((await balance(user.id)).credits).toBe(100);
+    });
+
+    it("pauses new builds after ten failures that showed code, without charging", async () => {
+        const user = await createUser({ credits: 100 });
+        for (let i = 0; i < 10; i++) await settleUnsavedRun({ ...(await run(user.id)), reason: "failed", codeShown: true });
+        expect(await reserve(user.id)).toEqual({ ok: false, reason: "too_many_failures" });
+        expect((await balance(user.id)).credits).toBe(100);
+        await db.creditReservation.updateMany({ where: { userId: user.id }, data: { settledAt: new Date(Date.now() - 25 * 60 * 60 * 1000) } });
+        expect((await reserve(user.id)).ok).toBe(true);
+    });
+
+    it("counts deleting the project during the build as a stop", async () => {
+        const user = await createUser({ credits: 100 });
+        for (let i = 0; i < 4; i++) {
+            const ws = await newWorkspace(user.id);
+            const r = await run(user.id, ws.id);
+            await db.workspace.delete({ where: { id: ws.id } });
+            await settleUnsavedRun({ ...r, reason: "failed", codeShown: true });
+        }
+        expect((await balance(user.id)).credits).toBe(90);
+    });
+});
+
+describe("the error-fix price", () => {
+    it("holds for three in a row, also across projects, then a change is charged and it starts over", async () => {
+        const user = await createUser({ credits: 100 });
+        const costs = [];
+        for (let i = 0; i < 5; i++) {
+            const r = await reserve(user.id, "fix", { workspaceId: randomUUID() });
+            if (!r.ok) throw new Error(r.reason);
+            costs.push(r.reservation.cost);
+            await capture(r.reservation.id);
+        }
+        expect(costs).toEqual([2, 2, 2, 4, 2]);
+    });
+
+    it("doesn't count fixes that failed", async () => {
+        const user = await createUser({ credits: 100 });
+        const workspaceId = randomUUID();
+        for (let i = 0; i < 5; i++) {
+            const r = await reserve(user.id, "fix", { workspaceId });
+            if (!r.ok) throw new Error(r.reason);
+            expect(r.reservation.cost).toBe(2);
+            await releaseReservation(r.reservation.id, "failed");
+        }
     });
 });
 

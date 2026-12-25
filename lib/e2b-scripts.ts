@@ -51,7 +51,7 @@ export function normalizeCssForTailwindV4(rawCss: string): string {
         if (/@tailwind\s+(?:base|components|utilities)\s*;?/.test(cleanLine)) {
             continue;
         }
-        if (/^@import\s+(?:url\([^)]+\)|["']https?:\/\/[^"']+["'])\s*;?\s*$/.test(cleanLine)) {
+        if (/^@import\s+(?:url\([^)]+\)|["']https?:\/\/[^"']+["'])\s{0,20};?$/.test(cleanLine)) {
             externalImports.push(cleanLine.endsWith(";") ? cleanLine : `${cleanLine};`);
             continue;
         }
@@ -272,7 +272,7 @@ export function stripTailwindCdnScript(html: string): string {
         return html;
     }
     return html.replace(
-        /[ \t]*<script[^>]*\bsrc=["']https?:\/\/cdn\.tailwindcss\.com[^"']*["'][^>]*>\s*<\/script>\s*\n?/gi,
+        /[ \t]{0,80}<script[^>]{0,500}\bsrc=["']https?:\/\/cdn\.tailwindcss\.com[^"']{0,500}["'][^>]{0,500}>\s{0,80}<\/script>\s{0,80}/gi,
         ""
     );
 }
@@ -321,7 +321,10 @@ export default defineConfig({
 
 /** Projects are saved with the bridge of their day. Swap it for the current one. */
 export function upgradeErrorBridge(html: string): string {
-    return html.replace(/<script id="zephyre-error-bridge">[\s\S]*?<\/script>/, () => ZEPHYRE_ERROR_BRIDGE_SCRIPT.trim());
+    const start = html.indexOf('<script id="zephyre-error-bridge">');
+    const end = start === -1 ? -1 : html.indexOf("</script>", start);
+    if (end === -1) return html;
+    return html.slice(0, start) + ZEPHYRE_ERROR_BRIDGE_SCRIPT.trim() + html.slice(end + "</script>".length);
 }
 
 export const ZEPHYRE_ERROR_BRIDGE_SCRIPT = `
@@ -844,7 +847,8 @@ export function normalizeClientApiUrls(code: string): string {
  * rather than ES module syntax.
  */
 export function isCommonJsServerCode(code: string): boolean {
-    const hasEsm = /^\s*import\s+[\s\S]*?\s+from\s+['"]|^\s*export\s+/m.test(code);
+    // No two parts of this pattern can match the same spaces. The old one could take minutes on a long run of them.
+    const hasEsm = /^[ \t]*(?:import\b(?!\s*\()|export\b)/m.test(code);
     const hasCjs = /\brequire\s*\(|\bmodule\.exports\b|\b__dirname\b|\b__filename\b/.test(code);
     return hasCjs && !hasEsm;
 }

@@ -1,7 +1,12 @@
 import { z } from "zod";
+import { readBodyText } from "@/lib/request-body";
 import { isSafeExternalUrl } from "@/lib/security";
+import { storable } from "@/lib/storable";
 
-export const MAX_AI_JSON_BODY_BYTES = 16 * 1024 * 1024; // 16 MB upper safety bound (binary base64 fallback capped below)
+/** Next.js cuts bodies off at 10 MB when proxy.ts is used, so anything larger could only fail in a confusing way. */
+export const MAX_AI_JSON_BODY_BYTES = 9.5 * 1024 * 1024;
+/** All text of one request together. Every model retry sends it again, on a quota everyone shares. */
+export const MAX_REQUEST_TEXT_CHARS = 400_000;
 export const MAX_PROMPT_CHARS = 80_000;
 export const MAX_IMPROVE_PROMPT_CHARS = 30_000;
 export const MAX_RESEARCH_TOPIC_CHARS = 4_000;
@@ -50,6 +55,17 @@ export const GenAiCodeRequestSchema = z
     .superRefine((data, ctx) => {
         const hasSingle = Boolean(data.message && data.message.content.trim().length > 0);
         const hasArray = Boolean(data.messages && data.messages.length > 0);
+        // The checks read one of them, so the other could carry something unchecked.
+        if (data.message && data.messages) {
+            ctx.addIssue({ code: "custom", message: "Send either message or messages", path: ["messages"] });
+        }
+        const textChars = [...(data.messages ?? []), ...(data.message ? [data.message] : [])].reduce(
+            (sum, m) => sum + m.content.length + (m.attachedFiles ?? []).reduce((n, f) => n + (f.content?.length ?? 0), 0),
+            0
+        );
+        if (textChars > MAX_REQUEST_TEXT_CHARS) {
+            ctx.addIssue({ code: "custom", message: "That's too much text for one request. Attach fewer or smaller files.", path: ["messages"] });
+        }
         if (!hasSingle && !hasArray) {
             ctx.addIssue({
                 code: "custom",
@@ -90,19 +106,12 @@ export const ResearchRequestSchema = z.object({
  */
 export async function parseJsonBodyWithSchema<TSchema extends z.ZodTypeAny>(
     req: Request,
-    schema: TSchema
+    schema: TSchema,
+    maxBytes = MAX_AI_JSON_BODY_BYTES
 ): Promise<{ ok: true; data: z.infer<TSchema> } | { ok: false; response: Response }> {
-    const contentLengthHeader = Number(req.headers.get("content-length") || "0");
-    if (Number.isFinite(contentLengthHeader) && contentLengthHeader > MAX_AI_JSON_BODY_BYTES) {
-        return {
-            ok: false,
-            response: Response.json({ message: "Request payload too large" }, { status: 413 }),
-        };
-    }
-
-    let rawText = "";
+    let rawText: string | null;
     try {
-        rawText = await req.text();
+        rawText = await readBodyText(req, maxBytes);
     } catch {
         return {
             ok: false,
@@ -110,7 +119,7 @@ export async function parseJsonBodyWithSchema<TSchema extends z.ZodTypeAny>(
         };
     }
 
-    if (Buffer.byteLength(rawText, "utf8") > MAX_AI_JSON_BODY_BYTES) {
+    if (rawText === null) {
         return {
             ok: false,
             response: Response.json({ message: "Request payload too large" }, { status: 413 }),
@@ -119,7 +128,7 @@ export async function parseJsonBodyWithSchema<TSchema extends z.ZodTypeAny>(
 
     let parsedJson: unknown;
     try {
-        parsedJson = JSON.parse(rawText);
+        parsedJson = storable(JSON.parse(rawText));
     } catch {
         return {
             ok: false,

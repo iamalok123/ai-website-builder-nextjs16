@@ -195,7 +195,6 @@ export async function deleteProject(workspaceId: string): Promise<{ success: boo
         return { success: true };
     } catch (err: unknown) {
         console.error("[deleteProject Error]:", err);
-        const msg = err instanceof Error ? err.message : "Failed to delete project";
-        return { success: false, error: msg };
+        return { success: false, error: "Couldn't delete the project. Please try again." };
     }
 }

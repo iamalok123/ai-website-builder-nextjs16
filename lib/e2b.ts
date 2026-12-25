@@ -25,6 +25,7 @@ export {
 export {
     E2B_SANDBOX_TIMEOUT_MS,
     getE2bApiKey,
+    pauseExtraSandboxes,
     pruneStaleSandboxes,
     createE2bSandbox,
     verifySandboxOwnership,

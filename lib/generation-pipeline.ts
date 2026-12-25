@@ -1,4 +1,5 @@
 import { revalidatePath } from "next/cache";
+import { storable } from "@/lib/storable";
 import { db } from "@/lib/prisma";
 import { captureReservation } from "@/lib/credits/reservations";
 import type { Plan } from "@/lib/plans/catalog";
@@ -403,8 +404,6 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
         authoritativeMessages,
         assistantMessage,
         assistantAgentProcess,
-        newFileData,
-        title,
         source,
         requestId,
         reservationId,
@@ -412,16 +411,18 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
         fallbackCredits,
     } = options;
 
+    const newFileData = storable(options.newFileData);
+    const title = storable(options.title);
     const finalUserMessage = authoritativeMessages[authoritativeMessages.length - 1];
-    const updatedMessages: Message[] = sanitizeMessagesForPersistence([
+    const updatedMessages: Message[] = storable(sanitizeMessagesForPersistence([
         ...authoritativeMessages,
         {
             role: "assistant",
             content: assistantMessage,
             ...(assistantAgentProcess ? { agentProcess: assistantAgentProcess } : {}),
         },
-    ]);
-    const messageMeta = extractWorkspaceMessageMeta(updatedMessages);
+    ]));
+    const messageMeta = storable(extractWorkspaceMessageMeta(updatedMessages));
 
     const sharedData = {
         messages: updatedMessages as never,

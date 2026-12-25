@@ -2,6 +2,8 @@ import { getIdentity } from "@/lib/auth/viewer";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { sendInngestEvent } from "@/lib/inngest/client";
+import { allowRequest } from "@/lib/rate-limit";
+import { readBodyText } from "@/lib/request-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,8 +25,12 @@ export async function POST(req: NextRequest) {
         return new Response(null, { status: 401 });
     }
 
-    const raw = await req.text().catch(() => "");
-    if (raw.length > 4_096) {
+    if (!allowRequest(`telemetry:${identity.userId}`, [{ max: 60, windowMs: 60_000 }])) {
+        return new Response(null, { status: 429 });
+    }
+
+    const raw = await readBodyText(req, 4_096).catch(() => "");
+    if (raw === null) {
         return new Response(null, { status: 413 });
     }
 

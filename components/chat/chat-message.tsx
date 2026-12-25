@@ -177,7 +177,8 @@ export function AssistantMessage({ message, version, onOpenPreview, onOpenCode }
                 {process ? <FinishedRun process={process} /> : null}
                 {text ? (
                     <div className={PROSE}>
-                        <ReactMarkdown>{text}</ReactMarkdown>
+                        {/* An image would load by itself and could carry project text to another site. */}
+                        <ReactMarkdown disallowedElements={["img"]}>{text}</ReactMarkdown>
                     </div>
                 ) : null}
                 {sources.length > 0 ? (

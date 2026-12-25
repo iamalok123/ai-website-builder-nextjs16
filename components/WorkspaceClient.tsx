@@ -15,7 +15,8 @@ const CodePanel = dynamic(() => import("./CodePanel").then((mod) => mod.CodePane
 });
 
 import { Skeleton } from "@/components/ui/skeleton";
-import { ACTION_COST, type Plan } from "@/lib/plans/catalog";
+import { ACTION_COST, FREE_STOPS_PER_DAY, type Plan } from "@/lib/plans/catalog";
+import { getUserCreditInfo } from "@/actions/user";
 import { publishAccount, useAccount } from "@/lib/account-store";
 import { explainRefusal, refuseForCredits } from "@/lib/run-refusal";
 import { toast } from "sonner";
@@ -916,7 +917,17 @@ export function WorkspaceClient({
         userStoppedRef.current = true;
         generateAbortRef.current?.abort();
         improveAbortRef.current?.abort();
-    }, []);
+        // The server settles the run after the connection closes. Show the balance it decided on.
+        window.setTimeout(async () => {
+            if (inFlightRunRef.current) return;
+            const account = await getUserCreditInfo().catch(() => null);
+            if (!account || inFlightRunRef.current) return;
+            publishAccount(account);
+            if (account.credits < credits) {
+                toast.info(`This run was charged. After code appears, ${FREE_STOPS_PER_DAY} stops a day are free.`);
+            }
+        }, 2500);
+    }, [credits]);
 
     const handleFilePatch = useCallback(
         (patches: FileData, options?: { replaceFiles?: boolean }) => {

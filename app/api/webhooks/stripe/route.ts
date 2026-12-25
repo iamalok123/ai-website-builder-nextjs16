@@ -1,6 +1,7 @@
 import type Stripe from "stripe";
 import { getStripe, isBillingConfigured } from "@/lib/billing/stripe";
 import { processStripeEvent } from "@/lib/billing/webhook";
+import { readBodyText } from "@/lib/request-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,9 +13,9 @@ export async function POST(req: Request) {
     if (!secret || !isBillingConfigured()) return new Response("Payments are not set up", { status: 503 });
 
     // The signature covers the exact bytes, so the body must not be parsed first.
-    const payload = await req.text();
     const signature = req.headers.get("stripe-signature");
-    if (!signature || payload.length > MAX_BODY_BYTES) return new Response("Bad request", { status: 400 });
+    const payload = signature ? await readBodyText(req, MAX_BODY_BYTES) : null;
+    if (!signature || payload === null) return new Response("Bad request", { status: 400 });
 
     let event: Stripe.Event;
     try {

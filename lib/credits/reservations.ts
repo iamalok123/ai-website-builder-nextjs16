@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "@/lib/prisma";
-import { ACTION_COST, type CreditAction } from "@/lib/plans/catalog";
+import { ACTION_COST, FIXES_IN_A_ROW, FREE_STOPS_PER_DAY, MAX_FAILED_RUNS_PER_DAY, type CreditAction } from "@/lib/plans/catalog";
 import { PLAN_LIMITS } from "@/lib/plans/entitlements";
 import {
     applyCreditChange,
@@ -13,7 +13,8 @@ import {
 /**
  * A reservation is the receipt for one AI run.
  *
- *   reserved -> captured   the project was saved, the credits are spent
+ *   reserved -> captured   the project was saved, the credits are spent. Also a run that was
+ *                          stopped after its code was shown, once the day's free stops are used
  *   reserved -> released   the run failed or stopped, the credits went back
  *
  * Both end states are final and only one caller can reach them, so a run is never
@@ -24,8 +25,13 @@ import {
 export const STALE_RESERVATION_MS = 15 * 60 * 1000;
 /** A dead run must not lock its owner out for that long, so a new attempt clears it sooner. */
 const BLOCKING_RESERVATION_MS = 10 * 60 * 1000;
+/** A run still working after this long is ended by its own server, before the two limits above. */
+export const RUN_DEADLINE_MS = 8 * 60 * 1000;
 
-export type ReleaseReason = "failed" | "stopped" | "stale" | "queue_timeout";
+/** `_with_code`: the run ended after code had already reached the person's screen. */
+export type ReleaseReason = "failed" | "failed_with_code" | "stopped" | "stopped_with_code" | "stale" | "queue_timeout";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface Reservation {
     id: string;
@@ -36,7 +42,14 @@ export type ReserveResult =
     | { ok: true; reservation: Reservation; account: CreditAccount }
     | { ok: false; reason: "insufficient"; needed: number; available: number }
     | { ok: false; reason: "duplicate" | "project_busy" | "user_not_found" }
+    | { ok: false; reason: "too_many_failures" }
     | { ok: false; reason: "too_many_builds"; limit: number };
+
+/** Runs of the last 24 hours that were refunded for this reason. */
+const refundedToday = (tx: Tx, userId: string, reason: ReleaseReason) =>
+    tx.creditReservation.count({
+        where: { userId, status: "released", releaseReason: reason, settledAt: { gt: new Date(Date.now() - DAY_MS) } },
+    });
 
 async function releaseInTx(
     tx: Tx,
@@ -59,6 +72,21 @@ async function releaseInTx(
     });
 }
 
+/**
+ * An error report comes from the browser, so its price can't be proven. A real error rarely needs
+ * more than a few tries, so a longer series is charged as the ordinary changes it then most likely is.
+ */
+async function priceable(tx: Tx, userId: string, action: CreditAction): Promise<CreditAction> {
+    if (action !== "fix") return action;
+    const latest = await tx.creditReservation.findMany({
+        where: { userId, status: { not: "released" } },
+        orderBy: { createdAt: "desc" },
+        take: FIXES_IN_A_ROW,
+        select: { action: true },
+    });
+    return latest.length === FIXES_IN_A_ROW && latest.every((run) => run.action === "fix") ? "change" : "fix";
+}
+
 /** Takes the price of a run up front, monthly credits first. */
 export async function reserveCredits(input: {
     userId: string;
@@ -66,8 +94,7 @@ export async function reserveCredits(input: {
     requestId: string;
     workspaceId: string | null;
 }): Promise<ReserveResult> {
-    const { userId, action, requestId, workspaceId } = input;
-    const cost = ACTION_COST[action];
+    const { userId, requestId, workspaceId } = input;
 
     return db.$transaction(async (tx): Promise<ReserveResult> => {
         const account = await lockAccount(tx, userId);
@@ -94,9 +121,14 @@ export async function reserveCredits(input: {
         if (workspaceId && live.some((run) => run.workspaceId === workspaceId)) {
             return { ok: false, reason: "project_busy" };
         }
+        if ((await refundedToday(tx, userId, "failed_with_code")) >= MAX_FAILED_RUNS_PER_DAY) {
+            return { ok: false, reason: "too_many_failures" };
+        }
         const limit = PLAN_LIMITS[account.plan].concurrentBuilds;
         if (live.length >= limit) return { ok: false, reason: "too_many_builds", limit };
 
+        const action = await priceable(tx, userId, input.action);
+        const cost = ACTION_COST[action];
         if (account.credits < cost) {
             return { ok: false, reason: "insufficient", needed: cost, available: account.credits };
         }
@@ -143,7 +175,10 @@ export async function captureReservation(tx: Tx, reservationId: string): Promise
     return captured.count === 1;
 }
 
-/** Returns the credits of a run that did not save. Safe to call more than once. */
+/**
+ * Settles a run that did not save. The credits go back, except when someone keeps stopping runs after
+ * reading their code. Returns whether they went back. Safe to call more than once.
+ */
 export async function releaseReservation(reservationId: string, reason: ReleaseReason): Promise<boolean> {
     return db.$transaction(async (tx) => {
         const reservation = await tx.creditReservation.findUnique({
@@ -152,7 +187,18 @@ export async function releaseReservation(reservationId: string, reason: ReleaseR
         });
         if (!reservation || reservation.status !== "reserved") return false;
         const account = await lockAccount(tx, reservation.userId);
-        return account ? releaseInTx(tx, account, reservation, reason) : false;
+        if (!account) return false;
+        if (reason === "stopped_with_code") {
+            // The account is locked, so two stops at the same moment can't both be the last free one.
+            if ((await refundedToday(tx, reservation.userId, reason)) >= FREE_STOPS_PER_DAY) {
+                await tx.creditReservation.updateMany({
+                    where: { id: reservation.id, status: "reserved" },
+                    data: { status: "captured", releaseReason: reason, settledAt: new Date() },
+                });
+                return false;
+            }
+        }
+        return releaseInTx(tx, account, reservation, reason);
     }, CREDIT_TX_OPTIONS);
 }
 
@@ -200,6 +246,14 @@ export function reserveFailureResponse(result: Extract<ReserveResult, { ok: fals
             return Response.json(
                 { code: "PROJECT_BUSY", message: "This project is already being built. Wait for it to finish." },
                 { status: 409 }
+            );
+        case "too_many_failures":
+            return Response.json(
+                {
+                    code: "TOO_MANY_FAILURES",
+                    message: "Several of your builds failed today, so new ones are paused. You weren't charged. Please try again in a few hours.",
+                },
+                { status: 429 }
             );
         case "too_many_builds":
             return Response.json(

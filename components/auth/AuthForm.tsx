@@ -28,12 +28,14 @@ const ERROR_TEXT: Record<string, string> = {
     USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL:
         "This email already has an account. Log in, or continue with Google and add a password from your account menu.",
     INVALID_EMAIL: "Enter a valid email address.",
+    EMAIL_NOT_ACCEPTED: "This email address can't be used. Check the spelling, or use your everyday address.",
+    SIGN_UP_BLOCKED: "This sign-up was blocked. Try again in a normal browser window, or continue with Google.",
     PASSWORD_TOO_SHORT: "Use at least 8 characters for the password.",
     PASSWORD_TOO_LONG: "Use 128 characters or fewer for the password.",
 };
 
 export function errorText(error: AuthError): string {
-    if (error.status === 429) return "Too many tries. Wait a minute, then try again.";
+    if (error.status === 429) return "Too many tries. Wait a while, then try again, or continue with Google.";
     return ERROR_TEXT[error.code ?? ""] ?? "Something went wrong. Please try again.";
 }
 

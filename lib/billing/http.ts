@@ -2,6 +2,9 @@ import "server-only";
 import { BillingUnavailableError } from "@/lib/billing/stripe";
 import { siteUrl } from "@/lib/billing/checkout";
 
+/** Opening the payment page many times in a row is never a person. Counted per account. */
+export const BILLING_LIMIT = [{ max: 20, windowMs: 10 * 60 * 1000 }];
+
 /** Payment routes only accept requests made by our own pages. */
 export function isSameOrigin(req: Request): boolean {
     const origin = req.headers.get("origin");

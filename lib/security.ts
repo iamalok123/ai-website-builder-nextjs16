@@ -12,6 +12,9 @@ const PRIVATE_IP_PATTERNS = [
     /^169\.254\./,                    // Link-local / Cloud metadata (169.254.0.0/16)
     /^100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\./, // Carrier-grade NAT (100.64.0.0/10)
     /^0\./,                           // Reserved (0.0.0.0/8)
+    /^192\.0\.0\./,                   // Protocol assignments (192.0.0.0/24)
+    /^198\.1[89]\./,                  // Benchmarking (198.18.0.0/15)
+    /^(22[4-9]|2[3-5][0-9])\.\d+\.\d+\.\d+$/, // Multicast and reserved (224.0.0.0/3)
 ];
 
 const BLOCKED_HOSTNAMES = new Set([
@@ -41,7 +44,8 @@ export function isSafeExternalUrl(rawUrl: string, allowLocalhostInDev = false): 
         return false;
     }
 
-    const hostname = parsed.hostname.toLowerCase();
+    // "localhost." with a trailing dot is the same place as "localhost".
+    const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, "");
 
     // Allow local development endpoints only if explicitly flagged
     if (allowLocalhostInDev && process.env.NODE_ENV !== "production") {
@@ -51,12 +55,12 @@ export function isSafeExternalUrl(rawUrl: string, allowLocalhostInDev = false): 
     }
 
     // Block common internal / metadata hostnames
-    if (BLOCKED_HOSTNAMES.has(hostname) || hostname.endsWith(".internal") || hostname.endsWith(".local")) {
+    if (BLOCKED_HOSTNAMES.has(hostname) || /\.(internal|local|localhost)$/.test(hostname)) {
         return false;
     }
 
-    // Block IPv6 loopbacks / wildcards
-    if (hostname === "::" || hostname === "::1" || hostname === "[::]" || hostname === "[::1]") {
+    // Raw IPv6 addresses have many private forms and no public site is shared that way
+    if (!hostname || hostname.includes(":") || hostname.startsWith("[")) {
         return false;
     }
 
@@ -68,6 +72,24 @@ export function isSafeExternalUrl(rawUrl: string, allowLocalhostInDev = false): 
     }
 
     return true;
+}
+
+/**
+ * True only for files in this app's own upload folder. The server never downloads from an address
+ * a visitor chose, so it can't be used to reach private networks.
+ */
+export function isOwnUploadUrl(rawUrl: string): boolean {
+    const storage = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (!storage) return false;
+    try {
+        const url = new URL(rawUrl);
+        return (
+            url.origin === new URL(storage).origin &&
+            url.pathname.startsWith("/storage/v1/object/public/workspace-images/")
+        );
+    } catch {
+        return false;
+    }
 }
 
 /**

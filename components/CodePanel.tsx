@@ -205,11 +205,6 @@ export function CodePanel({
                 clearPostFixReloadTimer();
                 setIsIframeLoading(false);
                 setPreviewError(null);
-            } else if (event.data.source === "zephyre-request-restart") {
-                if (fileDataRef.current) {
-                    toast.info("Restarting cloud sandbox...");
-                    startSandboxRef.current(fileDataRef.current, sandboxIdRef.current);
-                }
             } else if (event.data.source === "zephyre-element-inspected") {
                 setIsInspectorActive(false);
                 const tag = event.data.tagName || "element";
@@ -465,6 +460,7 @@ export function CodePanel({
             const zip = new JSZip();
             for (const [path, fileObj] of Object.entries(realFileData.files)) {
                 const cleanPath = path.startsWith("/") ? path.slice(1) : path;
+                if (cleanPath.split(/[\\/]/).includes("..")) continue;
                 zip.file(cleanPath, fileObj.code);
             }
 

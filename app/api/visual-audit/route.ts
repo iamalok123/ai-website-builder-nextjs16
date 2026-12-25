@@ -11,6 +11,7 @@ import {
     connectE2bSandbox,
     verifySandboxOwnership,
 } from "@/lib/e2b";
+import { readSmallJson } from "@/lib/request-body";
 import { runGeminiVisualAudit } from "@/lib/visual-audit";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest) {
 
     let giveBack: (() => Promise<void>) | undefined;
     try {
-        const rawBody = await req.json();
+        const rawBody = await readSmallJson(req);
         const parsed = VisualAuditRequestSchema.safeParse(rawBody);
         if (!parsed.success) {
             return NextResponse.json(
@@ -121,7 +122,7 @@ export async function POST(req: NextRequest) {
             metrics: screenshot.metrics,
         });
     } catch (error: unknown) {
-        await giveBack?.();
+        if (!req.signal.aborted) await giveBack?.();
         console.error("[Visual Audit API Error]:", error);
         const errObj = error as {
             result?: { stderr?: string; stdout?: string };
@@ -152,13 +153,12 @@ export async function POST(req: NextRequest) {
             return NextResponse.json(
                 {
                     error: "Headless Chromium setup failed in this sandbox. Try Restart preview, or rebuild your E2B template via npm run e2b:build-template.",
-                    detail: rawDetail.slice(-300),
                     code: "SANDBOX_CHROMIUM_UNAVAILABLE",
                 },
                 { status: 503 }
             );
         }
 
-        return NextResponse.json({ error: rawDetail.slice(-400) }, { status: 500 });
+        return NextResponse.json({ error: "The visual check didn't finish. Please try again." }, { status: 500 });
     }
 }

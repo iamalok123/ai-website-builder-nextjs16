@@ -3,9 +3,8 @@ import { GoogleGenAI } from "@google/genai";
 import {
     ResearchRequestSchema,
     extractSafePromptUrls,
-    parseJsonBodyWithSchema,
 } from "@/lib/ai-request-schema";
-import { checkArcjetProtection } from "@/lib/ai-route-guard";
+import { checkArcjetProtection, readAiBody } from "@/lib/ai-route-guard";
 import { getViewer, unauthorized } from "@/lib/auth/viewer";
 import { claimDailyRun, withUsageTracking } from "@/lib/credits/usage";
 import { denyWithoutFeature } from "@/lib/plans/guard";
@@ -33,7 +32,7 @@ export async function POST(req: NextRequest) {
     const denied = denyWithoutFeature(viewer.plan, "deep_research");
     if (denied) return denied;
 
-    const parsedBody = await parseJsonBodyWithSchema(req, ResearchRequestSchema);
+    const parsedBody = await readAiBody(req, userId, ResearchRequestSchema);
     if (!parsedBody.ok) {
         return parsedBody.response;
     }
@@ -140,17 +139,15 @@ export async function POST(req: NextRequest) {
             mode: "tavily-research",
         });
     } catch (err) {
-        await claim.giveBack();
+        // Closing the page doesn't undo the searches that were already paid for.
+        if (!req.signal.aborted) await claim.giveBack();
         if (req.signal.aborted) {
             return Response.json({ message: "Research cancelled" }, { status: 499 });
         }
         console.error("[api/research] Tavily research failed:", err);
         return Response.json(
             {
-                message:
-                    err instanceof Error
-                        ? err.message
-                        : "Unable to complete Tavily research right now. Please try again.",
+                message: "Research isn't available right now. Please try again.",
             },
             { status: 502 }
         );

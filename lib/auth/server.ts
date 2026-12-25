@@ -54,7 +54,8 @@ export const auth = betterAuth({
         customRules: {
             "/get-session": false,
             // Every account starts with free credits, so one address can't open them without end.
-            "/sign-up/email": { window: 60 * 60, max: 10 },
+            // Rejected tries count too, so there is room for a class or an office behind one address.
+            "/sign-up/email": { window: 60 * 60, max: 20 },
         },
     },
     advanced: {

@@ -21,11 +21,21 @@ export async function settleUnsavedRun(options: {
     userId: string;
     requestId: string;
     contextLabel: string;
+    /** Whether generated code already reached the browser. */
+    codeShown: boolean;
 }): Promise<void> {
-    const { reservationId, reason, workspaceId, userId, requestId, contextLabel } = options;
+    const { reservationId, workspaceId, userId, requestId, contextLabel, codeShown } = options;
     for (let attempt = 1; attempt <= 3; attempt++) {
         try {
-            await releaseReservation(reservationId, reason);
+            // Deleting the project while it is being built ends the run just like stopping it.
+            const endedByOwner =
+                options.reason === "stopped" ||
+                (codeShown &&
+                    options.reason === "failed" &&
+                    Boolean(workspaceId) &&
+                    !(await db.workspace.findFirst({ where: { id: workspaceId!, userId }, select: { id: true } })));
+            const shownReason = endedByOwner ? "stopped_with_code" : options.reason === "failed" ? "failed_with_code" : options.reason;
+            await releaseReservation(reservationId, codeShown ? shownReason : options.reason);
             if (workspaceId) {
                 await db.workspace.updateMany({
                     where: { id: workspaceId, userId, activeRequestId: pendingRunMarker(requestId) },

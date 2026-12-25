@@ -140,7 +140,7 @@ const REACT_NAMED = [
 
 function importedBindings(code: string): Set<string> {
     const names = new Set<string>();
-    for (const m of code.matchAll(/import\s+([^'";]+?)\s+from\s+['"][^'"]+['"]/g)) {
+    for (const m of code.matchAll(/import\s{1,20}([^\s'";][^'";]{0,3000}?)\s{1,20}from\s{1,20}['"][^'"]+['"]/g)) {
         const clause = m[1];
         const named = clause.match(/\{([^}]*)\}/);
         if (named) {
@@ -170,7 +170,7 @@ export function fixReactImports(code: string): { code: string; added: string[] }
     });
     if (missing.length === 0) return { code, added: [] };
 
-    const reactImport = code.match(/import\s+([^'";]*?)\s+from\s+(['"])react\2\s*;?/);
+    const reactImport = code.match(/import\s{1,20}([^\s'";][^'";]{0,3000}?)\s{1,20}from\s{1,20}(['"])react\2\s{0,20};?/);
     if (reactImport) {
         const clause = reactImport[1];
         let newClause: string;

@@ -99,6 +99,7 @@ vi.mock("@/lib/e2b", () => ({
   readSandboxBackendError: (...args: unknown[]) => mockReadSandboxBackendError(...args),
   captureSandboxScreenshots: (...args: unknown[]) => mockCaptureSandboxScreenshots(...args),
   prewarmSandboxBase: vi.fn(),
+  pauseExtraSandboxes: vi.fn(),
   E2B_SANDBOX_TIMEOUT_MS: 300_000,
   STANDARD_VITE_CONFIG: "export default {}",
   normalizeClientApiUrls: (c: string) => c,

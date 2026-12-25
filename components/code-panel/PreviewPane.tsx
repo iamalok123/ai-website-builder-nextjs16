@@ -103,7 +103,9 @@ export function PreviewPane({
                         title={appTitle || "Zephyre Preview"}
                         className="absolute top-0 left-0 h-full w-full border-0 bg-white"
                         style={frameScale === 1 ? undefined : { width: `${frameScale * 100}%`, height: `${frameScale * 100}%` }}
-                        allow="accelerometer; camera; encrypted-media; geolocation; gyroscope; microphone; midi; clipboard-read; clipboard-write"
+                        // The preview has its own address. It may do what apps do, but never move our page elsewhere.
+                        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock allow-presentation"
+                        allow="accelerometer; camera; encrypted-media; geolocation; gyroscope; microphone; midi; clipboard-write"
                     />
 
                     {processState && (

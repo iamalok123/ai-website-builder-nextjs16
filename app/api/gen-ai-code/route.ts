@@ -49,11 +49,10 @@ import { hydrateWorkspaceMessages } from "@/lib/workspace-persistence";
 import {
     GenAiCodeRequestSchema,
     extractSafePromptUrls,
-    parseJsonBodyWithSchema,
 } from "@/lib/ai-request-schema";
-import { checkArcjetProtection } from "@/lib/ai-route-guard";
+import { checkArcjetProtection, readAiBody } from "@/lib/ai-route-guard";
 import { getViewer, unauthorized } from "@/lib/auth/viewer";
-import {
+import { RUN_DEADLINE_MS,
     attachReservationToWorkspace,
     reserveCredits,
     reserveFailureResponse,
@@ -74,7 +73,7 @@ import { pendingRunMarker } from "@/lib/run-state";
 import { settleUnsavedRun } from "@/lib/run-reconcile";
 import {
     healBrokenUnsplashUrls,
-    fetchSafeExternalBinary,
+    fetchUploadedBinary,
     MAX_ACTIVE_TURN_BINARY_BYTES,
 } from "@/lib/media-resolver";
 import {
@@ -171,7 +170,7 @@ async function buildContents(
                                 turnBinaryBytesUsed < MAX_ACTIVE_TURN_BINARY_BYTES
                             ) {
                                 try {
-                                    const fetched = await fetchSafeExternalBinary(
+                                    const fetched = await fetchUploadedBinary(
                                         file.url,
                                         mimeType
                                     );
@@ -227,7 +226,7 @@ async function buildContents(
                 text = `[The user has attached an image. Use this URL directly in the generated app where relevant (as img src, background-image, etc.): ${msg.imageUrl}]\n\n${text}`;
                 if (isLatestUserTurn && turnBinaryBytesUsed < MAX_ACTIVE_TURN_BINARY_BYTES) {
                     try {
-                        const fetched = await fetchSafeExternalBinary(
+                        const fetched = await fetchUploadedBinary(
                             msg.imageUrl,
                             "image/jpeg"
                         );
@@ -366,7 +365,7 @@ export async function POST(req: NextRequest) {
     if (!viewer) return unauthorized();
     const { userId } = viewer;
 
-    const parsedBody = await parseJsonBodyWithSchema(req, GenAiCodeRequestSchema);
+    const parsedBody = await readAiBody(req, userId, GenAiCodeRequestSchema);
     if (!parsedBody.ok) {
         return parsedBody.response;
     }
@@ -480,6 +479,14 @@ export async function POST(req: NextRequest) {
             }, 2500);
 
             let creditCommitted = false;
+            let codeShown = false;
+            let timedOut = false;
+            // Unfinished runs are given up on after ten minutes, so end this one first and say so.
+            const deadline = setTimeout(() => {
+                timedOut = true;
+                enqueue(sseEvent("error", { message: "This took too long, so it was stopped. Your credits were returned. Please try again." }));
+                streamAbortController.abort();
+            }, RUN_DEADLINE_MS);
             let activeWorkspaceId = workspaceId;
             const generationStartedAt = Date.now();
             let traceForMetrics: AgentTraceCollector | null = null;
@@ -792,6 +799,7 @@ export async function POST(req: NextRequest) {
                                     const path = canonicalizeWorkspacePath(block.path);
                                     traceCollector.recordFile(path, block.code.split("\n").length, fileAction);
                                     enqueue(sseEvent("file", { path, code: block.code }));
+                                    codeShown = true;
                                 } else if (block.kind === "edit") {
                                     emitStep(`Editing ${canonicalizeWorkspacePath(block.path)}`, "file", {
                                         filePath: canonicalizeWorkspacePath(block.path),
@@ -808,6 +816,7 @@ export async function POST(req: NextRequest) {
                                 fileAction
                             );
                             enqueue(sseEvent("file", streamedFile));
+                            codeShown = true;
                         }
                     },
                     canRecoverPartial: (text) => {
@@ -1055,6 +1064,7 @@ export async function POST(req: NextRequest) {
                     promptVersion: usedTags ? PROMPT_VERSION : "json-v1",
                 });
 
+                clearTimeout(deadline);
                 const committed = await commitWorkspaceTurn({
                     workspaceId: activeWorkspaceId,
                     userId,
@@ -1099,7 +1109,7 @@ export async function POST(req: NextRequest) {
             } catch (err: unknown) {
                 if (streamAbortController.signal.aborted) {
                     console.info(
-                        "[gen-ai-code] Request aborted by client; skipping save and returning credits."
+                        "[gen-ai-code] Request aborted by client; skipping save."
                     );
                     return;
                 }
@@ -1116,14 +1126,16 @@ export async function POST(req: NextRequest) {
             } finally {
                 req.signal.removeEventListener("abort", onRequestAbort);
                 slot?.release();
+                clearTimeout(deadline);
                 if (!creditCommitted) {
                     await settleUnsavedRun({
                         reservationId: reservation.id,
-                        reason: streamAbortController.signal.aborted ? "stopped" : releaseReason,
+                        reason: streamAbortController.signal.aborted && !timedOut ? "stopped" : releaseReason,
                         workspaceId: activeWorkspaceId,
                         userId,
                         requestId,
                         contextLabel: "gen-ai-code",
+                        codeShown,
                     });
                 }
                 clearInterval(pingInterval);

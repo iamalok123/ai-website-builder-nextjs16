@@ -1,6 +1,7 @@
 import "server-only";
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint, createAuthMiddleware, sensitiveSessionMiddleware } from "better-auth/api";
+import { verifyJWT } from "better-auth/crypto";
 import { z } from "zod";
 
 /**
@@ -13,8 +14,8 @@ import { z } from "zod";
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
 
-/** Accounts whose password was entered correctly in this browser. Survives signing out. */
-const KNOWN = { name: "known_accounts", maxAge: 60 * 60 * 24 * 365 };
+/** Accounts whose password was chosen or entered correctly in this browser. Survives signing out. */
+const KNOWN = { name: "known_accounts", maxAge: 60 * 60 * 24 * 30 };
 const KNOWN_LIMIT = 5;
 /** Set after Google sign-in, so someone who forgot their password can choose a new one. */
 const PROOF = { name: "google_proof", maxAge: 10 * 60 };
@@ -55,14 +56,18 @@ export async function secureBeforeLinking(
     if (!ctx || account.providerId === "credential") return;
     const { internalAdapter } = ctx.context;
     const user = await internalAdapter.findUserById(account.userId);
-    if (!user || user.emailVerified) return;
-    if ((await knownAccounts(ctx)).includes(account.userId)) return;
+    if (user) await dropForeignPassword(ctx, user);
+}
 
-    const accounts = await internalAdapter.findAccounts(account.userId);
+/** Before an address is confirmed: a password that wasn't chosen in this browser may be a stranger's. */
+async function dropForeignPassword(ctx: GenericEndpointContext, user: { id: string; emailVerified: boolean }): Promise<void> {
+    if (user.emailVerified || (await knownAccounts(ctx)).includes(user.id)) return;
+    const { internalAdapter } = ctx.context;
+    const accounts = await internalAdapter.findAccounts(user.id);
     for (const { id, providerId } of accounts) {
         if (providerId === "credential") await internalAdapter.deleteAccount(id);
     }
-    await internalAdapter.deleteUserSessions(account.userId);
+    await internalAdapter.deleteUserSessions(user.id);
 }
 
 async function passwordState(ctx: GenericEndpointContext, userId: string) {
@@ -74,12 +79,29 @@ async function passwordState(ctx: GenericEndpointContext, userId: string) {
 export const sharedAccount = {
     id: "shared-account",
     hooks: {
+        before: [
+            {
+                // Someone else may have signed up with this address, hoping its owner clicks the link.
+                matcher: (ctx) => ctx.path === "/verify-email",
+                handler: createAuthMiddleware(async (ctx) => {
+                    const token: unknown = ctx.query?.token;
+                    if (typeof token !== "string") return;
+                    const claims = await verifyJWT<{ email?: string; updateTo?: string }>(token, ctx.context.secret);
+                    if (!claims?.email || claims.updateTo) return;
+                    const found = await ctx.context.internalAdapter.findUserByEmail(claims.email);
+                    if (found) await dropForeignPassword(ctx, found.user);
+                }),
+            },
+        ],
         after: [
             {
                 matcher: (ctx) => ctx.path === "/sign-in/email" || ctx.path === "/sign-up/email",
                 handler: createAuthMiddleware(async (ctx) => {
-                    const user = ctx.context.newSession?.user;
-                    if (user) await rememberAccount(ctx, user.id);
+                    // While the email is unconfirmed there is no session yet, only the new user in the answer.
+                    // For an address that is taken, the library answers with a made-up id, which matches nobody.
+                    const answer = ctx.context.returned as { user?: { id?: unknown } } | undefined;
+                    const id = ctx.context.newSession?.user.id ?? (ctx.path === "/sign-up/email" ? answer?.user?.id : undefined);
+                    if (typeof id === "string" && id) await rememberAccount(ctx, id);
                 }),
             },
             {

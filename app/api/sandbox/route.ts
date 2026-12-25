@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
     createE2bSandbox,
     connectE2bSandbox,
+    pauseExtraSandboxes,
     pauseE2bSandbox,
     killE2bSandbox,
     verifySandboxOwnership,
@@ -24,11 +25,47 @@ import {
 } from "@/lib/e2b";
 import { buildSyncNpmInstallCommand, upgradeErrorBridge } from "@/lib/e2b-scripts";
 import { db } from "@/lib/prisma";
+import { parseJsonBodyWithSchema } from "@/lib/ai-request-schema";
+import { allowRequest, type RateRule } from "@/lib/rate-limit";
 import { sanitizeSandboxPath } from "@/lib/security";
 import { toSandboxRelativePath } from "@/lib/workspace-paths";
 import type { FileData } from "@/types/workspace";
+import { z } from "zod";
 
 export const dynamic = "force-dynamic";
+
+const MAX_SANDBOX_BODY_BYTES = 8 * 1024 * 1024;
+
+const SandboxId = z.string().regex(/^[a-zA-Z0-9_-]{4,128}$/).nullish();
+const Files = z
+    .record(z.string().max(300), z.object({ code: z.string().max(2_000_000).default("") }).passthrough())
+    .refine((files) => Object.keys(files).length <= 300, { message: "Too many files" });
+
+const SandboxRequestSchema = z.object({
+    action: z.string().max(40).optional(),
+    sandboxId: SandboxId,
+    previousSandboxId: SandboxId,
+    warmSandboxId: SandboxId,
+    workspaceId: z.string().max(128).nullish(),
+    fileData: z.object({ files: Files.nullish() }).passthrough().nullish(),
+    changedFiles: Files.nullish(),
+    deletedPaths: z.array(z.string().max(300)).max(300).nullish(),
+});
+
+const MINUTE = 60_000;
+/** Per person. New previews use a paid-for allowance the whole site shares, so they are the tightest. */
+const CREATE_LIMIT: RateRule[] = [{ max: 12, windowMs: MINUTE }, { max: 90, windowMs: 60 * MINUTE }];
+const SCREENSHOT_LIMIT: RateRule[] = [{ max: 10, windowMs: MINUTE }];
+const OTHER_LIMIT: RateRule[] = [{ max: 240, windowMs: MINUTE }];
+
+/** The health check runs often. Tidying up once a minute is enough. */
+const TIDY_LIMIT = [{ max: 1, windowMs: 60 * 1000 }];
+
+function withinLimit(userId: string, action: string | undefined): boolean {
+    if (action === "start" || action === "warm") return allowRequest(`sandbox-new:${userId}`, CREATE_LIMIT);
+    if (action === "screenshot") return allowRequest(`sandbox-shot:${userId}`, SCREENSHOT_LIMIT);
+    return allowRequest(`sandbox:${userId}`, OTHER_LIMIT);
+}
 
 async function ensureOwnedSandbox(
     sandboxId: string,
@@ -99,8 +136,17 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const parsed = await parseJsonBodyWithSchema(req, SandboxRequestSchema, MAX_SANDBOX_BODY_BYTES);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
+    if (!withinLimit(userId, body.action)) {
+        return NextResponse.json(
+            { error: "Too many preview requests. Wait a minute, then try again." },
+            { status: 429 }
+        );
+    }
+
     try {
-        const body = await req.json();
         const {
             action,
             sandboxId,
@@ -498,6 +544,11 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ success: true, syncedCount: promises.length, deletedCount });
         }
 
+        // Opening a paused preview wakes it, so the limit is also kept here and not only at the start.
+        if (sandboxId && (action === "health" || action === "ping") && allowRequest(`sandbox-tidy:${userId}`, TIDY_LIMIT)) {
+            void pauseExtraSandboxes(userId, sandboxId);
+        }
+
         if (action === "health" || action === "ping") {
             if (!sandboxId) {
                 return NextResponse.json({ error: "sandboxId is required" }, { status: 400 });
@@ -647,11 +698,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Invalid action. Expected start, sync, stop, health, or screenshot" }, { status: 400 });
     } catch (error: unknown) {
         console.error("[E2B Sandbox API Error]:", error);
-        const errObj = error as { result?: { stderr?: string; stdout?: string }; message?: string };
-        const detailedMessage =
-            errObj?.result?.stderr?.trim() ||
-            errObj?.message ||
-            "Internal sandbox error";
-        return NextResponse.json({ error: detailedMessage }, { status: 500 });
+        // Output of the person's own app helps them fix it. Our own errors stay in the log.
+        const appOutput = (error as { result?: { stderr?: string } })?.result?.stderr?.trim();
+        return NextResponse.json(
+            { error: appOutput?.slice(-2_000) || "The preview couldn't start. Please try again." },
+            { status: 500 }
+        );
     }
 }

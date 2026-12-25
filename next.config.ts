@@ -31,14 +31,26 @@ const nextConfig: NextConfig = {
   serverExternalPackages: [
     "@arcjet/next",
   ],
+  // Without this, proxy.ts can't tell a prefetch from a visit, and every link on a page costs an Arcjet check.
+  skipProxyUrlNormalize: true,
+  poweredByHeader: false,
   async headers() {
     return [
+      {
+        // Previews set a stricter policy of their own.
+        source: "/((?!api/sandbox/proxy).*)",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'; base-uri 'self'; object-src 'none'" },
+        ],
+      },
       {
         source: "/(.*)",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Strict-Transport-Security", value: "max-age=31536000" },
+          { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
         ],
       },
     ];

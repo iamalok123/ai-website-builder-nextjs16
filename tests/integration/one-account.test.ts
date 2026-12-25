@@ -56,7 +56,7 @@ describe("email and password without email messages", () => {
         expect((await signUp(browser(), newEmail(), "short")).status).toBe(400);
         const b = browser();
         const codes: number[] = [];
-        for (let i = 0; i < 11; i++) codes.push((await signUp(b, newEmail())).status);
+        for (let i = 0; i < 21; i++) codes.push((await signUp(b, newEmail())).status);
         expect(codes).toContain(429);
     });
 });

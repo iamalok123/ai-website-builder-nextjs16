@@ -1,6 +1,7 @@
 import arcjet, { detectBot, shield } from "@arcjet/next";
 import { getSessionCookie } from "better-auth/cookies";
 import { NextResponse, type NextRequest } from "next/server";
+import { looksAutomatedOrHostile, withinPageLimit } from "@/lib/page-guard";
 
 
 // Global Arcjet client 
@@ -8,18 +9,30 @@ import { NextResponse, type NextRequest } from "next/server";
 // engines and link previews so the landing page gets indexed and
 // Slack/Twitter unfurls work.
 
+// On a developer computer every request comes from 127.0.0.1, so one busy test run would make
+// Arcjet lock the developer out of every page. There it only reports what it would have done.
+const mode = process.env.NODE_ENV === "development" ? "DRY_RUN" : "LIVE";
+
 const aj = arcjet({
     key: process.env.ARCJET_KEY || "ajkey_placeholder",
     rules: [
-        shield({ mode: "LIVE" }),
+        shield({ mode }),
         detectBot({
-            mode: "LIVE",
+            mode,
             allow: ["CATEGORY:SEARCH_ENGINE", "CATEGORY:PREVIEW"],
         }),
     ],
 });
 
+const refusePage = () =>
+    new NextResponse(
+        "<!doctype html><html><body style='background:#09090b;color:#f4f4f5;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0'><div style='text-align:center;padding:24px'><h2>Access Denied (403)</h2><p style='color:#a1a1aa'>Request blocked by security policy.</p></div></body></html>",
+        { status: 403, headers: { "content-type": "text/html; charset=utf-8" } }
+    );
+
 let hasWarnedMissingArcjetKey = false;
+
+const errorMessage = (reason: unknown) => (reason as { message?: string } | undefined)?.message ?? "unknown error";
 
 const CLIENT_IP_HEADERS = ["x-forwarded-for", "x-real-ip", "true-client-ip", "cf-connecting-ip", "x-client-ip"];
 
@@ -36,7 +49,9 @@ const isProtected = (pathname: string) => ["/workspace", "/projects", "/password
 
 function toSignIn(req: NextRequest) {
     const url = new URL("/sign-in", req.url);
-    url.searchParams.set("next", `${req.nextUrl.pathname}${req.nextUrl.search}`);
+    const from = new URL(req.nextUrl);
+    from.searchParams.delete("_rsc");
+    url.searchParams.set("next", `${from.pathname}${from.search}`);
     return NextResponse.redirect(url);
 }
 
@@ -47,31 +62,37 @@ async function guardRequest(req: NextRequest): Promise<NextResponse | null> {
     // Reserve Arcjet's 10k/mo free quota for actual SSR page visits and route-level AI endpoints
     // (/api/gen-ai-code and /api/improve run dedicated Arcjet protection in-route; skip API subresources/prefetches here)
     const isApiRoute = pathname.startsWith("/api/");
-    const isPrefetch =
-        req.headers.get("next-router-prefetch") === "1" ||
-        req.headers.get("purpose") === "prefetch";
+    const isPrefetch = req.method === "GET" && req.headers.has("next-router-prefetch");
 
     const isInternalProbe = process.env.NODE_ENV === "production" && !hasClientIp(req.headers);
 
-    if (!isApiRoute && !isPrefetch && !isInternalProbe) {
-        if (process.env.ARCJET_KEY) {
+    if (!isApiRoute && !isInternalProbe) {
+        const isProduction = process.env.NODE_ENV === "production";
+        if (isProduction && !withinPageLimit(req.headers)) {
+            return new NextResponse("Too many requests. Please wait a minute.", { status: 429, headers: { "retry-after": "60" } });
+        }
+        let answered = false;
+        // Any client can claim to be prefetching, so those requests still get our own check below.
+        if (isPrefetch) {
+            // Arcjet's monthly quota is kept for real visits.
+        } else if (process.env.ARCJET_KEY) {
             try {
                 const decision = await aj.protect(req);
                 if (decision.isErrored?.()) {
-                    console.warn("[Proxy/Arcjet] Arcjet decision errored, failing open:", decision.reason);
-                } else if (decision.isDenied()) {
-                    return new NextResponse(
-                        "<!doctype html><html><body style='background:#09090b;color:#f4f4f5;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0'><div style='text-align:center;padding:24px'><h2>Access Denied (403)</h2><p style='color:#a1a1aa'>Request blocked by security policy.</p></div></body></html>",
-                        { status: 403, headers: { "content-type": "text/html; charset=utf-8" } }
-                    );
+                    // One line per event. The full object fills the logs without saying more.
+                    console.warn("[Proxy/Arcjet] No answer, using our own check:", errorMessage(decision.reason));
+                } else {
+                    answered = true;
+                    if (decision.isDenied()) return refusePage();
                 }
             } catch (err) {
-                console.warn("[Proxy/Arcjet] Arcjet check failed, failing open:", err);
+                console.warn("[Proxy/Arcjet] Arcjet check failed, using our own check:", errorMessage(err));
             }
         } else if (process.env.NODE_ENV === "production" && !hasWarnedMissingArcjetKey) {
             hasWarnedMissingArcjetKey = true;
             console.warn("[Security] ARCJET_KEY is not configured in production; global bot/shield protection is inactive.");
         }
+        if (isProduction && !answered && looksAutomatedOrHostile(req.nextUrl, req.headers)) return refusePage();
     }
 
     return null;

@@ -40,6 +40,25 @@ describe("email and password", () => {
         expect((await settleAccountRow(row))?.credits).toBe(100);
     });
 
+    it("never activates a stranger's password when the owner opens the link", async () => {
+        const email = newEmail();
+        await browser().go("/sign-up/email", { name: "Stranger", email, password: "chosen by a stranger" });
+        const owner = browser();
+        // The owner tries to register as well, which must not make the stranger's password look like theirs.
+        await owner.go("/sign-up/email", { name: "Owner", email, password });
+        await owner.go((await mail(email, "verify-email")).url);
+        expect((await owner.user())?.email).toBe(email);
+        expect((await browser().go("/sign-in/email", { email, password: "chosen by a stranger" })).status).toBe(401);
+    });
+
+    it("keeps the password of someone who opens the link where they signed up", async () => {
+        const email = newEmail();
+        const b = browser();
+        await b.go("/sign-up/email", { name: "A", email, password });
+        await b.go((await mail(email, "verify-email")).url);
+        expect((await browser().go("/sign-in/email", { email, password })).status).toBe(200);
+    });
+
     it("does not reveal whether an email is registered", async () => {
         const email = newEmail();
         const [first, second] = [browser(), browser()];

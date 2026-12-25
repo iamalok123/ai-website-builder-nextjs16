@@ -58,6 +58,8 @@ export async function startCheckout(input: { userId: string; product: ProductKey
             // Stripe accounts in India can only charge cards from other countries with a name,
             // an address and a description. Saved on the customer, so renewals have them too.
             billing_address_collection: "required",
+            // Otherwise Stripe shows a converted price with a fee on top, not the price on our site.
+            adaptive_pricing: { enabled: false },
             customer_update: { name: "auto", address: "auto" },
             ...(isPackKey(product)
                 ? { payment_intent_data: { metadata, description: `${CREDIT_PACKS[product].credits} Zephyre credits` } }

@@ -1,5 +1,6 @@
 import { matchPhotoTopics, photoUrls, type PhotoTopic } from "@/lib/photo-library";
-import { isSafeExternalUrl } from "@/lib/security";
+import { readBodyBytes } from "@/lib/request-body";
+import { isOwnUploadUrl, isSafeExternalUrl } from "@/lib/security";
 
 /** Plain texture-like pictures for apps whose subject has no photo topic. */
 const NEUTRAL_TOPICS: PhotoTopic[] = ["art", "nature"];
@@ -114,15 +115,15 @@ export const MAX_EXTERNAL_ASSET_BYTES = 10 * 1024 * 1024;
 export const MAX_ACTIVE_TURN_BINARY_BYTES = 12 * 1024 * 1024;
 
 /**
- * Fetches an external binary image or PDF attachment safely with SSRF checks,
- * redirect blocking, timeouts, and strict byte limits to keep Render Free RAM bounded.
+ * Downloads an image or PDF the person uploaded. Only our own storage is allowed, redirects are
+ * not followed, and the size limit applies while reading so memory stays bounded.
  */
-export async function fetchSafeExternalBinary(
+export async function fetchUploadedBinary(
     rawUrl: string,
     fallbackMime: string
 ): Promise<{ base64: string; mimeType: string; byteLength: number } | null> {
-    if (!isSafeExternalUrl(rawUrl)) {
-        console.warn("[Security SSRF Block] Blocked untrusted URL:", rawUrl);
+    if (!isOwnUploadUrl(rawUrl)) {
+        console.warn("[Security] Skipped an attachment that is not in our storage.");
         return null;
     }
 
@@ -133,20 +134,14 @@ export async function fetchSafeExternalBinary(
 
     if (!res.ok) return null;
 
-    const declaredLength = Number(res.headers.get("content-length") || "0");
-    if (declaredLength > MAX_EXTERNAL_ASSET_BYTES) {
-        console.warn("[Security] Skipped oversized external attachment:", rawUrl);
-        return null;
-    }
-
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength > MAX_EXTERNAL_ASSET_BYTES) {
-        console.warn("[Security] Skipped oversized external attachment body:", rawUrl);
+    const buf = await readBodyBytes(res, MAX_EXTERNAL_ASSET_BYTES);
+    if (!buf) {
+        console.warn("[Security] Skipped an oversized attachment.");
         return null;
     }
 
     return {
-        base64: Buffer.from(buf).toString("base64"),
+        base64: buf.toString("base64"),
         mimeType: res.headers.get("content-type") || fallbackMime,
         byteLength: buf.byteLength,
     };

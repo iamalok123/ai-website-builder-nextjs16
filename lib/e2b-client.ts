@@ -44,14 +44,14 @@ export function getE2bApiKey(): string {
 }
 
 /**
- * Proactively kills stale sandboxes to stay under concurrent limits while scoping
+ * Pauses the oldest running sandboxes to stay under concurrent limits while scoping
  * pruning to the requesting user's oldest containers first and never terminating
  * another user's recently created active sandbox.
  */
 export async function pruneStaleSandboxes(keepCount = 6, ownerId?: string): Promise<number> {
     try {
         const apiKey = getE2bApiKey();
-        const paginator = Sandbox.list({ apiKey });
+        const paginator = Sandbox.list({ apiKey, query: { state: ["running"] } });
         const items = await paginator.nextItems();
         if (!items || items.length <= keepCount) {
             return 0;
@@ -80,7 +80,8 @@ export async function pruneStaleSandboxes(keepCount = 6, ownerId?: string): Prom
         await Promise.all(
             toPrune.map(async (s) => {
                 try {
-                    await Sandbox.kill(s.sandboxId, { apiKey });
+                    // Paused, not deleted: it may be someone's open preview, and it wakes up when used.
+                    await Sandbox.pause(s.sandboxId, { apiKey });
                     pruned++;
                 } catch {
                     // Silently ignore already terminated sandboxes
@@ -91,6 +92,32 @@ export async function pruneStaleSandboxes(keepCount = 6, ownerId?: string): Prom
         return pruned;
     } catch (err) {
         console.warn("[E2B Pruner] Failed to prune sandboxes:", err);
+        return 0;
+    }
+}
+
+/** Previews one person can have running at once. More than anyone uses, far below the site's limit of 20. */
+const MAX_RUNNING_PER_OWNER = 4;
+
+/**
+ * Stops one person from using up every running preview on the site. The oldest are paused, not
+ * deleted, so a forgotten tab wakes up again when it is opened.
+ */
+export async function pauseExtraSandboxes(ownerId: string, newestId: string): Promise<number> {
+    try {
+        const apiKey = getE2bApiKey();
+        const running = await Sandbox.list({
+            apiKey,
+            query: { metadata: { ownerId }, state: ["running"] },
+        }).nextItems();
+        const extra = running
+            .filter((s) => s.sandboxId !== newestId && s.metadata?.ownerId === ownerId)
+            .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
+            .slice(MAX_RUNNING_PER_OWNER - 1);
+        await Promise.allSettled(extra.map((s) => Sandbox.pause(s.sandboxId, { apiKey })));
+        return extra.length;
+    } catch (err) {
+        console.warn("[E2B] Could not pause extra previews:", err instanceof Error ? err.message : err);
         return 0;
     }
 }
@@ -151,8 +178,14 @@ export async function createE2bSandbox(
         return await Sandbox.create(createConfig);
     };
 
+    const create = async () => {
+        const sandbox = await createSandboxWithFallback();
+        if (ownerId) void pauseExtraSandboxes(ownerId, sandbox.sandboxId);
+        return sandbox;
+    };
+
     try {
-        return await createSandboxWithFallback();
+        return await create();
     } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         // If concurrent limit or rate limit exceeded, proactively prune stale sandboxes and retry
@@ -166,7 +199,7 @@ export async function createE2bSandbox(
             );
             await pruneStaleSandboxes(6, ownerId);
             await new Promise((res) => setTimeout(res, 500));
-            return await createSandboxWithFallback();
+            return await create();
         }
         throw err;
     }
@@ -265,14 +298,14 @@ export async function readSandboxBackendError(
             `if [ -f ${baseDir}/main.py ] || [ -f ${baseDir}/app.py ]; then
                 if ! curl -s --max-time 2 http://127.0.0.1:3000/ > /dev/null 2>&1 && [ -s /tmp/app.log ]; then
                     echo "PYTHON_LOG:";
-                    tail -n 25 /tmp/app.log 2>&1 || true;
+                    tail -n 25 /tmp/app.log 2>&1 | tail -c 8000 || true;
                 fi
             else
                 if ( [ -f ${baseDir}/server.cjs ] || [ -f ${baseDir}/server.js ] ) && ! curl -s --max-time 2 http://127.0.0.1:3001/ > /dev/null 2>&1 && [ -s /tmp/backend.log ]; then
                     echo "BACKEND_LOG:";
-                    tail -n 25 /tmp/backend.log 2>&1 || true;
+                    tail -n 25 /tmp/backend.log 2>&1 | tail -c 8000 || true;
                 elif [ -s /tmp/dev-server.log ]; then
-                    VITE_ERR=$(tail -n 60 /tmp/dev-server.log 2>&1 | grep -E "Pre-transform error|Failed to resolve import|Internal server error|SyntaxError|does not provide an export|Transform failed" -A 4 -B 1 | tail -n 25 || true);
+                    VITE_ERR=$(tail -n 60 /tmp/dev-server.log 2>&1 | grep -E "Pre-transform error|Failed to resolve import|Internal server error|SyntaxError|does not provide an export|Transform failed" -A 4 -B 1 | tail -n 25 | tail -c 8000 || true);
                     if [ -n "$VITE_ERR" ]; then
                         echo "VITE_LOG:";
                         printf '%s\n' "$VITE_ERR";

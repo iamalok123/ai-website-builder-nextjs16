@@ -5,6 +5,8 @@ import { getViewer, unauthorized } from "@/lib/auth/viewer";
 import { MAX_FILE_SIZE_BYTES } from "@/lib/file-attachments";
 import { denyWithoutFeature } from "@/lib/plans/guard";
 import { db } from "@/lib/prisma";
+import { allowRequest } from "@/lib/rate-limit";
+import { readSmallJson } from "@/lib/request-body";
 
 export const runtime = "nodejs";
 
@@ -24,17 +26,7 @@ const Body = z.object({
     workspaceId: z.string().max(128).nullish(),
 });
 
-const HOUR_MS = 60 * 60 * 1000;
-const MAX_UPLOADS_PER_HOUR = 60;
-const recentUploads = new Map<string, number[]>();
-
-function underHourlyLimit(userId: string, now = Date.now()): boolean {
-    const recent = (recentUploads.get(userId) ?? []).filter((t) => t > now - HOUR_MS);
-    if (recent.length >= MAX_UPLOADS_PER_HOUR) return false;
-    if (recentUploads.size > 2_000) recentUploads.clear();
-    recentUploads.set(userId, [...recent, now]);
-    return true;
-}
+const UPLOAD_LIMIT = [{ max: 60, windowMs: 60 * 60 * 1000 }];
 
 /**
  * Gives permission to upload one file to one address in the user's own folder. The file
@@ -46,9 +38,9 @@ export async function POST(req: Request) {
     const denied = denyWithoutFeature(viewer.plan, "image_uploads");
     if (denied) return denied;
 
-    const body = Body.safeParse(await req.json().catch(() => null));
+    const body = Body.safeParse(await readSmallJson(req));
     if (!body.success) return Response.json({ message: "This file can't be uploaded." }, { status: 400 });
-    if (!underHourlyLimit(viewer.userId)) {
+    if (!allowRequest(`upload:${viewer.userId}`, UPLOAD_LIMIT)) {
         return Response.json({ message: "Too many uploads. Please wait a while." }, { status: 429 });
     }
 

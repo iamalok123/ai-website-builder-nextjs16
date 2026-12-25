@@ -2047,7 +2047,7 @@ export default function App() {
     for (const [path, fileObj] of Object.entries(updatedFiles)) {
         if (!path.endsWith(".js") && !path.endsWith(".jsx")) continue;
         const code = fileObj.code;
-        const importRegex = /import\s+\{([^}]+)\}\s+from\s+['"](\.[^'"]+)['"]/g;
+        const importRegex = /import\s{1,20}\{([^}]{1,3000})\}\s{1,20}from\s{1,20}['"](\.[^'"]+)['"]/g;
         let match: RegExpExecArray | null;
         while ((match = importRegex.exec(code)) !== null) {
             const importNames = match[1]
