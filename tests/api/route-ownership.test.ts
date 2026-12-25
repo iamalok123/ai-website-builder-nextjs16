@@ -13,7 +13,9 @@ const mockDeleteSandboxFiles = vi.fn();
 const mockReadSandboxBackendError = vi.fn();
 const mockCaptureSandboxScreenshots = vi.fn();
 const mockUserFindUnique = vi.fn();
-const mockUserUpdateMany = vi.fn();
+const mockReserve = vi.fn();
+const mockCapture = vi.fn();
+const mockRelease = vi.fn();
 const mockWorkspaceFindUnique = vi.fn();
 const mockWorkspaceFindFirst = vi.fn();
 const mockWorkspaceUpdate = vi.fn();
@@ -33,12 +35,38 @@ const mockRunImproveAgent = vi.fn();
 const mockInteractionsCreate = vi.fn();
 const mockInteractionsGet = vi.fn();
 const mockInteractionsCancel = vi.fn();
-const mockCheckUser = vi.fn();
 
 const mockAjProtect = vi.fn();
 
-vi.mock("@clerk/nextjs/server", () => ({
-  auth: () => mockAuth(),
+vi.mock("@/lib/auth/viewer", () => {
+  const getIdentity = async () => {
+    const { userId } = await mockAuth();
+    return userId ? { userId: "db_user_a", legacyClerkId: userId } : null;
+  };
+  const getViewer = async () => {
+    const identity = await getIdentity();
+    const row = identity && (await mockUserFindUnique());
+    return row ? { ...identity, userId: row.id, plan: row.plan, credits: row.credits, purchasedCredits: 0 } : null;
+  };
+  return {
+    getIdentity,
+    getViewer,
+    unauthorized: () => Response.json({ message: "Please sign in" }, { status: 401 }),
+  };
+});
+
+// The credit engine has its own tests against a real database (tests/integration).
+vi.mock("@/lib/credits/reservations", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/credits/reservations")>()),
+  reserveCredits: (...args: unknown[]) => mockReserve(...args),
+  captureReservation: (...args: unknown[]) => mockCapture(...args),
+  releaseReservation: (...args: unknown[]) => mockRelease(...args),
+  attachReservationToWorkspace: vi.fn(),
+}));
+
+vi.mock("@/lib/credits/usage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/credits/usage")>()),
+  claimDailyRun: async () => ({ ok: true, giveBack: async () => {} }),
 }));
 
 vi.mock("@google/genai", async (importOriginal) => {
@@ -85,7 +113,6 @@ vi.mock("@/lib/prisma", () => ({
     $transaction: (...args: unknown[]) => mockTransaction(args[0]),
     user: {
       findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
-      updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
     },
     workspace: {
       findUnique: (...args: unknown[]) => mockWorkspaceFindUnique(...args),
@@ -118,15 +145,18 @@ vi.mock("@/lib/gemini-client", () => ({
   formatUserFacingGeminiError: () => "err",
 }));
 
-vi.mock("@/lib/checkUser", () => ({
-  checkUser: (...args: unknown[]) => mockCheckUser(...args),
-}));
-
 describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockAjProtect.mockResolvedValue({ isDenied: () => false });
-    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    mockUserFindUnique.mockResolvedValue({ id: "db_user_a", credits: 50, plan: "free" });
+    mockReserve.mockResolvedValue({
+      ok: true,
+      reservation: { id: "res_1", cost: 10 },
+      account: { id: "db_user_a", plan: "free", credits: 40, purchased: 0 },
+    });
+    mockCapture.mockResolvedValue(true);
+    mockRelease.mockResolvedValue(true);
     mockWorkspaceUpdateMany.mockResolvedValue({ count: 1 });
     mockDeleteSandboxFiles.mockResolvedValue(1);
     mockReadSandboxBackendError.mockResolvedValue(null);
@@ -272,31 +302,28 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(mockWorkspaceUpdate).not.toHaveBeenCalled();
   });
 
-  it("syncs stale DB free plan to Clerk live Pro plan before gating /api/improve", async () => {
+  it("gates /api/improve and image prompts by plan before any AI call or charge", async () => {
     const { POST: improvePost } = await import("@/app/api/improve/route");
+    const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
+    mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
+    const send = (post: typeof genPost, url: string, body: object) =>
+      post(new NextRequest(`http://localhost${url}`, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }));
+    const improve = { workspaceId: "ws_1", userRequest: "Add dark mode" };
+    const image = { name: "a.png", type: "image/png", size: 10, base64: "AAAA" };
+    const withImage = { workspaceId: null, messages: [{ role: "user", content: "Build", attachedFiles: [image] }] };
 
-    mockAuth.mockResolvedValue({
-      userId: "clerk_user_a",
-      has: ({ plan }: { plan: string }) => plan === "pro",
-    });
-    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 10, plan: "free" });
-    mockCheckUser.mockResolvedValueOnce({ id: "db_user_a", credits: 40, plan: "pro" });
-    mockWorkspaceFindUnique.mockResolvedValueOnce(null);
-
-    const req = new NextRequest("http://localhost/api/improve", {
-      method: "POST",
-      body: JSON.stringify({
-        workspaceId: "ws_1",
-        userId: "db_user_a",
-        userRequest: "Add dark mode",
-        fileData: { files: { "/src/App.jsx": { code: "export default function App() {}" } }, dependencies: {} },
-      }),
-      headers: { "Content-Type": "application/json" },
-    });
-
-    const res = await improvePost(req);
-    expect(mockCheckUser).toHaveBeenCalledTimes(1);
-    expect(res.status).toBe(404);
+    for (const plan of ["free", "standard"]) {
+      mockUserFindUnique.mockResolvedValue({ id: "db_user_a", credits: 100, plan });
+      const res = await send(improvePost, "/api/improve", improve);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ code: "UPGRADE_REQUIRED", requiredPlan: "pro" });
+    }
+    mockUserFindUnique.mockResolvedValue({ id: "db_user_a", credits: 100, plan: "free" });
+    const blocked = await send(genPost, "/api/gen-ai-code", withImage);
+    expect(blocked.status).toBe(403);
+    expect(await blocked.json()).toMatchObject({ feature: "image_uploads", requiredPlan: "standard" });
+    expect(mockReserve).not.toHaveBeenCalled();
+    expect(mockStreamGemini).not.toHaveBeenCalled();
   });
 
   it("persists improve chat history and filters invalid newly added npm packages in /api/improve", async () => {
@@ -310,7 +337,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     });
     mockUserFindUnique
       .mockResolvedValueOnce({ id: "db_user_a", credits: 25, plan: "pro" })
-      .mockResolvedValueOnce({ credits: 24 });
+;
     mockWorkspaceFindUnique.mockResolvedValue({
       id: "ws_1",
       version: 1,
@@ -337,7 +364,6 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       },
     });
     mockWorkspaceUpdate.mockResolvedValue({ id: "ws_1" });
-    mockUserUpdateMany.mockResolvedValue({ count: 1 });
 
     mockRunImproveAgent.mockImplementationOnce(
       async (opts: {
@@ -460,7 +486,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     });
     mockUserFindUnique
       .mockResolvedValueOnce({ id: "db_user_a", credits: 15, plan: "pro" })
-      .mockResolvedValueOnce({ credits: 14 });
+;
     mockWorkspaceFindUnique.mockResolvedValue({
       id: "ws_polish_1",
       version: 2,
@@ -480,7 +506,6 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       },
     });
     mockWorkspaceUpdate.mockResolvedValue({ id: "ws_polish_1" });
-    mockUserUpdateMany.mockResolvedValue({ count: 1 });
     mockRunImproveAgent.mockResolvedValueOnce({
       summary: "Fixed mobile overflow cleanly.",
       updatedFiles: {
@@ -580,7 +605,6 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       // Fail open when Arcjet decision errors or rejects
       mockAjProtect.mockRejectedValueOnce(new Error("Arcjet timeout"));
       mockUserFindUnique.mockResolvedValueOnce(null);
-      mockCheckUser.mockResolvedValueOnce(null);
       const errRes = await genPost(
         new NextRequest("http://localhost/api/gen-ai-code", {
           method: "POST",
@@ -593,7 +617,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
           headers: { "Content-Type": "application/json" },
         })
       );
-      expect(errRes.status).toBe(404);
+      expect(errRes.status).toBe(401);
     } finally {
       if (prevKey === undefined) {
         delete process.env.ARCJET_KEY;
@@ -609,9 +633,9 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
 
     mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
 
-    // 1. Atomic credit lock rejection when updateMany decrements 0 rows
+    // 1. Not enough credits stops the run before any AI call
     mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 1, plan: "free" });
-    mockUserUpdateMany.mockResolvedValueOnce({ count: 0 });
+    mockReserve.mockResolvedValueOnce({ ok: false, reason: "insufficient", needed: 10, available: 1 });
     const raceRes = await genPost(
       new NextRequest("http://localhost/api/gen-ai-code", {
         method: "POST",
@@ -638,9 +662,6 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
         files: { "/src/App.jsx": { code: "export default function App() { return <main />; }" } },
       },
     });
-    mockUserUpdateMany
-      .mockResolvedValueOnce({ count: 1 }) // reserve
-      .mockResolvedValueOnce({ count: 1 }); // refund
 
     mockStreamGemini.mockImplementationOnce(async (opts: { externalSignal?: AbortSignal }) => {
       expect(opts.externalSignal).toBeDefined();
@@ -672,13 +693,11 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
       where: { id: "ws_auth_1", userId: "db_user_a", activeRequestId: "pending:req-abort-1" },
       data: { activeRequestId: null },
     });
-    expect(mockUserUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: { credits: { increment: 1 } },
-      })
-    );
+    expect(mockRelease).toHaveBeenCalledWith("res_1", "stopped");
+    expect(mockCapture).not.toHaveBeenCalled();
 
     // 3. GET /api/workspace/[id] returns saved state + activeRequestId cleanly when owned
+    mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 4, plan: "free" });
     mockWorkspaceFindFirst.mockResolvedValueOnce({
       id: "ws_auth_1",
       title: "Tracker",
@@ -869,7 +888,6 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
 
     mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
     mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 5, plan: "free" });
-    mockUserUpdateMany.mockResolvedValueOnce({ count: 1 });
     mockWorkspaceCreate.mockResolvedValue({ id: "ws_stream_1" });
     mockWorkspaceUpdate.mockResolvedValue({ id: "ws_stream_1" });
 
@@ -931,7 +949,6 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
 
     mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
     mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 5, plan: "free" });
-    mockUserUpdateMany.mockResolvedValueOnce({ count: 1 });
     mockWorkspaceCreate.mockResolvedValue({ id: "ws_tags_1" });
     mockWorkspaceUpdate.mockResolvedValue({ id: "ws_tags_1" });
 
@@ -998,7 +1015,6 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
 
     mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
     mockUserFindUnique.mockResolvedValue({ id: "db_user_a", credits: 5, plan: "free" });
-    mockUserUpdateMany.mockResolvedValue({ count: 1 });
     mockWorkspaceFindUnique.mockResolvedValue({
       id: "ws_edit_1",
       version: 3,
@@ -1088,11 +1104,11 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
     mockAuth.mockResolvedValue({ userId: "clerk_user_a" });
 
-    // Missing required userId should fail Zod boundary validation with 400
+    // A message without text should fail validation with 400
     const badReqRes = await genPost(
       new NextRequest("http://localhost/api/gen-ai-code", {
         method: "POST",
-        body: JSON.stringify({ messages: [{ role: "user", content: "Build" }] }),
+        body: JSON.stringify({ messages: [{ role: "user" }] }),
         headers: { "Content-Type": "application/json" },
       })
     );
@@ -1100,7 +1116,6 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
 
     // Valid follow-up with an OLD image attachment and a NEW URL prompt
     mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 5, plan: "free" });
-    mockUserUpdateMany.mockResolvedValueOnce({ count: 1 });
     mockWorkspaceCreate.mockResolvedValueOnce({ id: "ws_mem_1", version: 1, title: "Docs Site" });
 
     const fetchSpy = vi

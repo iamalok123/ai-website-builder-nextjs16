@@ -3,7 +3,6 @@ import { NextRequest } from "next/server";
 
 const mockAjProtect = vi.fn();
 const mockClerkAuth = vi.fn();
-const mockRedirectToSignIn = vi.fn(() => new Response(null, { status: 307 }));
 
 vi.mock("@arcjet/next", () => ({
   default: () => ({
@@ -29,7 +28,6 @@ describe("Proxy Quota Protection & Auth Routing (proxy.ts)", () => {
     });
     mockClerkAuth.mockResolvedValue({
       userId: "clerk_user_1",
-      redirectToSignIn: mockRedirectToSignIn,
     });
   });
 
@@ -81,15 +79,37 @@ describe("Proxy Quota Protection & Auth Routing (proxy.ts)", () => {
     }
   });
 
-  it("still enforces Clerk redirectToSignIn for unauthenticated /workspace and /projects requests", async () => {
+  it("sends signed-out visitors of private pages to sign-in and remembers where they were going", async () => {
     const { default: middleware } = await import("@/proxy");
     mockClerkAuth.mockResolvedValueOnce({
       userId: null,
-      redirectToSignIn: mockRedirectToSignIn,
     });
 
-    const res = await middleware(new NextRequest("http://localhost/workspace"), {} as never);
-    expect(mockRedirectToSignIn).toHaveBeenCalledTimes(1);
+    const res = await middleware(new NextRequest("http://localhost/workspace?id=ws_1"), {} as never);
     expect((res as Response).status).toBe(307);
+    expect((res as Response).headers.get("location")).toBe("http://localhost/sign-in?next=%2Fworkspace%3Fid%3Dws_1");
+  });
+
+  it("with Better Auth, needs a session cookie and hands old Clerk sessions to the bridge", async () => {
+    vi.resetModules();
+    vi.stubEnv("NEXT_PUBLIC_AUTH_PROVIDER", "better-auth");
+    vi.stubEnv("CLERK_SECRET_KEY", "sk_test_x");
+    vi.stubEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "pk_test_x");
+    try {
+      const { default: middleware } = await import("@/proxy");
+      const visit = async (cookie: string) =>
+        (await middleware(new NextRequest("http://localhost/projects", { headers: { cookie } }), {} as never)) as Response;
+
+      expect((await visit("")).headers.get("location")).toContain("/sign-in?next=%2Fprojects");
+      expect((await visit("zephyre.session_token=abc")).headers.get("location")).toBeNull();
+      expect((await visit("__client_uat=1700000000")).headers.get("location")).toContain("/api/auth/clerk-bridge?next=%2Fprojects");
+      expect((await visit("__client_uat=0")).headers.get("location")).toContain("/sign-in");
+
+      vi.stubEnv("CLERK_BRIDGE", "off");
+      expect((await visit("__client_uat=1700000000")).headers.get("location")).toContain("/sign-in");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 });

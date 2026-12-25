@@ -16,9 +16,26 @@ const mockWorkspaceFindFirst = vi.fn();
 const mockWorkspaceUpdate = vi.fn();
 const mockWorkspaceUpdateMany = vi.fn();
 
-vi.mock("@clerk/nextjs/server", () => ({
-  auth: () => mockAuth(),
-}));
+vi.mock("@/lib/auth/viewer", () => {
+  const getIdentity = async () => {
+    const { userId } = await mockAuth();
+    return userId ? { userId: "db_user_1", legacyClerkId: userId } : null;
+  };
+  const getViewer = async () => {
+    const identity = await getIdentity();
+    return identity && { ...identity, plan: "free", credits: 100, purchasedCredits: 0 };
+  };
+  return {
+    getIdentity,
+    getViewer,
+    requireViewer: async (returnTo: string) => {
+      const viewer = await getViewer();
+      if (!viewer) throw new Error(`NEXT_REDIRECT:/sign-in?next=${encodeURIComponent(returnTo)}`);
+      return viewer;
+    },
+    unauthorized: () => Response.json({ message: "Please sign in" }, { status: 401 }),
+  };
+});
 
 vi.mock("@/lib/e2b", () => ({
   verifySandboxOwnership: (...args: unknown[]) => mockVerifySandboxOwnership(...args),
@@ -161,7 +178,7 @@ describe("Real /api/sandbox & /api/sandbox/proxy Handlers", () => {
     expect(stopRes.status).toBe(200);
     expect(mockKillE2bSandbox).toHaveBeenCalledWith("sb_pause_1");
     expect(mockWorkspaceUpdateMany).toHaveBeenCalledWith({
-      where: { id: "ws_owned_1", sandboxId: "sb_pause_1", user: { clerkId: "clerk_user_1" } },
+      where: { id: "ws_owned_1", sandboxId: "sb_pause_1", userId: "db_user_1" },
       data: { sandboxId: null },
     });
   });

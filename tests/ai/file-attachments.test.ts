@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
     validateAttachment,
     processFileAttachment,
@@ -84,30 +84,24 @@ describe("File Attachments & Gemini Guardrails", () => {
         expect(formatFileSize(1572864)).toBe("1.5 MB");
     });
 
-    it("should strip base64 once Supabase Storage URL exists in processFileAttachment", async () => {
+    it("uploads with a signed address, drops base64, and falls back when refused", async () => {
         const imgFile = new File(["png-binary"], "mockup.png", { type: "image/png" });
-        let uploadOpts: unknown;
-        const mockSupabase = {
-            storage: {
-                from: () => ({
-                    upload: async (_path: string, _file: unknown, opts: unknown) => {
-                        uploadOpts = opts;
-                        return { error: null };
-                    },
-                    getPublicUrl: () => ({ data: { publicUrl: "https://proj.supabase.co/storage/v1/object/public/workspace-images/u/mockup.png" } }),
-                }),
-            },
-        };
+        const publicUrl = "https://proj.supabase.co/storage/v1/object/public/workspace-images/u/mockup.png";
+        const fetchSpy = vi
+            .spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(Response.json({ uploadUrl: "https://proj.supabase.co/signed", publicUrl }))
+            .mockResolvedValueOnce(new Response(null, { status: 200 }))
+            .mockResolvedValueOnce(Response.json({ code: "UPGRADE_REQUIRED" }, { status: 403 }));
 
-        const processed = await processFileAttachment(imgFile, {
-            supabaseClient: mockSupabase,
-            userId: "user_1",
-            workspaceId: "ws_1",
-        });
-
-        expect(uploadOpts).toEqual(expect.objectContaining({ upsert: false }));
-        expect(processed.url).toContain("https://proj.supabase.co/");
+        const processed = await processFileAttachment(imgFile, { upload: true, workspaceId: "ws_1" });
+        expect(processed.url).toBe(publicUrl);
         expect(processed.base64).toBeUndefined();
+        expect(fetchSpy.mock.calls[1]).toEqual(["https://proj.supabase.co/signed", expect.objectContaining({ method: "PUT" })]);
+
+        const refused = await processFileAttachment(imgFile, { upload: true });
+        expect(refused.url).toBeUndefined();
+        expect(fetchSpy).toHaveBeenCalledTimes(3);
+        fetchSpy.mockRestore();
 
         const offlineFallback = await processFileAttachment(imgFile);
         expect(offlineFallback.url).toBeUndefined();

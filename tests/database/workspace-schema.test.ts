@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
+import { ACTION_COST, classifyRun } from "@/lib/plans/catalog";
 import type { FileData, Message } from "@/types/workspace";
 
 const mockAuth = vi.fn();
@@ -14,16 +14,29 @@ const mockWorkspaceSnapshotFindMany = vi.fn();
 const mockWorkspaceSnapshotDeleteMany = vi.fn();
 const mockWorkspaceMessageCreateMany = vi.fn();
 
-vi.mock("@clerk/nextjs/server", () => ({
-  auth: () => mockAuth(),
-}));
+vi.mock("@/lib/auth/viewer", () => {
+  const getIdentity = async () => {
+    const { userId } = await mockAuth();
+    return userId ? { userId: "db_owner", legacyClerkId: userId } : null;
+  };
+  const getViewer = async () => {
+    const identity = await getIdentity();
+    return identity && { ...identity, plan: "free", credits: 100, purchasedCredits: 0 };
+  };
+  return {
+    getIdentity,
+    getViewer,
+    requireViewer: async (returnTo: string) => {
+      const viewer = await getViewer();
+      if (!viewer) throw new Error(`NEXT_REDIRECT:/sign-in?next=${encodeURIComponent(returnTo)}`);
+      return viewer;
+    },
+    unauthorized: () => Response.json({ message: "Please sign in" }, { status: 401 }),
+  };
+});
 
 vi.mock("next/cache", () => ({
   revalidatePath: (...args: unknown[]) => mockRevalidatePath(...args),
-}));
-
-vi.mock("@/lib/checkUser", () => ({
-  checkUser: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -54,8 +67,11 @@ describe("Workspace Data Schemas, Normalization & Snapshots", () => {
   });
 
   describe("Constants", () => {
-    it("should charge 1 credit per generation", () => {
-      expect(CREDIT_COST_PER_GENERATION).toBe(1);
+    it("prices a build from what is saved, not from what the browser claims", () => {
+      expect(ACTION_COST).toEqual({ new_site: 10, polish: 5, change: 4, fix: 2 });
+      expect(classifyRun({ savedFileCount: 0, isErrorReport: true })).toBe("new_site");
+      expect(classifyRun({ savedFileCount: 3, isErrorReport: true })).toBe("fix");
+      expect(classifyRun({ savedFileCount: 3, isErrorReport: false })).toBe("change");
     });
   });
 
@@ -101,9 +117,8 @@ describe("Workspace Data Schemas, Normalization & Snapshots", () => {
       expect(messages[1].role).toBe("assistant");
     });
 
-    it("compresses and restores workspace FileData round-trip and prunes snapshots beyond latest 5", async () => {
+    it("compresses and restores workspace FileData round-trip and keeps as many versions as the plan includes", async () => {
       const {
-        MAX_WORKSPACE_SNAPSHOTS,
         compressWorkspaceFileData,
         decompressWorkspaceFileData,
         hydrateWorkspaceMessages,
@@ -151,11 +166,13 @@ describe("Workspace Data Schemas, Normalization & Snapshots", () => {
         source: "generate",
         summary: "Turn 7",
         fileData,
+        keep: 5,
       });
 
-      expect(retained).toHaveLength(MAX_WORKSPACE_SNAPSHOTS);
+      expect(retained).toHaveLength(5);
+      // One at a time, so a smaller plan never wipes a history in a single save.
       expect(mockWorkspaceSnapshotDeleteMany).toHaveBeenCalledWith({
-        where: { id: { in: ["snap_2", "snap_1"] } },
+        where: { id: "snap_1" },
       });
     });
 
@@ -183,6 +200,7 @@ describe("Workspace Data Schemas, Normalization & Snapshots", () => {
         dependencies: { react: "^19.0.0" },
       };
       mockWorkspaceFindUnique.mockResolvedValueOnce({ id: "ws_1", title: "Restored App", version: 4 });
+      mockWorkspaceSnapshotFindMany.mockResolvedValueOnce([{ id: "snap_v2" }]);
       mockWorkspaceSnapshotFindFirst.mockResolvedValueOnce({
         id: "snap_v2",
         version: 2,
@@ -203,6 +221,7 @@ describe("Workspace Data Schemas, Normalization & Snapshots", () => {
       ]);
 
       const reverted = await revertWorkspaceSnapshot("ws_1", "snap_v2");
+      expect(mockWorkspaceSnapshotFindMany.mock.calls.at(-2)?.[0]).toMatchObject({ take: 5 });
       expect(reverted.success).toBe(true);
       expect(reverted.version).toBe(5);
       expect(reverted.fileData?.files["/src/App.jsx"].code).toContain("v2");

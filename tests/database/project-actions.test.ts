@@ -5,15 +5,32 @@ const mockRedirect = vi.fn((url: string) => {
   throw new Error(`NEXT_REDIRECT:${url}`);
 });
 const mockRevalidatePath = vi.fn();
-const mockCheckUser = vi.fn();
-const mockUserFindUnique = vi.fn();
+const mockWorkspaceFindMany = vi.fn();
+const mockSharedAssets = vi.fn();
 const mockWorkspaceFindFirst = vi.fn();
 const mockWorkspaceDeleteMany = vi.fn();
 const mockStorageRemove = vi.fn();
 
-vi.mock("@clerk/nextjs/server", () => ({
-  auth: () => mockAuth(),
-}));
+vi.mock("@/lib/auth/viewer", () => {
+  const getIdentity = async () => {
+    const { userId } = await mockAuth();
+    return userId ? { userId: "db_owner", legacyClerkId: userId } : null;
+  };
+  const getViewer = async () => {
+    const identity = await getIdentity();
+    return identity && { ...identity, plan: "free", credits: 100, purchasedCredits: 0 };
+  };
+  return {
+    getIdentity,
+    getViewer,
+    requireViewer: async (returnTo: string) => {
+      const viewer = await getViewer();
+      if (!viewer) throw new Error(`NEXT_REDIRECT:/sign-in?next=${encodeURIComponent(returnTo)}`);
+      return viewer;
+    },
+    unauthorized: () => Response.json({ message: "Please sign in" }, { status: 401 }),
+  };
+});
 
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => mockRedirect(url),
@@ -23,16 +40,11 @@ vi.mock("next/cache", () => ({
   revalidatePath: (...args: unknown[]) => mockRevalidatePath(...args),
 }));
 
-vi.mock("@/lib/checkUser", () => ({
-  checkUser: () => mockCheckUser(),
-}));
-
 vi.mock("@/lib/prisma", () => ({
   db: {
-    user: {
-      findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
-    },
+    $queryRaw: () => mockSharedAssets(),
     workspace: {
+      findMany: (...args: unknown[]) => mockWorkspaceFindMany(...args),
       findFirst: (...args: unknown[]) => mockWorkspaceFindFirst(...args),
       deleteMany: (...args: unknown[]) => mockWorkspaceDeleteMany(...args),
     },
@@ -60,12 +72,11 @@ describe("Real Project Server Actions (actions/projects.ts)", () => {
     const { getUserProjects } = await import("@/actions/projects");
 
     mockAuth.mockResolvedValueOnce({ userId: null });
-    await expect(getUserProjects()).rejects.toThrow("NEXT_REDIRECT:/");
+    await expect(getUserProjects()).rejects.toThrow("NEXT_REDIRECT:/sign-in?next=%2Fprojects");
 
     mockAuth.mockResolvedValueOnce({ userId: "clerk_1" });
     const now = new Date("2026-12-01T10:00:00Z");
-    mockUserFindUnique.mockResolvedValueOnce({
-      workspaces: [
+    mockWorkspaceFindMany.mockResolvedValueOnce([
         {
           id: "ws_1",
           title: "CRM App",
@@ -74,8 +85,7 @@ describe("Real Project Server Actions (actions/projects.ts)", () => {
           createdAt: now,
           updatedAt: now,
         },
-      ],
-    });
+    ]);
 
     const projects = await getUserProjects();
     expect(projects).toEqual([
@@ -89,7 +99,8 @@ describe("Real Project Server Actions (actions/projects.ts)", () => {
       },
     ]);
 
-    const selectArg = mockUserFindUnique.mock.calls[0]?.[0]?.select?.workspaces?.select;
+    const selectArg = mockWorkspaceFindMany.mock.calls[0]?.[0]?.select;
+    expect(mockWorkspaceFindMany.mock.calls[0]?.[0]?.where).toEqual({ userId: "db_owner" });
     expect(selectArg).toBeDefined();
     expect(selectArg.messages).toBeUndefined();
     expect(selectArg.fileData).toBeUndefined();
@@ -104,7 +115,7 @@ describe("Real Project Server Actions (actions/projects.ts)", () => {
     expect(await deleteProject("ws_1")).toEqual({ success: false, error: "Unauthorized" });
 
     mockAuth.mockResolvedValue({ userId: "clerk_owner" });
-    mockUserFindUnique.mockResolvedValue({ id: "db_owner" });
+    mockSharedAssets.mockResolvedValue([]);
 
     mockWorkspaceFindFirst.mockResolvedValueOnce(null);
     mockWorkspaceDeleteMany.mockResolvedValueOnce({ count: 0 });
@@ -145,5 +156,24 @@ describe("Real Project Server Actions (actions/projects.ts)", () => {
     });
     expect(mockStorageRemove).toHaveBeenCalledWith(["db_owner/ws_owned/hero.webp"]);
     expect(mockRevalidatePath).toHaveBeenCalledWith("/projects");
+
+    // A copy of the project still shows the same file, so the file has to stay.
+    mockStorageRemove.mockClear();
+    const path = "db_owner/ws_owned/hero.webp";
+    mockWorkspaceFindFirst.mockResolvedValueOnce({
+      id: "ws_owned",
+      messages: [{ role: "user", content: "x", imageUrl: `https://demo.supabase.co/storage/v1/object/public/workspace-images/${path}` }],
+    });
+    mockWorkspaceDeleteMany.mockResolvedValueOnce({ count: 1 });
+    mockSharedAssets.mockResolvedValueOnce([{ path }]);
+    expect(await deleteProject("ws_owned")).toEqual({ success: true });
+    expect(mockStorageRemove).not.toHaveBeenCalled();
+  });
+
+  it("keeps duplicating behind the Standard plan", async () => {
+    const { duplicateProject } = await import("@/actions/projects");
+    mockAuth.mockResolvedValue({ userId: "clerk_owner" });
+    expect(await duplicateProject("ws_owned")).toMatchObject({ success: false, upgrade: true });
+    expect(mockWorkspaceFindFirst).not.toHaveBeenCalled();
   });
 });

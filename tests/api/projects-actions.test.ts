@@ -1,15 +1,31 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockAuth = vi.fn();
-const mockCheckUser = vi.fn();
 const mockKillE2bSandbox = vi.fn();
 const mockRevalidatePath = vi.fn();
 const mockWorkspaceFindFirst = vi.fn();
 const mockWorkspaceDeleteMany = vi.fn();
 
-vi.mock("@clerk/nextjs/server", () => ({
-  auth: () => mockAuth(),
-}));
+vi.mock("@/lib/auth/viewer", () => {
+  const getIdentity = async () => {
+    const { userId } = await mockAuth();
+    return userId ? { userId: "db_user_1", legacyClerkId: userId } : null;
+  };
+  const getViewer = async () => {
+    const identity = await getIdentity();
+    return identity && { ...identity, plan: "free", credits: 100, purchasedCredits: 0 };
+  };
+  return {
+    getIdentity,
+    getViewer,
+    requireViewer: async (returnTo: string) => {
+      const viewer = await getViewer();
+      if (!viewer) throw new Error(`NEXT_REDIRECT:/sign-in?next=${encodeURIComponent(returnTo)}`);
+      return viewer;
+    },
+    unauthorized: () => Response.json({ message: "Please sign in" }, { status: 401 }),
+  };
+});
 
 vi.mock("next/cache", () => ({
   revalidatePath: (...args: unknown[]) => mockRevalidatePath(...args),
@@ -19,19 +35,13 @@ vi.mock("next/navigation", () => ({
   redirect: vi.fn(),
 }));
 
-vi.mock("@/lib/checkUser", () => ({
-  checkUser: () => mockCheckUser(),
-}));
-
 vi.mock("@/lib/e2b", () => ({
   killE2bSandbox: (...args: unknown[]) => mockKillE2bSandbox(...args),
 }));
 
 vi.mock("@/lib/prisma", () => ({
   db: {
-    user: {
-      findUnique: vi.fn().mockResolvedValue({ id: "db_user_1" }),
-    },
+    $queryRaw: vi.fn().mockResolvedValue([]),
     workspace: {
       findFirst: (...args: unknown[]) => mockWorkspaceFindFirst(...args),
       deleteMany: (...args: unknown[]) => mockWorkspaceDeleteMany(...args),
@@ -43,7 +53,6 @@ describe("actions/projects deleteProject cleanup", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockAuth.mockResolvedValue({ userId: "clerk_1" });
-    mockCheckUser.mockResolvedValue({ id: "db_user_1" });
   });
 
   it("terminates active workspace sandbox after deleting an owned project", async () => {
