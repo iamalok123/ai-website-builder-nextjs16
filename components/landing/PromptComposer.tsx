@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useAuth } from "@clerk/nextjs";
 import { ArrowUp, FileCode, Globe, X } from "lucide-react";
 import { toast } from "sonner";
+import { useSession } from "@/components/auth/session-context";
 import { AttachmentPlusMenu } from "@/components/AttachmentPlusMenu";
 import {
     Attachment,
@@ -18,15 +18,18 @@ import {
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Toggle } from "@/components/ui/toggle";
+import { useAccount } from "@/lib/account-store";
 import { PLACEHOLDERS } from "@/lib/data";
 import {
     formatFileSize,
+    isImageOrPdf,
     MAX_ATTACHMENTS_PER_REQUEST,
     processFileAttachment,
     validateAttachment,
 } from "@/lib/file-attachments";
 import { updateLandingPrompt, useLandingPrompt } from "@/lib/landing-prompt";
-import { getSupabaseClient } from "@/lib/supabase-client";
+import { hasFeature } from "@/lib/plans/entitlements";
+import { openPricing } from "@/lib/pricing-dialog";
 import { cn } from "@/lib/utils";
 import { useStartProject } from "./useStartProject";
 
@@ -37,7 +40,9 @@ interface PromptComposerProps {
 }
 
 export function PromptComposer({ full = false, className }: PromptComposerProps) {
-    const { isSignedIn, userId } = useAuth();
+    const isSignedIn = useSession().status === "signed-in";
+    const { plan = "free" } = useAccount(isSignedIn);
+    const canUploadImages = hasFeature(plan, "image_uploads");
     const { prompt, webSearch, files } = useLandingPrompt();
     const { start, waiting } = useStartProject();
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -67,13 +72,16 @@ export function PromptComposer({ full = false, className }: PromptComposerProps)
 
     const handleFilesSelected = async (selected: File[]) => {
         if (!selected.length) return;
+        if (!canUploadImages && selected.some(isImageOrPdf)) {
+            openPricing("image_uploads");
+            return;
+        }
         if (files.length + selected.length > MAX_ATTACHMENTS_PER_REQUEST) {
             toast.error(`You can attach up to ${MAX_ATTACHMENTS_PER_REQUEST} files.`);
             return;
         }
 
         setIsAttaching(true);
-        const supabase = isSignedIn ? getSupabaseClient() : null;
         for (const file of selected) {
             const check = validateAttachment(file);
             if (!check.valid) {
@@ -81,11 +89,7 @@ export function PromptComposer({ full = false, className }: PromptComposerProps)
                 continue;
             }
             try {
-                const processed = await processFileAttachment(file, {
-                    supabaseClient: supabase,
-                    userId: userId ?? undefined,
-                    workspaceId: "home",
-                });
+                const processed = await processFileAttachment(file, { upload: isSignedIn });
                 updateLandingPrompt((prev) => ({ files: [...prev.files, processed] }));
             } catch (err) {
                 toast.error(err instanceof Error ? err.message : "Failed to process file");
@@ -166,6 +170,7 @@ export function PromptComposer({ full = false, className }: PromptComposerProps)
                             onSelectFiles={handleFilesSelected}
                             disabled={isAttaching}
                             isUploading={isAttaching}
+                            canUploadImages={canUploadImages}
                             direction="down"
                             className="size-10 rounded-lg shadow-none"
                         />

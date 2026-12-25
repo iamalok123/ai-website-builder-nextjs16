@@ -1,5 +1,6 @@
 import { inngest } from "@/lib/inngest/client";
 import { pruneStaleSandboxes } from "@/lib/e2b-client";
+import { reconcileBilling } from "@/lib/billing/reconcile";
 import { reconcileStaleRuns } from "@/lib/run-reconcile";
 
 /**
@@ -107,10 +108,22 @@ export const pruneSandboxes = inngest.createFunction(
     }
 );
 
+/** Once a day: finishes payments whose message never arrived and checks balances against history. */
+export const dailyBillingCheck = inngest.createFunction(
+    {
+        id: "daily-billing-check",
+        name: "Check payments and balances",
+        triggers: [{ cron: "40 3 * * *" }],
+        retries: 1,
+    },
+    async () => reconcileBilling()
+);
+
 export const inngestFunctions = [
     recordGeneration,
     recordSandboxStart,
     recordClientTiming,
     keepAlive,
     pruneSandboxes,
+    dailyBillingCheck,
 ];

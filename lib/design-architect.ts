@@ -169,6 +169,7 @@ Return ONLY this JSON (hex colours as #RRGGBB, text in plain English):
 
     try {
         const result = await generateGeminiContentWithFallback({
+            usageStage: "architect",
             client,
             preferredModel,
             contents: [{ role: "user", parts: [{ text: architectPrompt }] }],

@@ -1,8 +1,7 @@
 import { gzipSync, gunzipSync } from "node:zlib";
 import { db } from "@/lib/prisma";
 import type { AttachedFile, FileData, Message, WorkspaceSnapshotSummary } from "@/types/workspace";
-
-export const MAX_WORKSPACE_SNAPSHOTS = 5;
+import type { Tx } from "@/lib/credits/account";
 
 export interface StoredWorkspaceMessageRow {
     role: string;
@@ -98,9 +97,10 @@ export function hydrateWorkspaceMessages(
 export async function syncWorkspaceMessages(
     workspaceId: string,
     messages: Message[],
-    startSeq = 0
+    startSeq = 0,
+    client: Pick<Tx, "workspaceMessage"> = db
 ): Promise<void> {
-    const messageDelegate = (db as unknown as {
+    const messageDelegate = (client as unknown as {
         workspaceMessage?: {
             createMany: (args: { data: unknown[]; skipDuplicates?: boolean }) => Promise<unknown>;
         };
@@ -132,8 +132,8 @@ export async function syncWorkspaceMessages(
 }
 
 /**
- * Persists a compressed snapshot checkpoint and prunes older snapshots beyond
- * `MAX_WORKSPACE_SNAPSHOTS` (5 per workspace) to stay within free-tier DB quotas.
+ * Saves a restore point. Once a project has more than `keep`, each save removes the
+ * oldest one, so the count stops growing. A smaller plan never wipes history at once.
  */
 export async function createPrunedWorkspaceSnapshot(params: {
     workspaceId: string;
@@ -142,6 +142,8 @@ export async function createPrunedWorkspaceSnapshot(params: {
     summary: string;
     title?: string | null;
     fileData: FileData;
+    /** How many versions the owner's plan includes. */
+    keep: number;
 }): Promise<WorkspaceSnapshotSummary[]> {
     const snapshotDelegate = (db as unknown as {
         workspaceSnapshot?: {
@@ -178,12 +180,9 @@ export async function createPrunedWorkspaceSnapshot(params: {
         },
     });
 
-    const overflow = ordered.slice(MAX_WORKSPACE_SNAPSHOTS);
-    if (overflow.length > 0) {
-        await snapshotDelegate.deleteMany({
-            where: { id: { in: overflow.map((row) => row.id) } },
-        });
+    if (ordered.length > params.keep) {
+        await snapshotDelegate.deleteMany({ where: { id: ordered[ordered.length - 1].id } });
     }
 
-    return ordered.slice(0, MAX_WORKSPACE_SNAPSHOTS);
+    return ordered.slice(0, params.keep);
 }

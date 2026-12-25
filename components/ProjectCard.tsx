@@ -3,8 +3,14 @@
 import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { formatDistanceToNow } from "date-fns";
-import { Trash2, ArrowUpRight } from "lucide-react";
-import { ProjectSummary } from "@/actions/projects";
+import { useRouter } from "next/navigation";
+import { ArrowUpRight, Copy, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { duplicateProject, type ProjectSummary } from "@/actions/projects";
+import { TooltipButton } from "@/components/TooltipButton";
+import { PLANS, type Plan } from "@/lib/plans/catalog";
+import { FEATURES, hasFeature } from "@/lib/plans/entitlements";
+import { openPricing } from "@/lib/pricing-dialog";
 import { Card, CardAction, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { DeleteProjectModal } from "@/components/DeleteProjectModal";
@@ -12,9 +18,14 @@ import { ProjectsEmptyState } from "@/components/ProjectsEmptyState";
 
 interface ProjectCardProps {
     projects: ProjectSummary[];
+    plan: Plan;
 }
 
-export function ProjectCard({ projects }: ProjectCardProps) {
+export function ProjectCard({ projects, plan }: ProjectCardProps) {
+    const router = useRouter();
+    const [copyingId, setCopyingId] = useState<string | null>(null);
+    const canDuplicate = hasFeature(plan, "duplicate_project");
+
     const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
     const [navigatingId, setNavigatingId] = useState<string | null>(null);
 
@@ -31,6 +42,22 @@ export function ProjectCard({ projects }: ProjectCardProps) {
 
     const handleDeleted = (id: string) => {
         setDeletedIds((prev) => new Set(prev).add(id));
+    };
+
+    const handleDuplicate = async (id: string) => {
+        if (!canDuplicate) {
+            openPricing("duplicate_project");
+            return;
+        }
+        setCopyingId(id);
+        const result = await duplicateProject(id).catch(() => null);
+        setCopyingId(null);
+        if (!result?.success) {
+            toast.error(result?.error || "Couldn't copy the project. Please try again.");
+            return;
+        }
+        toast.success("Project copied");
+        router.refresh();
     };
 
     if (projectList.length === 0) {
@@ -72,7 +99,21 @@ export function ProjectCard({ projects }: ProjectCardProps) {
                                             </Link>
                                         </h3>
                                     </CardTitle>
-                                    <CardAction className="relative z-10 row-span-1 -mt-1.5 -mr-1.5">
+                                    <CardAction className="relative z-10 row-span-1 -mt-1.5 -mr-1.5 flex">
+                                        <TooltipButton
+                                            label={`Duplicate ${project.title ?? "project"}`}
+                                            hint={
+                                                canDuplicate
+                                                    ? "Duplicate"
+                                                    : `Duplicate, part of ${PLANS[FEATURES.duplicate_project.requires].label}`
+                                            }
+                                            size="icon"
+                                            className="text-muted-foreground"
+                                            disabled={copyingId !== null}
+                                            onClick={() => void handleDuplicate(project.id)}
+                                        >
+                                            {copyingId === project.id ? <Spinner /> : <Copy />}
+                                        </TooltipButton>
                                         <DeleteProjectModal
                                             project={project}
                                             onDeleted={handleDeleted}

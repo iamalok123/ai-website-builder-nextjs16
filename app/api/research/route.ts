@@ -1,4 +1,3 @@
-import { auth } from "@clerk/nextjs/server";
 import { NextRequest } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import {
@@ -6,10 +5,10 @@ import {
     extractSafePromptUrls,
     parseJsonBodyWithSchema,
 } from "@/lib/ai-request-schema";
-import {
-    checkArcjetProtection,
-    reserveUserCredit,
-} from "@/lib/ai-route-guard";
+import { checkArcjetProtection } from "@/lib/ai-route-guard";
+import { getViewer, unauthorized } from "@/lib/auth/viewer";
+import { claimDailyRun, withUsageTracking } from "@/lib/credits/usage";
+import { denyWithoutFeature } from "@/lib/plans/guard";
 import {
     DEFAULT_GEMINI_MODEL,
     generateGeminiContentWithFallback,
@@ -28,10 +27,11 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
  * and synthesizes a grounded, cited engineering brief via Gemini Flash.
  */
 export async function POST(req: NextRequest) {
-    const { userId: clerkId, has } = await auth();
-    if (!clerkId) {
-        return Response.json({ message: "Unauthorized" }, { status: 401 });
-    }
+    const viewer = await getViewer();
+    if (!viewer) return unauthorized();
+    const { userId } = viewer;
+    const denied = denyWithoutFeature(viewer.plan, "deep_research");
+    if (denied) return denied;
 
     const parsedBody = await parseJsonBodyWithSchema(req, ResearchRequestSchema);
     if (!parsedBody.ok) {
@@ -39,7 +39,6 @@ export async function POST(req: NextRequest) {
     }
 
     const {
-        userId,
         topic,
         workspaceId,
         depth = "standard",
@@ -49,7 +48,6 @@ export async function POST(req: NextRequest) {
 
     const arcjetDenial = await checkArcjetProtection({
         req,
-        clerkId,
         userId,
         workspaceId,
         promptText: topic,
@@ -58,17 +56,6 @@ export async function POST(req: NextRequest) {
     });
     if (arcjetDenial) {
         return arcjetDenial;
-    }
-
-    const authRes = await reserveUserCredit({
-        clerkId,
-        userId,
-        has,
-        requirePro: true,
-        cost: 0,
-    });
-    if (!authRes.ok) {
-        return authRes.response;
     }
 
     if (!isTavilyConfigured()) {
@@ -80,6 +67,9 @@ export async function POST(req: NextRequest) {
             { status: 503 }
         );
     }
+
+    const claim = await claimDailyRun(userId, "research");
+    if (!claim.ok) return claim.response;
 
     try {
         const safeUrls = extractSafePromptUrls(topic);
@@ -116,7 +106,8 @@ export async function POST(req: NextRequest) {
             })),
         });
 
-        const synthesized = await generateGeminiContentWithFallback({
+        const synthesized = await withUsageTracking({ userId, workspaceId }, () => generateGeminiContentWithFallback({
+            usageStage: "research",
             client: ai.models,
             preferredModel: process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
             contents: [{ role: "user", parts: [{ text: synthesisPrompt }] }],
@@ -126,7 +117,7 @@ export async function POST(req: NextRequest) {
             },
             externalSignal: req.signal,
             timeoutMs: 30_000,
-        });
+        }));
 
         const sources: DeepResearchSource[] = tavilyResult.sources.map((s) => ({
             title: s.title,
@@ -149,6 +140,7 @@ export async function POST(req: NextRequest) {
             mode: "tavily-research",
         });
     } catch (err) {
+        await claim.giveBack();
         if (req.signal.aborted) {
             return Response.json({ message: "Research cancelled" }, { status: 499 });
         }

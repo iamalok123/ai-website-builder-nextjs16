@@ -1,11 +1,9 @@
-import { auth } from "@clerk/nextjs/server";
-import { redirect } from "next/navigation";
+import { requireViewer } from "@/lib/auth/viewer";
 import { ProjectCard } from "@/components/ProjectCard";
 import { getUserProjects } from "@/actions/projects";
 
 export default async function ProjectsPage() {
-    const { userId } = await auth();
-    if (!userId) redirect("/");
+    const viewer = await requireViewer("/projects");
 
-    return <ProjectCard projects={await getUserProjects()} />;
+    return <ProjectCard projects={await getUserProjects()} plan={viewer.plan} />;
 }

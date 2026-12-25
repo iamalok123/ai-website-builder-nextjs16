@@ -1,4 +1,5 @@
-import { auth } from "@clerk/nextjs/server";
+import { getIdentity } from "@/lib/auth/viewer";
+import type { Identity } from "@/lib/auth/legacy-ids";
 import { emitInngestEvent } from "@/lib/inngest/client";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -31,10 +32,10 @@ export const dynamic = "force-dynamic";
 
 async function ensureOwnedSandbox(
     sandboxId: string,
-    ownerId: string,
+    owner: Identity,
     expiredMessage = "Sandbox is not running or has expired. Please re-boot."
 ): Promise<{ expired: boolean; errorResponse?: NextResponse }> {
-    const access = await verifySandboxOwnership(sandboxId, ownerId);
+    const access = await verifySandboxOwnership(sandboxId, owner);
     if (access === "forbidden") {
         return {
             expired: false,
@@ -83,8 +84,9 @@ function applySandboxCookies(
 }
 
 export async function POST(req: NextRequest) {
-    const { userId } = await auth();
-    if (!userId) {
+    const identity = await getIdentity();
+    const userId = identity?.userId;
+    if (!identity || !userId) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -116,7 +118,7 @@ export async function POST(req: NextRequest) {
                 ownedWorkspace = await db.workspace.findFirst({
                     where: {
                         id: workspaceId,
-                        user: { clerkId: userId },
+                        userId,
                     },
                     select: { id: true, sandboxId: true },
                 });
@@ -130,7 +132,7 @@ export async function POST(req: NextRequest) {
 
             const oldId = previousSandboxId || sandboxId;
             if (oldId) {
-                const access = await ensureOwnedSandbox(oldId, userId);
+                const access = await ensureOwnedSandbox(oldId, identity);
                 if (!access.expired && access.errorResponse) {
                     return access.errorResponse;
                 }
@@ -179,7 +181,7 @@ export async function POST(req: NextRequest) {
                 ownedWorkspace = await db.workspace.findFirst({
                     where: {
                         id: workspaceId,
-                        user: { clerkId: userId },
+                        userId,
                     },
                     select: { id: true, sandboxId: true },
                 });
@@ -194,7 +196,7 @@ export async function POST(req: NextRequest) {
             // Clean up previous sandbox only if owned by the requesting user and not being reused as warmSandboxId
             const oldId = previousSandboxId || sandboxId;
             if (oldId && oldId !== warmSandboxId) {
-                const access = await ensureOwnedSandbox(oldId, userId);
+                const access = await ensureOwnedSandbox(oldId, identity);
                 if (!access.expired && access.errorResponse) {
                     return access.errorResponse;
                 }
@@ -231,7 +233,7 @@ export async function POST(req: NextRequest) {
             let reusedWarm = false;
             let sandbox;
             if (warmSandboxId) {
-                const warmAccess = await ensureOwnedSandbox(warmSandboxId, userId);
+                const warmAccess = await ensureOwnedSandbox(warmSandboxId, identity);
                 if (!warmAccess.expired && warmAccess.errorResponse) {
                     return warmAccess.errorResponse;
                 }
@@ -325,12 +327,12 @@ export async function POST(req: NextRequest) {
                 return NextResponse.json({ success: true, message: "Nothing to sync" });
             }
 
-            const ownership = await ensureOwnedSandbox(sandboxId, userId);
+            const ownership = await ensureOwnedSandbox(sandboxId, identity);
             if (ownership.errorResponse) {
                 if (ownership.expired && workspaceId) {
                     await db.workspace
                         .updateMany({
-                            where: { id: workspaceId, sandboxId, user: { clerkId: userId } },
+                            where: { id: workspaceId, sandboxId, userId },
                             data: { sandboxId: null },
                         })
                         .catch(() => {});
@@ -348,7 +350,7 @@ export async function POST(req: NextRequest) {
                 if (workspaceId) {
                     await db.workspace
                         .updateMany({
-                            where: { id: workspaceId, sandboxId, user: { clerkId: userId } },
+                            where: { id: workspaceId, sandboxId, userId },
                             data: { sandboxId: null },
                         })
                         .catch(() => {});
@@ -494,14 +496,14 @@ export async function POST(req: NextRequest) {
 
             const ownership = await ensureOwnedSandbox(
                 sandboxId,
-                userId,
+                identity,
                 "Sandbox is not running or has expired."
             );
             if (ownership.errorResponse) {
                 if (ownership.expired && workspaceId) {
                     await db.workspace
                         .updateMany({
-                            where: { id: workspaceId, sandboxId, user: { clerkId: userId } },
+                            where: { id: workspaceId, sandboxId, userId },
                             data: { sandboxId: null },
                         })
                         .catch(() => {});
@@ -518,7 +520,7 @@ export async function POST(req: NextRequest) {
                 if (workspaceId) {
                     await db.workspace
                         .updateMany({
-                            where: { id: workspaceId, sandboxId, user: { clerkId: userId } },
+                            where: { id: workspaceId, sandboxId, userId },
                             data: { sandboxId: null },
                         })
                         .catch(() => {});
@@ -583,7 +585,7 @@ export async function POST(req: NextRequest) {
                 return NextResponse.json({ error: "sandboxId is required to pause" }, { status: 400 });
             }
 
-            const ownership = await ensureOwnedSandbox(sandboxId, userId);
+            const ownership = await ensureOwnedSandbox(sandboxId, identity);
             if (!ownership.expired && ownership.errorResponse) {
                 return ownership.errorResponse;
             }
@@ -596,7 +598,7 @@ export async function POST(req: NextRequest) {
                 return NextResponse.json({ error: "sandboxId is required for screenshot" }, { status: 400 });
             }
 
-            const ownership = await ensureOwnedSandbox(sandboxId, userId);
+            const ownership = await ensureOwnedSandbox(sandboxId, identity);
             if (ownership.errorResponse) {
                 return ownership.errorResponse;
             }
@@ -615,7 +617,7 @@ export async function POST(req: NextRequest) {
                 return NextResponse.json({ error: "sandboxId is required to stop" }, { status: 400 });
             }
 
-            const ownership = await ensureOwnedSandbox(sandboxId, userId);
+            const ownership = await ensureOwnedSandbox(sandboxId, identity);
             if (!ownership.expired && ownership.errorResponse) {
                 return ownership.errorResponse;
             }
@@ -625,7 +627,7 @@ export async function POST(req: NextRequest) {
             if (workspaceId) {
                 await db.workspace
                     .updateMany({
-                        where: { id: workspaceId, sandboxId, user: { clerkId: userId } },
+                        where: { id: workspaceId, sandboxId, userId },
                         data: { sandboxId: null },
                     })
                     .catch(() => {});

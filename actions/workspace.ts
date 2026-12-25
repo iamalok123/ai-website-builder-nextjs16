@@ -1,13 +1,12 @@
 "use server";
 
-import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/prisma";
-import { checkUser } from "@/lib/checkUser";
+import { getIdentity, getViewer, requireViewer } from "@/lib/auth/viewer";
+import { hasFeature, MAX_INSTRUCTIONS_LENGTH, PLAN_LIMITS, upgradeMessage } from "@/lib/plans/entitlements";
 import {
-    MAX_WORKSPACE_SNAPSHOTS,
     createPrunedWorkspaceSnapshot,
     decompressWorkspaceFileData,
     hydrateWorkspaceMessages,
@@ -38,37 +37,9 @@ const WorkspaceFileDataSchema = z.object({
 
 // ─── Get the current authenticated user ──────────────────────────────────────
 
-export async function getWorkspaceUser(): Promise<WorkspaceUser> {
-    const { userId: clerkId } = await auth();
-    if (!clerkId) redirect("/");
-
-    let user = null;
-    try {
-        user = await db.user.findUnique({
-            where: { clerkId },
-            select: { id: true, credits: true, plan: true },
-        });
-    } catch (err) {
-        console.error("[Database Connection Error] Failed to fetch user in getWorkspaceUser:", err);
-        throw err;
-    }
-
-    if (!user) {
-        // Auto-provision via checkUser() to guarantee synchronization
-        try {
-            const synced = await checkUser();
-            if (synced) {
-                user = { id: synced.id, credits: synced.credits, plan: synced.plan };
-            }
-        } catch (err) {
-            console.error("[Database Connection Error] Failed to sync user in checkUser:", err);
-            throw err;
-        }
-    }
-
-    if (!user) redirect("/");
-
-    return user;
+export async function getWorkspaceUser(returnTo = "/"): Promise<WorkspaceUser> {
+    const viewer = await requireViewer(returnTo);
+    return { id: viewer.userId, credits: viewer.credits, plan: viewer.plan };
 }
 
 // ─── Get a workspace by id (must belong to the current user) ─────────────────
@@ -77,20 +48,19 @@ export async function getWorkspaceById(
     workspaceId: string,
     expectedUserId?: string
 ): Promise<WorkspaceData & { userId?: string }> {
-    const { userId: clerkId } = await auth();
-    if (!clerkId) redirect("/");
+    const viewer = await requireViewer(`/workspace?id=${encodeURIComponent(workspaceId)}`);
 
     let workspace = null;
     try {
-        // Single relational query enforces Clerk identity without a redundant user lookup
         workspace = await db.workspace.findFirst({
             where: {
                 id: workspaceId,
-                user: { clerkId },
+                userId: viewer.userId,
             },
             select: {
                 id: true,
                 title: true,
+                instructions: true,
                 version: true,
                 messages: true,
                 fileData: true,
@@ -110,7 +80,7 @@ export async function getWorkspaceById(
                 },
                 snapshots: {
                     orderBy: [{ createdAt: "desc" }, { version: "desc" }],
-                    take: MAX_WORKSPACE_SNAPSHOTS,
+                    take: PLAN_LIMITS[viewer.plan].versions,
                     select: {
                         id: true,
                         version: true,
@@ -139,6 +109,7 @@ export async function getWorkspaceById(
     return {
         id: workspace.id,
         title: workspace.title,
+        instructions: workspace.instructions,
         version: workspace.version ?? 1,
         messages: hydratedMessages,
         fileData: workspace.fileData,
@@ -157,23 +128,14 @@ export async function updateWorkspaceFileData(
     fileData: FileData,
     expectedVersion?: number
 ): Promise<{ saved: boolean; version?: number; conflict?: boolean }> {
-    const { userId: clerkId } = await auth();
-    if (!clerkId) return { saved: false };
-
-    if (!workspaceId || !userId) return { saved: false };
+    const identity = await getIdentity();
+    if (!identity || !workspaceId || identity.userId !== userId) return { saved: false };
 
     const validated = WorkspaceFileDataSchema.safeParse(fileData);
     if (!validated.success) {
         console.warn("[updateWorkspaceFileData] Rejected malformed fileData payload:", validated.error.flatten());
         return { saved: false };
     }
-
-    // Verify the caller owns this workspace via their Clerk ID
-    const user = await db.user.findUnique({
-        where: { clerkId },
-        select: { id: true },
-    });
-    if (!user || user.id !== userId) return { saved: false };
 
     try {
         const updateOp = await db.workspace.updateMany({
@@ -216,28 +178,33 @@ export async function revertWorkspaceSnapshot(
     snapshots?: WorkspaceSnapshotSummary[];
 }> {
     try {
-        const { userId: clerkId } = await auth();
-        if (!clerkId) {
+        const viewer = await getViewer();
+        if (!viewer) {
             return { success: false, error: "Unauthorized" };
         }
+        const { userId } = viewer;
+        const keep = PLAN_LIMITS[viewer.plan].versions;
         if (!workspaceId || !snapshotId) {
             return { success: false, error: "Workspace ID and Snapshot ID are required" };
         }
 
-        const user = await db.user.findUnique({
-            where: { clerkId },
-            select: { id: true },
-        });
-        if (!user) {
-            return { success: false, error: "User not found" };
-        }
-
         const workspace = await db.workspace.findUnique({
-            where: { id_userId: { id: workspaceId, userId: user.id } },
+            where: { id_userId: { id: workspaceId, userId } },
             select: { id: true, title: true, version: true },
         });
         if (!workspace) {
             return { success: false, error: "Workspace not found" };
+        }
+
+        // Only the versions this plan includes can be restored.
+        const available = await db.workspaceSnapshot.findMany({
+            where: { workspaceId },
+            orderBy: [{ createdAt: "desc" }, { version: "desc" }],
+            take: keep,
+            select: { id: true },
+        });
+        if (!available.some((s) => s.id === snapshotId)) {
+            return { success: false, error: "This version is not available on your plan." };
         }
 
         const snapshot = await db.workspaceSnapshot.findFirst({
@@ -261,7 +228,7 @@ export async function revertWorkspaceSnapshot(
 
         const restoredFileData: FileData = validated.data;
         const updatedWorkspace = await db.workspace.update({
-            where: { id_userId: { id: workspaceId, userId: user.id } },
+            where: { id_userId: { id: workspaceId, userId } },
             data: {
                 fileData: restoredFileData as never,
                 version: { increment: 1 },
@@ -277,6 +244,7 @@ export async function revertWorkspaceSnapshot(
             summary: `Restored v${snapshot.version}`,
             title: updatedWorkspace.title ?? snapshot.title,
             fileData: restoredFileData,
+            keep,
         });
 
         revalidatePath("/projects");
@@ -292,5 +260,32 @@ export async function revertWorkspaceSnapshot(
             success: false,
             error: err instanceof Error ? err.message : "Failed to restore snapshot",
         };
+    }
+}
+
+// ─── Project instructions (Standard and Pro) ─────────────────────────────────
+
+export async function saveProjectInstructions(
+    workspaceId: string,
+    instructions: string
+): Promise<{ success: boolean; error?: string; upgrade?: boolean }> {
+    const viewer = await getViewer();
+    if (!viewer) return { success: false, error: "Please sign in to continue." };
+    if (!hasFeature(viewer.plan, "project_instructions")) {
+        return { success: false, upgrade: true, error: upgradeMessage("project_instructions") };
+    }
+    const parsed = z.string().trim().max(MAX_INSTRUCTIONS_LENGTH).safeParse(instructions);
+    if (!parsed.success || typeof workspaceId !== "string") {
+        return { success: false, error: `Keep it under ${MAX_INSTRUCTIONS_LENGTH} characters.` };
+    }
+    try {
+        const updated = await db.workspace.updateMany({
+            where: { id: workspaceId, userId: viewer.userId },
+            data: { instructions: parsed.data || null },
+        });
+        return updated.count === 1 ? { success: true } : { success: false, error: "Project not found." };
+    } catch (err) {
+        console.error("[saveProjectInstructions] failed:", err);
+        return { success: false, error: "Couldn't save. Please try again." };
     }
 }

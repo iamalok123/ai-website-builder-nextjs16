@@ -1,10 +1,9 @@
 "use server";
 
-import { auth } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { db } from "@/lib/prisma";
-import { checkUser } from "@/lib/checkUser";
+import { getIdentity, getViewer, requireViewer } from "@/lib/auth/viewer";
+import { hasFeature, upgradeMessage } from "@/lib/plans/entitlements";
 import { killE2bSandbox } from "@/lib/e2b";
 import type { ProjectSummary } from "@/types/project";
 import { createClient } from "@supabase/supabase-js";
@@ -71,37 +70,14 @@ const WORKSPACE_SUMMARY_SELECT = {
 // ─── Get all workspaces for the current user ──────────────────────────────────
 
 export async function getUserProjects(): Promise<ProjectSummary[]> {
-    const { userId: clerkId } = await auth();
-    if (!clerkId) redirect("/");
-
-    let userWithWorkspaces = await db.user.findUnique({
-        where: { clerkId },
-        select: {
-            workspaces: {
-                select: WORKSPACE_SUMMARY_SELECT,
-                orderBy: { updatedAt: "desc" },
-            },
-        },
+    const { userId } = await requireViewer("/projects");
+    const workspaces = await db.workspace.findMany({
+        where: { userId },
+        select: WORKSPACE_SUMMARY_SELECT,
+        orderBy: { updatedAt: "desc" },
     });
 
-    if (!userWithWorkspaces) {
-        // User record may not exist yet in DB; auto-provision
-        await checkUser();
-        userWithWorkspaces = await db.user.findUnique({
-            where: { clerkId },
-            select: {
-                workspaces: {
-                    select: WORKSPACE_SUMMARY_SELECT,
-                    orderBy: { updatedAt: "desc" },
-                },
-            },
-        });
-    }
-
-    // Return empty array if user has no workspaces (renders EmptyState component cleanly)
-    if (!userWithWorkspaces?.workspaces) return [];
-
-    return userWithWorkspaces.workspaces.map((w) => ({
+    return workspaces.map((w) => ({
         id: w.id,
         title: w.title,
         firstPrompt: w.firstPrompt,
@@ -111,29 +87,73 @@ export async function getUserProjects(): Promise<ProjectSummary[]> {
     }));
 }
 
+/** A duplicated project can show images uploaded in the original, so those files must stay. */
+async function withoutSharedAssets(paths: string[], userId: string): Promise<string[]> {
+    if (paths.length === 0) return paths;
+    const shared = await db.$queryRaw<Array<{ path: string }>>`
+        SELECT p.path FROM unnest(${paths}::text[]) AS p(path)
+        WHERE EXISTS (
+            SELECT 1 FROM "Workspace" w
+            WHERE w."userId" = ${userId}
+              AND (position(p.path IN w."fileData"::text) > 0 OR position(p.path IN w."messages"::text) > 0)
+        )`;
+    const keep = new Set(shared.map((row) => row.path));
+    return paths.filter((path) => !keep.has(path));
+}
+
+// ─── Duplicate a workspace (Standard and Pro) ─────────────────────────────────
+
+export async function duplicateProject(
+    workspaceId: string
+): Promise<{ success: boolean; id?: string; error?: string; upgrade?: boolean }> {
+    const viewer = await getViewer();
+    if (!viewer) return { success: false, error: "Please sign in to continue." };
+    if (!hasFeature(viewer.plan, "duplicate_project")) {
+        return { success: false, upgrade: true, error: upgradeMessage("duplicate_project") };
+    }
+    try {
+        const source = await db.workspace.findFirst({
+            where: { id: workspaceId, userId: viewer.userId },
+            select: { title: true, fileData: true, firstPrompt: true, instructions: true },
+        });
+        if (!source) return { success: false, error: "Project not found." };
+        if (!source.fileData) return { success: false, error: "This project has nothing to copy yet." };
+
+        const title = source.title || "Untitled project";
+        const note = { role: "assistant", content: `This is a copy of "${title}". Tell me what to change.` };
+        const copy = await db.workspace.create({
+            data: {
+                userId: viewer.userId,
+                title: `${title.slice(0, 190)} (copy)`,
+                fileData: source.fileData,
+                firstPrompt: source.firstPrompt,
+                instructions: source.instructions,
+                messages: [note],
+                messageCount: 1,
+                messageRecords: { create: { seq: 0, ...note } },
+            },
+            select: { id: true },
+        });
+        revalidatePath("/projects");
+        return { success: true, id: copy.id };
+    } catch (err) {
+        console.error("[duplicateProject] failed:", err);
+        return { success: false, error: "Couldn't copy the project. Please try again." };
+    }
+}
+
 // ─── Delete a workspace ───────────────────────────────────────────────────────
 
 export async function deleteProject(workspaceId: string): Promise<{ success: boolean; error?: string }> {
     try {
-        const { userId: clerkId } = await auth();
-        if (!clerkId) {
+        const identity = await getIdentity();
+        if (!identity) {
             return { success: false, error: "Unauthorized" };
         }
-
-        let user = await db.user.findUnique({
-            where: { clerkId },
-            select: { id: true },
-        });
-        if (!user) {
-            const synced = await checkUser();
-            if (synced) user = { id: synced.id };
-        }
-        if (!user) {
-            return { success: false, error: "User account not found" };
-        }
+        const { userId } = identity;
 
         const workspace = await db.workspace.findFirst({
-            where: { id: workspaceId, userId: user.id },
+            where: { id: workspaceId, userId },
             select: {
                 id: true,
                 sandboxId: true,
@@ -149,7 +169,7 @@ export async function deleteProject(workspaceId: string): Promise<{ success: boo
         });
 
         const deleteOp = await db.workspace.deleteMany({
-            where: { id: workspaceId, userId: user.id },
+            where: { id: workspaceId, userId },
         });
 
         if (deleteOp.count === 0) {
@@ -167,8 +187,8 @@ export async function deleteProject(workspaceId: string): Promise<{ success: boo
                 workspace.messageRecords && workspace.messageRecords.length > 0
                     ? workspace.messageRecords
                     : workspace.messages;
-            const storagePaths = extractStoragePathsFromMessages(storageSources, user.id);
-            await cleanupProjectStorageAssets(storagePaths);
+            const storagePaths = extractStoragePathsFromMessages(storageSources, userId);
+            await cleanupProjectStorageAssets(await withoutSharedAssets(storagePaths, userId));
         }
 
         revalidatePath("/projects");

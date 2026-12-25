@@ -1,4 +1,5 @@
-import { PLANS } from "./constants";
+import { PLANS } from "@/lib/plans/catalog";
+import { formatCredits, PRICE_SUMMARY } from "@/lib/plans/pricing-content";
 
 export const NAV_LINKS = [
     { id: "demo", label: "Demo" },
@@ -122,7 +123,7 @@ export const FAQS = [
     },
     {
         question: "What are credits?",
-        answer: `One credit is one generation. A free account comes with ${PLANS.free.credits}. Standard gives you ${PLANS.standard.credits} a month, and Pro gives you ${PLANS.pro.credits} plus the Zephyre Pro agent.`,
+        answer: `Credits pay for finished work. ${PRICE_SUMMARY} Free includes ${PLANS.free.credits} credits a month, Standard ${PLANS.standard.credits} and Pro ${formatCredits(PLANS.pro.credits)}. You can add more at any time, and bought credits never expire.`,
     },
     {
         question: "Are my projects saved?",

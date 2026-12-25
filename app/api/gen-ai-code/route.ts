@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { db } from "@/lib/prisma";
@@ -45,16 +45,24 @@ import {
 } from "@/lib/gemini-client";
 import { isDiagnosticPrompt, extractDiagnosticSummary } from "@/lib/error-fixer";
 import { validateDependencies } from "@/lib/npm-validator";
-import { hydrateWorkspaceMessages, type StoredWorkspaceMessageRow } from "@/lib/workspace-persistence";
+import { hydrateWorkspaceMessages } from "@/lib/workspace-persistence";
 import {
     GenAiCodeRequestSchema,
     extractSafePromptUrls,
     parseJsonBodyWithSchema,
 } from "@/lib/ai-request-schema";
+import { checkArcjetProtection } from "@/lib/ai-route-guard";
+import { getViewer, unauthorized } from "@/lib/auth/viewer";
 import {
-    checkArcjetProtection,
-    reserveUserCredit,
-} from "@/lib/ai-route-guard";
+    attachReservationToWorkspace,
+    reserveCredits,
+    reserveFailureResponse,
+} from "@/lib/credits/reservations";
+import { trackedStream, type UsageContext } from "@/lib/credits/usage";
+import { classifyRun } from "@/lib/plans/catalog";
+import { PLAN_LIMITS } from "@/lib/plans/entitlements";
+import { denyWithoutFeature, hasImageAttachment, withProjectInstructions } from "@/lib/plans/guard";
+import { QueueTimeoutError, runQueue, type RunSlot } from "@/lib/run-queue";
 import {
     commitWorkspaceTurn,
     inferMissingDependencies,
@@ -329,12 +337,34 @@ async function buildContents(
     );
 }
 
+function findOwnedWorkspace(id: string, userId: string) {
+    return db.workspace.findUnique({
+        where: { id_userId: { id, userId } },
+        select: {
+            id: true,
+            version: true,
+            messages: true,
+            fileData: true,
+            instructions: true,
+            messageRecords: {
+                orderBy: { seq: "asc" },
+                select: {
+                    role: true,
+                    content: true,
+                    displayContent: true,
+                    imageUrl: true,
+                    attachedFiles: true,
+                },
+            },
+        },
+    });
+}
+
 export async function POST(req: NextRequest) {
     const requestStartedAt = Date.now();
-    const { userId: clerkId, has } = await auth();
-    if (!clerkId) {
-        return Response.json({ message: "Unauthorized" }, { status: 401 });
-    }
+    const viewer = await getViewer();
+    if (!viewer) return unauthorized();
+    const { userId } = viewer;
 
     const parsedBody = await parseJsonBodyWithSchema(req, GenAiCodeRequestSchema);
     if (!parsedBody.ok) {
@@ -343,42 +373,36 @@ export async function POST(req: NextRequest) {
 
     const {
         workspaceId = null,
-        userId,
-        requestId,
+        requestId = randomUUID(),
         message,
         messages,
         fileData,
         useWebSearch = false,
     } = parsedBody.data;
 
-    let existingWorkspace: {
-        id: string;
-        version?: number;
-        messages: unknown;
-        fileData: unknown;
-        messageRecords?: StoredWorkspaceMessageRow[];
-    } | null = null;
+    // Only the newest message can bring new files into a run.
+    const newestMessage = message ?? messages?.findLast((m) => m.role === "user");
+    if (hasImageAttachment(newestMessage)) {
+        const denied = denyWithoutFeature(viewer.plan, "image_uploads");
+        if (denied) return denied;
+    }
 
-    if (workspaceId) {
-        existingWorkspace = await db.workspace.findUnique({
-            where: { id_userId: { id: workspaceId, userId } },
-            select: {
-                id: true,
-                version: true,
-                messages: true,
-                fileData: true,
-                messageRecords: {
-                    orderBy: { seq: "asc" },
-                    select: {
-                        role: true,
-                        content: true,
-                        displayContent: true,
-                        imageUrl: true,
-                        attachedFiles: true,
-                    },
-                },
-            },
-        });
+    const promptText = newestMessage?.content ?? "";
+    // The ownership lookup and the security check don't depend on each other.
+    const [existingWorkspace, arcjetDenial] = await Promise.all([
+        workspaceId ? findOwnedWorkspace(workspaceId, userId) : null,
+        checkArcjetProtection({
+            req,
+            userId,
+            workspaceId,
+            promptText,
+            contextLabel: "api/gen-ai-code",
+            extraPayload: { message: promptText },
+        }),
+    ]);
+    if (arcjetDenial) return arcjetDenial;
+    if (workspaceId && !existingWorkspace) {
+        return Response.json({ message: "Workspace not found" }, { status: 404 });
     }
 
     const priorMessages = existingWorkspace
@@ -405,33 +429,20 @@ export async function POST(req: NextRequest) {
     const lastUserMessage =
         [...authoritativeMessages].reverse().find((m) => m.role === "user")?.content ?? "";
 
-    const arcjetDenial = await checkArcjetProtection({
-        req,
-        clerkId,
+    // The price comes from saved data, never from what the browser says it has.
+    const savedFiles = (existingWorkspace?.fileData as FileData | null | undefined)?.files;
+    const reserved = await reserveCredits({
         userId,
+        action: classifyRun({
+            savedFileCount: savedFiles ? Object.keys(savedFiles).length : 0,
+            isErrorReport: isDiagnosticPrompt(lastUserMessage),
+        }),
+        requestId,
         workspaceId,
-        promptText: lastUserMessage,
-        contextLabel: "api/gen-ai-code",
-        extraPayload: { message: lastUserMessage },
     });
-    if (arcjetDenial) {
-        return arcjetDenial;
-    }
-
-    // Reserve credit only after workspace ownership & user authorization checks succeed
-    const authRes = await reserveUserCredit({
-        clerkId,
-        userId,
-        has,
-        cost: workspaceId && !existingWorkspace ? 0 : undefined,
-    });
-    if (!authRes.ok) {
-        return authRes.response;
-    }
-    if (workspaceId && !existingWorkspace) {
-        return Response.json({ message: "Workspace not found" }, { status: 404 });
-    }
-    const user = authRes.user;
+    if (!reserved.ok) return reserveFailureResponse(reserved);
+    const { reservation, account } = reserved;
+    const usage: UsageContext = { userId, workspaceId, requestId, reservationId: reservation.id };
 
     const preStreamMs = Date.now() - requestStartedAt;
     const encoder = new TextEncoder();
@@ -443,7 +454,7 @@ export async function POST(req: NextRequest) {
         req.signal.addEventListener("abort", onRequestAbort, { once: true });
     }
 
-    const stream = new ReadableStream({
+    const stream = trackedStream(usage, {
         async start(controller) {
             let isClosed = false;
             const enqueue = (chunk: string) => {
@@ -474,7 +485,8 @@ export async function POST(req: NextRequest) {
             let traceForMetrics: AgentTraceCollector | null = null;
             let finishedProcess: AgentProcessData | null = null;
             let failureMessage: string | undefined;
-            let runMarkerWritten = false;
+            let releaseReason: "failed" | "queue_timeout" = "failed";
+            let slot: RunSlot | null = null;
 
             try {
                 // Track active request on existing workspace, or create a draft workspace immediately
@@ -485,9 +497,8 @@ export async function POST(req: NextRequest) {
                             where: { id_userId: { id: activeWorkspaceId, userId } },
                             data: { activeRequestId: pendingRunMarker(requestId) },
                         });
-                        runMarkerWritten = true;
                     } catch {
-                        // Best effort: without a marker, cleanup refunds directly.
+                        // The marker only helps a reconnecting browser. Credits don't depend on it.
                     }
                 } else if (lastUserMessage.trim()) {
                     try {
@@ -503,12 +514,19 @@ export async function POST(req: NextRequest) {
                             select: { id: true },
                         });
                         activeWorkspaceId = draft.id;
-                        runMarkerWritten = true;
+                        usage.workspaceId = draft.id;
                         enqueue(sseEvent("workspace_created", { workspaceId: draft.id }));
+                        await attachReservationToWorkspace(reservation.id, draft.id);
                     } catch (draftErr) {
                         console.warn("[gen-ai-code] Draft workspace creation skipped:", draftErr);
                     }
                 }
+                slot = await runQueue.acquire({
+                    priority: PLAN_LIMITS[account.plan].queuePriority,
+                    signal: streamAbortController.signal,
+                    onWait: () =>
+                        enqueue(sseEvent("status", { message: "Waiting for a free build slot…", kind: "status" })),
+                });
                 const isFixRequest = isDiagnosticPrompt(lastUserMessage);
                 const hasExistingWorkspaceFiles = Boolean(
                     effectiveFileData?.files &&
@@ -719,7 +737,7 @@ export async function POST(req: NextRequest) {
                 const followupPhotos = wantsPhotos
                     ? photoGuidanceFor(`${lastUserMessage} ${effectiveFileData?.title ?? ""}`)
                     : "";
-                const systemInstruction =
+                const baseInstruction =
                     protocol === "tags"
                         ? isFixRequest
                             ? FIX_SYSTEM_PROMPT_V2
@@ -729,6 +747,11 @@ export async function POST(req: NextRequest) {
                             ? `${GENERATE_SYSTEM_PROMPT_V2}\n\n${designGuidance}`
                             : [GENERATE_SYSTEM_PROMPT_V2, photoGuidanceFor(lastUserMessage)].filter(Boolean).join("\n\n")
                         : getSystemPrompt(authoritativeMessages, effectiveFileData, designGuidance);
+                const systemInstruction = withProjectInstructions(
+                    baseInstruction,
+                    account.plan,
+                    existingWorkspace?.instructions
+                );
                 const parseCandidateFiles = (text: string) => {
                     if (protocol === "tags" && looksLikeTaggedOutput(text)) {
                         return parseTaggedOutput(text).files;
@@ -977,7 +1000,7 @@ export async function POST(req: NextRequest) {
                     enqueue(
                         sseEvent("error", {
                             message:
-                                "The AI stream ended before finishing the application UI. Your credit has been refunded — please try again.",
+                                "The AI stream ended before finishing the application UI. Your credits were returned — please try again.",
                         })
                     );
                     return;
@@ -1044,7 +1067,9 @@ export async function POST(req: NextRequest) {
                     title: finalTitle,
                     source: "generate",
                     requestId,
-                    fallbackCredits: user.credits,
+                    reservationId: reservation.id,
+                    plan: account.plan,
+                    fallbackCredits: account.credits,
                 });
                 creditCommitted = true;
                 finishedProcess = agentProcess;
@@ -1074,27 +1099,30 @@ export async function POST(req: NextRequest) {
             } catch (err: unknown) {
                 if (streamAbortController.signal.aborted) {
                     console.info(
-                        "[gen-ai-code] Request aborted by client; skipping save and refunding credit."
+                        "[gen-ai-code] Request aborted by client; skipping save and returning credits."
                     );
                     return;
                 }
                 console.error("[gen-ai-code] stream error:", err);
                 failureMessage = err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300);
+                if (err instanceof QueueTimeoutError) releaseReason = "queue_timeout";
 
                 enqueue(
                     sseEvent("error", {
-                        message: formatUserFacingGeminiError(err),
+                        message:
+                            err instanceof QueueTimeoutError ? err.message : formatUserFacingGeminiError(err),
                     })
                 );
             } finally {
                 req.signal.removeEventListener("abort", onRequestAbort);
+                slot?.release();
                 if (!creditCommitted) {
                     await settleUnsavedRun({
+                        reservationId: reservation.id,
+                        reason: streamAbortController.signal.aborted ? "stopped" : releaseReason,
                         workspaceId: activeWorkspaceId,
                         userId,
-                        clerkId,
                         requestId,
-                        markerWritten: runMarkerWritten,
                         contextLabel: "gen-ai-code",
                     });
                 }
@@ -1109,7 +1137,7 @@ export async function POST(req: NextRequest) {
                             : streamAbortController.signal.aborted
                             ? "aborted"
                             : "failed",
-                        requestId: requestId ?? null,
+                        requestId,
                         workspaceId: activeWorkspaceId ?? null,
                         userId,
                         mode: finishedProcess?.mode,

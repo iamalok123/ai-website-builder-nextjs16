@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { getIdentity } from "@/lib/auth/viewer";
+import type { Identity } from "@/lib/auth/legacy-ids";
 import { verifySandboxOwnership } from "@/lib/e2b";
 import {
     extractE2bSandboxIdFromHost,
@@ -109,7 +110,7 @@ interface ForwardSandboxProxyOptions {
 
 async function authorizeProxyRequest(
     sandboxId: string | null,
-    userId: string
+    owner: Identity
 ): Promise<NextResponse | null> {
     if (!sandboxId) {
         return NextResponse.json(
@@ -118,7 +119,7 @@ async function authorizeProxyRequest(
         );
     }
 
-    const access = await verifySandboxOwnership(sandboxId, userId);
+    const access = await verifySandboxOwnership(sandboxId, owner);
     if (access === "forbidden") {
         return NextResponse.json(
             { error: "Forbidden: you do not own this sandbox" },
@@ -140,8 +141,8 @@ export async function forwardSandboxProxyRequest({
     sandboxId,
     proxyBasePath,
 }: ForwardSandboxProxyOptions): Promise<NextResponse> {
-    const { userId } = await auth();
-    if (!userId) {
+    const identity = await getIdentity();
+    if (!identity) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -160,7 +161,7 @@ export async function forwardSandboxProxyRequest({
     }
 
     const resolvedSandboxId = sandboxId || extractE2bSandboxIdFromHost(targetUrl.hostname);
-    const authError = await authorizeProxyRequest(resolvedSandboxId, userId);
+    const authError = await authorizeProxyRequest(resolvedSandboxId, identity);
     if (authError) {
         return authError;
     }

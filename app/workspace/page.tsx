@@ -11,7 +11,12 @@ export default async function WorkspacePage({
 }: WorkspacePageProps) {
     const { prompt, id } = await searchParams;
 
-    const user = await getWorkspaceUser();
+    const returnTo = id
+        ? `/workspace?id=${encodeURIComponent(id)}`
+        : prompt
+          ? `/workspace?prompt=${encodeURIComponent(prompt)}`
+          : "/workspace";
+    const user = await getWorkspaceUser(returnTo);
     const workspace = id ? await getWorkspaceById(id, user.id) : null;
 
     if (id && workspace && workspace.userId && workspace.userId !== user.id) {

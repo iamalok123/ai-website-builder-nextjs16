@@ -15,7 +15,9 @@ const CodePanel = dynamic(() => import("./CodePanel").then((mod) => mod.CodePane
 });
 
 import { Skeleton } from "@/components/ui/skeleton";
-import { MIN_CREDITS_TO_GENERATE } from "@/lib/constants";
+import { ACTION_COST, type Plan } from "@/lib/plans/catalog";
+import { publishAccount, useAccount } from "@/lib/account-store";
+import { explainRefusal, refuseForCredits } from "@/lib/run-refusal";
 import { toast } from "sonner";
 import { extractThoughtSectionDetail } from "@/lib/agent-trace";
 import type {
@@ -36,9 +38,7 @@ import {
     revertWorkspaceSnapshot,
     updateWorkspaceFileData,
 } from "@/actions/workspace";
-import type { UserCreditInfo } from "@/actions/user";
 import { buildErrorFixPrompt, formatErrorFixDisplay, parseRawError } from "@/lib/error-fixer";
-import { SUBSCRIPTION_UPDATED_EVENT } from "@/lib/subscription-sync";
 import { sanitizeMessagesForPersistence } from "@/lib/message-sanitizer";
 import { useStreamingFileReveal } from "@/hooks/useStreamingFileReveal";
 import { waitForRunOutcome } from "@/lib/run-state";
@@ -60,7 +60,7 @@ interface WorkspaceClientProps {
     workspace: WorkspaceData | null;
     userCredits: number;
     userId: string;
-    userPlan: string;
+    userPlan: Plan;
 }
 
 
@@ -125,26 +125,11 @@ export function WorkspaceClient({
         workspaceVersionRef.current = workspace?.version ?? 1;
     }, [workspace?.version]);
 
-    const [credits, setCredits] = useState(userCredits);
-    const [plan, setPlan] = useState(userPlan);
-
-    const planRef = useRef(plan);
+    const { credits = userCredits, plan = userPlan } = useAccount();
     useEffect(() => {
-        planRef.current = plan;
-    }, [plan]);
-
-    useEffect(() => {
-        const handleSubscriptionUpdated = (event: Event) => {
-            const detail = (event as CustomEvent<UserCreditInfo | undefined>).detail;
-            if (!detail) return;
-            setCredits(detail.credits);
-            setPlan(detail.plan);
-        };
-        window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
-        return () => {
-            window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
-        };
-    }, []);
+        // What the server just sent is newer than anything loaded earlier in this visit.
+        publishAccount({ credits: userCredits, plan: userPlan });
+    }, [userCredits, userPlan]);
 
     const [isGenerating, setIsGenerating] = useState(false);
     const [statusLog, setStatusLog] = useState<StatusStep[]>([]);
@@ -351,8 +336,10 @@ export function WorkspaceClient({
             options?: { useWebSearch?: boolean }
         ) => {
             if (inFlightRunRef.current || isGenerating || isImproving) return;
-            if (credits < MIN_CREDITS_TO_GENERATE) {
-                toast.error("You're out of credits. Upgrade your plan to keep building.");
+            const savedFiles = fileDataRef.current?.files;
+            const action = !savedFiles || Object.keys(savedFiles).length === 0 ? "new_site" : prompt.startsWith("🚨") ? "fix" : "change";
+            if (credits < ACTION_COST[action]) {
+                refuseForCredits(ACTION_COST[action], credits);
                 return;
             }
             inFlightRunRef.current = true;
@@ -418,14 +405,12 @@ export function WorkspaceClient({
                 const payload = currentWorkspaceId
                     ? {
                           workspaceId: currentWorkspaceId,
-                          userId,
                           requestId,
                           message: userMessage,
                           ...(useWebSearch ? { useWebSearch: true } : {}),
                       }
                     : {
                           workspaceId: null,
-                          userId,
                           requestId,
                           messages: [...currentMessages, userMessage],
                           fileData: fileDataRef.current,
@@ -440,15 +425,8 @@ export function WorkspaceClient({
                 });
                 runTimer.mark("response");
 
-                if (res.status === 402) {
-                    toast.error("You're out of credits. Upgrade your plan to continue generating.");
-                    cancelRun(preGenerateFileData);
-                    setMessages((prev) => prev.slice(0, -1));
-                    return;
-                }
-                if (res.status === 429) {
-                    const errData = await res.json().catch(() => null);
-                    toast.error(errData?.message || "Too many requests. Please slow down.");
+                if ([402, 403, 409, 429].includes(res.status)) {
+                    await explainRefusal(res, "This can't run right now. Please try again.");
                     cancelRun(preGenerateFileData);
                     setMessages((prev) => prev.slice(0, -1));
                     return;
@@ -545,12 +523,7 @@ export function WorkspaceClient({
                                 if (Array.isArray(event.snapshots)) {
                                     setSnapshots(event.snapshots);
                                 }
-                                setCredits(event.creditsRemaining);
-                                window.dispatchEvent(
-                                    new CustomEvent<UserCreditInfo>(SUBSCRIPTION_UPDATED_EVENT, {
-                                        detail: { credits: event.creditsRemaining, plan: planRef.current },
-                                    })
-                                );
+                                publishAccount({ credits: event.creditsRemaining });
                                 setMobileView("preview");
                                 const fallbackProcess: AgentProcessData | undefined =
                                     event.agentProcess ||
@@ -628,7 +601,7 @@ export function WorkspaceClient({
                                     setWorkspaceSandboxId(recData.workspace.sandboxId);
                                 }
                                 if (typeof recData.credits === "number") {
-                                    setCredits(recData.credits);
+                                    publishAccount({ credits: recData.credits });
                                 }
                                 toast.success("Reconnected — your changes were saved.");
                                 return;
@@ -674,8 +647,8 @@ export function WorkspaceClient({
             options?: { displayContent?: string; useWebSearch?: boolean }
         ) => {
             if (inFlightRunRef.current || isGenerating || isImproving) return;
-            if (credits < MIN_CREDITS_TO_GENERATE) {
-                toast.error("You're out of credits. Upgrade your plan to use Improve.");
+            if (credits < ACTION_COST.polish) {
+                refuseForCredits(ACTION_COST.polish, credits);
                 return;
             }
             if (!workspaceIdRef.current) return;
@@ -730,7 +703,6 @@ export function WorkspaceClient({
                     headers: { "Content-Type": "application/json" },
                     signal: abortController.signal,
                     body: JSON.stringify({
-                        userId,
                         workspaceId: workspaceIdRef.current,
                         requestId,
                         userRequest,
@@ -741,26 +713,8 @@ export function WorkspaceClient({
                     }),
                 });
 
-                if (res.status === 403) {
-                    const errData = await res.json().catch(() => null);
-                    const message =
-                        errData?.message && errData.message !== "Upgrade required"
-                            ? errData.message
-                            : "Upgrade to Pro to use Improve with Zephyre Agent.";
-                    toast.error(message);
-                    cancelRun(currentFileData);
-                    setMessages((prev) => prev.slice(0, -2));
-                    return;
-                }
-                if (res.status === 429) {
-                    const errData = await res.json().catch(() => null);
-                    toast.error(errData?.message || "Too many requests. Please slow down.");
-                    cancelRun(currentFileData);
-                    setMessages((prev) => prev.slice(0, -2));
-                    return;
-                }
-                if (res.status === 402) {
-                    toast.error("Not enough credits.");
+                if ([402, 403, 409, 429].includes(res.status)) {
+                    await explainRefusal(res, "This can't run right now. Please try again.");
                     cancelRun(currentFileData);
                     setMessages((prev) => prev.slice(0, -2));
                     return;
@@ -850,12 +804,7 @@ export function WorkspaceClient({
                                 if (Array.isArray(event.snapshots)) {
                                     setSnapshots(event.snapshots);
                                 }
-                                setCredits(event.creditsRemaining);
-                                window.dispatchEvent(
-                                    new CustomEvent<UserCreditInfo>(SUBSCRIPTION_UPDATED_EVENT, {
-                                        detail: { credits: event.creditsRemaining, plan: planRef.current },
-                                    })
-                                );
+                                publishAccount({ credits: event.creditsRemaining });
                                 const persistedProcess: AgentProcessData | undefined =
                                     event.agentProcess ||
                                     (statusLogRef.current.length > 0
@@ -927,7 +876,7 @@ export function WorkspaceClient({
                                     setWorkspaceSandboxId(recData.workspace.sandboxId);
                                 }
                                 if (typeof recData.credits === "number") {
-                                    setCredits(recData.credits);
+                                    publishAccount({ credits: recData.credits });
                                 }
                                 toast.success("Reconnected — improvements were saved.");
                                 return;
@@ -1075,8 +1024,8 @@ export function WorkspaceClient({
                             initialPrompt={initialPrompt}
                             onGenerate={handleGenerate}
                             onStop={handleStop}
-                            userId={userId}
                             workspaceId={workspaceId}
+                            instructions={workspace?.instructions}
                             appTitle={fileData?.title ?? workspace?.title ?? null}
                             onToggleView={toggleMobileView}
                             onToggleCollapse={() => setIsChatOpen(false)}
@@ -1086,7 +1035,7 @@ export function WorkspaceClient({
                             currentVersion={currentVersion}
                             selectedTarget={selectedTarget}
                             onClearTarget={() => setSelectedTarget(null)}
-                            isProUser={plan === "pro"}
+                            plan={plan}
                             workspaceFilePaths={workspaceFilePaths}
                         />
                     </div>
@@ -1137,7 +1086,7 @@ export function WorkspaceClient({
                         onFilePatch={handleFilePatch}
                         appTitle={fileData?.title ?? workspace?.title ?? null}
                         isImproving={isImproving}
-                        isProUser={plan === "pro"}
+                        plan={plan}
                         credits={credits}
                         onToggleView={toggleMobileView}
                         isChatOpen={isChatOpen}

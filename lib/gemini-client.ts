@@ -8,6 +8,7 @@ import {
     type Part,
 } from "@google/genai";
 import { applyPatch, normalizeFilePaths } from "@/lib/ai-json-parser";
+import { recordTokens, type UsageStage } from "@/lib/credits/token-recorder";
 import {
     allModelsDailyExhausted,
     earliestModelRecovery,
@@ -441,6 +442,7 @@ export async function streamGeminiWithFallback(
             const collectedSources = new Map<string, GroundingSource>();
             let completedValidationFailed = false;
             let lastUsage: GeminiUsageSummary | undefined;
+            let rawUsage: GenerateContentResponse["usageMetadata"];
             let lastThoughtDetailTime = 0;
             let accumulatedThoughtText = "";
             let lastThoughtHeading: string | null = null;
@@ -472,6 +474,7 @@ export async function streamGeminiWithFallback(
                         lastFinishReason = candidate0.finishReason;
                     }
                     if (chunk.usageMetadata) {
+                        rawUsage = chunk.usageMetadata;
                         lastUsage = {
                             promptTokenCount: chunk.usageMetadata.promptTokenCount,
                             thoughtsTokenCount: chunk.usageMetadata.thoughtsTokenCount,
@@ -607,6 +610,7 @@ export async function streamGeminiWithFallback(
                 await sleep(waitMs);
                 break; // Move to next model candidate
             } finally {
+                recordTokens("generate", model, rawUsage);
                 clearTimeout(totalTimer);
                 if (firstChunkTimer) clearTimeout(firstChunkTimer);
                 if (idleTimer) clearTimeout(idleTimer);
@@ -644,6 +648,7 @@ export async function streamGeminiWithFallback(
                     },
                 },
             });
+            recordTokens("generate", model, response.usageMetadata);
             const text = response.text || "";
             if (text.trim().length > 0) recordModelSuccess(model);
             if (text.trim().length > 0 && (!validateCompletedText || validateCompletedText(text))) {
@@ -678,6 +683,8 @@ export interface GenerateWithFallbackOptions {
     externalSignal?: AbortSignal;
     timeoutMs?: number;
     retryDelayMs?: number;
+    /** What the call is for, in the token records. */
+    usageStage?: UsageStage;
 }
 
 /**
@@ -695,6 +702,7 @@ export async function generateGeminiContentWithFallback(
         externalSignal,
         timeoutMs = 45000,
         retryDelayMs = 350,
+        usageStage = "repair",
     } = options;
 
     const candidates = orderModelsByAvailability([
@@ -726,6 +734,7 @@ export async function generateGeminiContentWithFallback(
                 },
             });
             recordModelSuccess(model);
+            recordTokens(usageStage, model, response.usageMetadata);
             const collectedSources = new Map<string, GroundingSource>();
             collectGroundingSources(response.candidates?.[0], collectedSources);
             const groundingSources = Array.from(collectedSources.values());
@@ -994,6 +1003,7 @@ export async function runGeminiImproveAgent(
                         idleTimer = setTimeout(() => turnController.abort(), idleTimeoutMs);
                     };
 
+                    let turnUsage: GenerateContentResponse["usageMetadata"];
                     const turnFunctionCalls: Array<{
                         id?: string;
                         name: string;
@@ -1014,6 +1024,7 @@ export async function runGeminiImproveAgent(
                         for await (const chunk of stream) {
                             resetIdleTimer();
                             if (chunk.usageMetadata) {
+                                turnUsage = chunk.usageMetadata;
                                 lastAgentUsage = {
                                     promptTokenCount: chunk.usageMetadata.promptTokenCount,
                                     thoughtsTokenCount: chunk.usageMetadata.thoughtsTokenCount,
@@ -1048,6 +1059,7 @@ export async function runGeminiImproveAgent(
                             lastAssistantText = turnAssistantText.trim();
                         }
                     } finally {
+                        recordTokens("agent", model, turnUsage);
                         clearTimeout(idleTimer);
                         clearTimeout(turnTimer);
                         externalSignal?.removeEventListener("abort", onExternalAbort);

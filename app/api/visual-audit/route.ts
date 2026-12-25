@@ -1,4 +1,5 @@
-import { auth } from "@clerk/nextjs/server";
+import { getViewer } from "@/lib/auth/viewer";
+import { claimDailyRun, withUsageTracking } from "@/lib/credits/usage";
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
@@ -23,11 +24,12 @@ const VisualAuditRequestSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-    const { userId: clerkId } = await auth();
-    if (!clerkId) {
+    const viewer = await getViewer();
+    if (!viewer) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    let giveBack: (() => Promise<void>) | undefined;
     try {
         const rawBody = await req.json();
         const parsed = VisualAuditRequestSchema.safeParse(rawBody);
@@ -43,7 +45,7 @@ export async function POST(req: NextRequest) {
         const ownedWorkspace = await db.workspace.findFirst({
             where: {
                 id: workspaceId,
-                user: { clerkId },
+                userId: viewer.userId,
             },
             select: {
                 id: true,
@@ -61,8 +63,7 @@ export async function POST(req: NextRequest) {
 
         const arcjetDenial = await checkArcjetProtection({
             req,
-            clerkId,
-            userId: ownedWorkspace.userId,
+            userId: viewer.userId,
             workspaceId,
             promptText: "Visual UI audit and responsive layout check",
             contextLabel: "visual-audit",
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest) {
             return arcjetDenial;
         }
 
-        const ownership = await verifySandboxOwnership(sandboxId, clerkId);
+        const ownership = await verifySandboxOwnership(sandboxId, viewer);
         if (ownership === "forbidden") {
             return NextResponse.json(
                 { error: "Forbidden: you do not own this sandbox" },
@@ -88,6 +89,10 @@ export async function POST(req: NextRequest) {
             );
         }
 
+        const claim = await claimDailyRun(viewer.userId, "audit");
+        if (!claim.ok) return claim.response;
+        giveBack = claim.giveBack;
+
         const sandbox = await connectE2bSandbox(sandboxId);
         await sandbox.setTimeout(E2B_SANDBOX_TIMEOUT_MS).catch(() => {});
 
@@ -98,12 +103,14 @@ export async function POST(req: NextRequest) {
             | undefined;
         const filePaths = fileDataObj?.files ? Object.keys(fileDataObj.files) : [];
 
-        const critique = await runGeminiVisualAudit({
-            client: ai.models,
-            screenshot,
-            filePaths,
-            externalSignal: req.signal,
-        });
+        const critique = await withUsageTracking({ userId: viewer.userId, workspaceId }, () =>
+            runGeminiVisualAudit({
+                client: ai.models,
+                screenshot,
+                filePaths,
+                externalSignal: req.signal,
+            })
+        );
 
         return NextResponse.json({
             success: true,
@@ -114,6 +121,7 @@ export async function POST(req: NextRequest) {
             metrics: screenshot.metrics,
         });
     } catch (error: unknown) {
+        await giveBack?.();
         console.error("[Visual Audit API Error]:", error);
         const errObj = error as {
             result?: { stderr?: string; stdout?: string };

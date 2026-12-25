@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { getIdentity } from "@/lib/auth/viewer";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { sendInngestEvent } from "@/lib/inngest/client";
@@ -18,8 +18,8 @@ const TelemetrySchema = z.object({
 
 /** Accepts browser timing marks and forwards them to Inngest. Always cheap; never blocks UX. */
 export async function POST(req: NextRequest) {
-    const { userId } = await auth();
-    if (!userId) {
+    const identity = await getIdentity();
+    if (!identity) {
         return new Response(null, { status: 401 });
     }
 
@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
     await sendInngestEvent({
         name: "zephyre/client.timing",
         data: {
-            userId,
+            userId: identity.userId,
             workspaceId: parsed.data.workspaceId ?? null,
             requestId: parsed.data.requestId ?? null,
             marks: parsed.data.marks,

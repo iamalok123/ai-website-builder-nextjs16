@@ -5,6 +5,7 @@ import { ArrowUpIcon, ChevronDownIcon, CompassIcon, CrosshairIcon, FileCodeIcon,
 import { AttachmentPlusMenu } from "@/components/AttachmentPlusMenu";
 import { attachmentSrc, isImageAttachment } from "@/components/chat/chat-message";
 import { SourceLink } from "@/components/chat/run-activity";
+import { PlanBadge } from "@/components/PlanBadge";
 import { TooltipButton } from "@/components/TooltipButton";
 import {
     Attachment,
@@ -35,6 +36,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Trace, TraceDescription, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import type { ResearchDepth, ResearchProgress, ResearchSource } from "@/hooks/useDeepResearch";
 import { formatFileSize } from "@/lib/file-attachments";
+import { FEATURES } from "@/lib/plans/entitlements";
+import { openPricing } from "@/lib/pricing-dialog";
 import type { AttachedFile } from "@/types/workspace";
 
 interface ChatComposerProps {
@@ -55,6 +58,7 @@ interface ChatComposerProps {
     webSearch: boolean;
     onWebSearchChange: (on: boolean) => void;
     canResearch: boolean;
+    canUploadImages: boolean;
     research: {
         isResearching: boolean;
         progress: ResearchProgress | null;
@@ -83,6 +87,7 @@ export function ChatComposer({
     webSearch,
     onWebSearchChange,
     canResearch,
+    canUploadImages,
     research,
     depth,
     onDepthChange,
@@ -101,7 +106,7 @@ export function ChatComposer({
     };
 
     const placeholder = noCredits
-        ? "Upgrade to keep building"
+        ? "Add credits to keep building"
         : isResearching
           ? "Researching your topic"
           : isBusy
@@ -224,6 +229,7 @@ export function ChatComposer({
                         onSelectFiles={onSelectFiles}
                         disabled={locked || isUploading}
                         isUploading={isUploading}
+                        canUploadImages={canUploadImages}
                         direction="up"
                     />
                     <Tooltip>
@@ -274,7 +280,18 @@ export function ChatComposer({
                                 </DropdownMenuContent>
                             </DropdownMenu>
                         </ButtonGroup>
-                    ) : null}
+                    ) : (
+                        <TooltipButton
+                            label="Deep research, part of Pro"
+                            side="top"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => openPricing("deep_research")}
+                        >
+                            <CompassIcon data-icon="inline-start" />
+                            <PlanBadge plan={FEATURES.deep_research.requires} className="@max-[19rem]/composer:hidden" />
+                        </TooltipButton>
+                    )}
 
                     {isBusy ? (
                         <TooltipButton

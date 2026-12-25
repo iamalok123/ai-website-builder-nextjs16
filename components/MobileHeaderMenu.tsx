@@ -2,54 +2,22 @@
 
 import React, { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
-import { Menu, X, Zap } from 'lucide-react'
-import { Show, SignInButton, SignUpButton, UserButton, useUser } from '@clerk/nextjs'
-import { Button } from './ui/button'
-import { PricingModal } from './PricingModal'
-import { PLANS } from '@/lib/constants'
+import { Menu, X } from 'lucide-react'
 import { NAV_LINKS } from '@/lib/data'
-import { Plan } from '@/types/plans'
-import { getUserCreditInfo, type UserCreditInfo } from '@/actions/user'
-import { SUBSCRIPTION_UPDATED_EVENT } from '@/lib/subscription-sync'
+import { useSession, type AuthMode } from './auth/session-context'
+import { UserMenu } from './auth/UserMenu'
+import { Button } from './ui/button'
+import { UserCreditBadge } from './UserCreditBadge'
 
-interface MobileHeaderMenuProps {
-    user?: {
-        name?: string | null
-        email?: string | null
-        credits: number
-        plan: string
-    } | null
-}
-
-export const MobileHeaderMenu = ({ user: initialUser }: MobileHeaderMenuProps) => {
+export const MobileHeaderMenu = () => {
     const [isOpen, setIsOpen] = useState(false)
     const triggerRef = useRef<HTMLButtonElement>(null)
-    const { user: clerkUser, isSignedIn } = useUser()
-    const [syncedUser, setSyncedUser] = useState<UserCreditInfo | null>(null)
+    const { status, name, email, openSignIn } = useSession()
 
-    const user = syncedUser ?? initialUser ?? null;
-
-    useEffect(() => {
-        if (!isOpen || !isSignedIn || user) return;
-        getUserCreditInfo()
-            .then((data) => {
-                if (data) setSyncedUser(data);
-            })
-            .catch(() => {});
-    }, [isOpen, isSignedIn, user]);
-
-    useEffect(() => {
-        const handleSubscriptionUpdated = (event: Event) => {
-            const detail = (event as CustomEvent<UserCreditInfo | undefined>).detail;
-            if (detail) {
-                setSyncedUser((prev) => ({ ...(prev ?? {}), ...detail }));
-            }
-        };
-        window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
-        return () => {
-            window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, handleSubscriptionUpdated);
-        };
-    }, []);
+    const signIn = (mode: AuthMode) => {
+        setIsOpen(false);
+        openSignIn({ mode });
+    };
 
     useEffect(() => {
         if (!isOpen) return;
@@ -68,9 +36,6 @@ export const MobileHeaderMenu = ({ user: initialUser }: MobileHeaderMenuProps) =
             desktop.removeEventListener('change', onResize);
         };
     }, [isOpen]);
-
-    const displayName = user?.name || clerkUser?.fullName || clerkUser?.firstName || 'My Account'
-    const displayEmail = user?.email || clerkUser?.primaryEmailAddress?.emailAddress || ''
 
     return (
         <div className="flex items-center lg:hidden">
@@ -113,54 +78,46 @@ export const MobileHeaderMenu = ({ user: initialUser }: MobileHeaderMenuProps) =
                         </ul>
 
                         <div className="mt-6 flex flex-col gap-3">
-                            <Show when="signed-in">
-                                <div className="flex items-center justify-between gap-3">
-                                    <div className="flex min-w-0 items-center gap-2.5">
-                                        <UserButton />
-                                        <div className="flex min-w-0 flex-col">
-                                            <span className="truncate text-sm font-medium">{displayName}</span>
-                                            {displayEmail && (
-                                                <span className="truncate text-xs text-z-muted">
-                                                    {displayEmail}
-                                                </span>
-                                            )}
+                            {status === 'signed-in' ? (
+                                <>
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                        <div className="flex min-w-0 items-center gap-2.5">
+                                            <UserMenu />
+                                            <div className="flex min-w-0 flex-col">
+                                                <span className="truncate text-sm font-medium">{name || 'My account'}</span>
+                                                <span className="truncate text-xs text-z-muted">{email}</span>
+                                            </div>
                                         </div>
+                                        <UserCreditBadge />
                                     </div>
 
-                                    {user && (
-                                        <PricingModal>
-                                            <span className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-z-sunken px-3 text-sm tabular-nums">
-                                                <Zap className="size-3.5 text-z-accent-text" />
-                                                {user.credits} / {PLANS[user?.plan as Plan]?.credits || 10} credits
-                                            </span>
-                                        </PricingModal>
-                                    )}
-                                </div>
+                                    <Link
+                                        href="/projects"
+                                        onClick={() => setIsOpen(false)}
+                                        className="flex h-12 items-center justify-center rounded-lg bg-z-ink text-base font-medium text-z-canvas"
+                                    >
+                                        Projects
+                                    </Link>
+                                </>
+                            ) : null}
 
-                                <Link
-                                    href="/projects"
-                                    onClick={() => setIsOpen(false)}
-                                    className="flex h-12 items-center justify-center rounded-lg bg-z-ink text-base font-medium text-z-canvas"
-                                >
-                                    Projects
-                                </Link>
-                            </Show>
-
-                            <Show when="signed-out">
-                                <SignUpButton mode="modal">
-                                    <Button className="h-12 w-full rounded-lg bg-z-ink text-base text-z-canvas hover:bg-z-ink/85">
+                            {status === 'signed-out' ? (
+                                <>
+                                    <Button
+                                        onClick={() => signIn('sign-up')}
+                                        className="h-12 w-full rounded-lg bg-z-ink text-base text-z-canvas hover:bg-z-ink/85"
+                                    >
                                         Start free
                                     </Button>
-                                </SignUpButton>
-                                <SignInButton mode="modal">
                                     <Button
                                         variant="ghost"
+                                        onClick={() => signIn('sign-in')}
                                         className="h-12 w-full rounded-lg border border-z-line text-base text-z-ink hover:bg-z-sunken hover:text-z-ink"
                                     >
                                         Log in
                                     </Button>
-                                </SignInButton>
-                            </Show>
+                                </>
+                            ) : null}
                         </div>
                     </div>
                 </>

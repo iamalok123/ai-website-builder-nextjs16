@@ -22,9 +22,12 @@ import {
 } from "@/components/ui/message-scroller";
 import { useDeepResearch, type ResearchDepth } from "@/hooks/useDeepResearch";
 import { isFixRequestMessage } from "@/lib/diagnostic-message";
-import { MAX_ATTACHMENTS_PER_REQUEST, processFileAttachment, validateAttachment } from "@/lib/file-attachments";
+import { isImageOrPdf, MAX_ATTACHMENTS_PER_REQUEST, processFileAttachment, validateAttachment } from "@/lib/file-attachments";
 import { suggestNextPrompts } from "@/lib/run-activity";
-import { getSupabaseClient } from "@/lib/supabase-client";
+import { ACTION_COST, LOW_CREDIT_THRESHOLD, type Plan } from "@/lib/plans/catalog";
+import { hasFeature } from "@/lib/plans/entitlements";
+import { openPricing } from "@/lib/pricing-dialog";
+import { refuseForCredits } from "@/lib/run-refusal";
 import type {
     AgentPlanData,
     AgentProcessData,
@@ -52,8 +55,8 @@ interface ChatPanelProps {
         options?: { useWebSearch?: boolean }
     ) => Promise<void>;
     onStop: () => void;
-    userId: string;
     workspaceId: string | null;
+    instructions?: string | null;
     appTitle: string | null;
     onToggleView: () => void;
     onToggleCollapse?: () => void;
@@ -61,12 +64,14 @@ interface ChatPanelProps {
     onOpenCode: () => void;
     selectedTarget?: string | null;
     onClearTarget?: () => void;
-    isProUser?: boolean;
+    plan: Plan;
     workspaceFilePaths?: string[];
     files?: FileData["files"];
     /** Newest saved version number, when there is one. */
     currentVersion?: number;
 }
+
+const LOW_CREDIT_KEY = "zephyre_low_credit_reminder";
 
 interface PendingProject {
     prompt?: string;
@@ -95,8 +100,8 @@ export function ChatPanel({
     initialPrompt,
     onGenerate,
     onStop,
-    userId,
     workspaceId,
+    instructions,
     appTitle,
     onToggleView,
     onToggleCollapse,
@@ -104,7 +109,7 @@ export function ChatPanel({
     onOpenCode,
     selectedTarget,
     onClearTarget,
-    isProUser = false,
+    plan,
     workspaceFilePaths,
     files,
     currentVersion,
@@ -114,16 +119,19 @@ export function ChatPanel({
     const [isUploading, setIsUploading] = useState(false);
     const [webSearch, setWebSearch] = useState(false);
     const [depth, setDepth] = useState<ResearchDepth>("standard");
-    const research = useDeepResearch({ userId, workspaceId, appTitle, workspaceFilePaths, onBrief: setInput });
+    const research = useDeepResearch({ workspaceId, appTitle, workspaceFilePaths, onBrief: setInput });
 
     const hasAutoSubmittedRef = useRef(false);
     const hasShownNoCreditsToastRef = useRef(false);
-    const noCredits = credits <= 0;
     const isBusy = isGenerating || isImproving;
     const lastIndex = messages.length - 1;
     // While improving, the last message is a placeholder that fills with the reply.
     const isStreamingReply = isImproving && messages[lastIndex]?.role === "assistant";
     const fileCount = Object.keys(files ?? {}).length;
+    // The server sets the real price. This only avoids sending something that will be refused.
+    const nextCost = fileCount > 0 ? ACTION_COST.change : ACTION_COST.new_site;
+    const noCredits = credits < nextCost;
+    const canUploadImages = hasFeature(plan, "image_uploads");
     const suggestions = useMemo(() => (isBusy ? [] : suggestNextPrompts(files)), [files, isBusy]);
 
     const liveProcess: AgentProcessData = {
@@ -141,7 +149,7 @@ export function ChatPanel({
         if (noCredits) {
             if ((pending?.prompt || initialPrompt) && !hasShownNoCreditsToastRef.current) {
                 hasShownNoCreditsToastRef.current = true;
-                toast.error("You're out of credits. Upgrade your plan to generate this app.");
+                refuseForCredits(nextCost, credits);
             }
             return;
         }
@@ -162,11 +170,23 @@ export function ChatPanel({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [noCredits]);
 
+    // One quiet reminder per visit, while there is still enough to finish something.
+    useEffect(() => {
+        if (noCredits || isBusy || credits >= LOW_CREDIT_THRESHOLD) return;
+        try {
+            if (sessionStorage.getItem(LOW_CREDIT_KEY)) return;
+            sessionStorage.setItem(LOW_CREDIT_KEY, "1");
+        } catch {
+            return;
+        }
+        toast.info(`${credits} credits left`, { action: { label: "Add credits", onClick: () => openPricing("credits") } });
+    }, [credits, isBusy, noCredits]);
+
     const handleSubmit = async () => {
         const trimmed = input.trim();
         if (!trimmed || isBusy || research.isResearching || isUploading) return;
         if (noCredits) {
-            toast.error("You're out of credits. Upgrade your plan to keep building.");
+            refuseForCredits(nextCost, credits);
             return;
         }
         const attachments = [...pendingFiles];
@@ -181,19 +201,22 @@ export function ChatPanel({
     const handleToggleResearch = () => {
         if (research.isResearching) {
             research.cancel();
-        } else if (input.trim() && !isBusy && isProUser) {
+        } else if (input.trim() && !isBusy && hasFeature(plan, "deep_research")) {
             void research.run(input, depth, pendingFiles);
         }
     };
 
     const handleFilesSelected = async (selected: File[]) => {
         if (selected.length === 0) return;
+        if (!canUploadImages && selected.some(isImageOrPdf)) {
+            openPricing("image_uploads");
+            return;
+        }
         if (pendingFiles.length + selected.length > MAX_ATTACHMENTS_PER_REQUEST) {
             toast.error(`You can attach up to ${MAX_ATTACHMENTS_PER_REQUEST} files per prompt.`);
             return;
         }
         setIsUploading(true);
-        const supabase = getSupabaseClient();
         for (const file of selected) {
             const check = validateAttachment(file);
             if (!check.valid) {
@@ -201,11 +224,7 @@ export function ChatPanel({
                 continue;
             }
             try {
-                const processed = await processFileAttachment(file, {
-                    supabaseClient: supabase,
-                    userId,
-                    workspaceId: workspaceId ?? undefined,
-                });
+                const processed = await processFileAttachment(file, { upload: true, workspaceId });
                 setPendingFiles((previous) => [...previous, processed]);
             } catch (error) {
                 toast.error(error instanceof Error ? error.message : "Failed to attach file");
@@ -227,7 +246,15 @@ export function ChatPanel({
 
     return (
         <section aria-label="Chat" className="@container/chat flex h-full w-full shrink-0 flex-col bg-background">
-            <ChatHeader title={appTitle} credits={credits} onShowPreview={onToggleView} onCollapse={onToggleCollapse} />
+            <ChatHeader
+                key={workspaceId ?? "new"}
+                title={appTitle}
+                credits={credits}
+                plan={plan}
+                isShort={noCredits}
+                workspaceId={workspaceId}
+                instructions={instructions ?? ""}
+                onShowPreview={onToggleView} onCollapse={onToggleCollapse} />
 
             <MessageScrollerProvider autoScroll defaultScrollPosition="end">
                 <MessageScroller className="flex-1">
@@ -291,11 +318,15 @@ export function ChatPanel({
                 {noCredits ? (
                     <Alert variant="destructive">
                         <CircleAlertIcon />
-                        <AlertTitle>You have used all your credits</AlertTitle>
+                        <AlertTitle>
+                            {credits > 0
+                                ? `This needs ${nextCost} credits and you have ${credits}`
+                                : "You have used all your credits"}
+                        </AlertTitle>
                         <AlertDescription className="flex flex-col items-start gap-2">
-                            Your project stays here. Upgrade to keep changing it.
+                            Your project stays here. Add credits or upgrade to keep building.
                             <PricingModal reason="credits">
-                                <span className={buttonVariants({ size: "sm" })}>See plans</span>
+                                <span className={buttonVariants({ size: "sm" })}>Add credits</span>
                             </PricingModal>
                         </AlertDescription>
                     </Alert>
@@ -329,7 +360,8 @@ export function ChatPanel({
                     onClearTarget={onClearTarget}
                     webSearch={webSearch}
                     onWebSearchChange={setWebSearch}
-                    canResearch={isProUser}
+                    canResearch={hasFeature(plan, "deep_research")}
+                    canUploadImages={canUploadImages}
                     research={research}
                     depth={depth}
                     onDepthChange={setDepth}

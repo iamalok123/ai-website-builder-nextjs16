@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { explainRefusal } from "@/lib/run-refusal";
 import type { AttachedFile } from "@/types/workspace";
 
 export type ResearchDepth = "standard" | "max";
@@ -21,7 +22,6 @@ export interface ResearchSource {
 const BRIEF_MARK = "\n\n=== Research Brief ===";
 
 interface UseDeepResearchOptions {
-    userId: string;
     workspaceId: string | null;
     appTitle: string | null;
     workspaceFilePaths?: string[];
@@ -30,7 +30,7 @@ interface UseDeepResearchOptions {
 }
 
 /** Runs one research request at a time and cancels it when the panel goes away. */
-export function useDeepResearch({ userId, workspaceId, appTitle, workspaceFilePaths, onBrief }: UseDeepResearchOptions) {
+export function useDeepResearch({ workspaceId, appTitle, workspaceFilePaths, onBrief }: UseDeepResearchOptions) {
     const [progress, setProgress] = useState<ResearchProgress | null>(null);
     const [sources, setSources] = useState<ResearchSource[]>([]);
     const controllerRef = useRef<AbortController | null>(null);
@@ -60,7 +60,6 @@ export function useDeepResearch({ userId, workspaceId, appTitle, workspaceFilePa
                 headers: { "Content-Type": "application/json" },
                 signal: controller.signal,
                 body: JSON.stringify({
-                    userId,
                     workspaceId: workspaceId ?? undefined,
                     topic: cleanTopic,
                     depth,
@@ -71,8 +70,7 @@ export function useDeepResearch({ userId, workspaceId, appTitle, workspaceFilePa
                 }),
             });
             if (!response.ok) {
-                const failure = await response.json().catch(() => null);
-                if (!controller.signal.aborted) toast.error(failure?.message || "Research request failed");
+                if (!controller.signal.aborted) await explainRefusal(response, "Research request failed");
                 return;
             }
             const result = (await response.json()) as {

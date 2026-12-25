@@ -41,7 +41,6 @@ export const LooseFileDataSchema = z
 export const GenAiCodeRequestSchema = z
     .object({
         workspaceId: z.string().max(128).nullable().optional(),
-        userId: z.string().trim().min(1, "Invalid user ID").max(128),
         requestId: z.string().trim().max(128).optional(),
         message: ChatMessageSchema.optional(),
         messages: z.array(ChatMessageSchema).max(80).optional(),
@@ -61,7 +60,6 @@ export const GenAiCodeRequestSchema = z
     });
 
 export const ImproveRequestSchema = z.object({
-    userId: z.string().trim().min(1, "Missing required request fields").max(128),
     workspaceId: z.string().trim().min(1, "Missing required request fields").max(128),
     userRequest: z.string().trim().min(1, "Missing required request fields").max(MAX_IMPROVE_PROMPT_CHARS),
     displayContent: z.string().trim().max(1000).optional(),
@@ -77,7 +75,6 @@ export const ResearchWorkspaceContextSchema = z.object({
 });
 
 export const ResearchRequestSchema = z.object({
-    userId: z.string().trim().min(1, "Missing user ID").max(128),
     topic: z.string().trim().min(3, "Please enter a clearer research topic").max(MAX_RESEARCH_TOPIC_CHARS),
     workspaceId: z.string().trim().max(128).nullable().optional(),
     depth: z.enum(["standard", "max"]).optional().default("standard"),

@@ -1,6 +1,6 @@
 "use client";
 
-import { PLANS } from "@/lib/constants";
+import { PLANS } from "@/lib/plans/catalog";
 import { STARTERS } from "@/lib/data";
 import { sendToHeroPrompt } from "@/lib/landing-prompt";
 import { PromptComposer } from "./PromptComposer";
@@ -48,7 +48,7 @@ export function HeroSection() {
 
             <p className="mt-6 px-5 text-center text-[15px] text-z-muted">
                 <span className="rounded bg-z-canvas px-2 py-0.5">
-                    {PLANS.free.credits} free generations. No credit card required.
+                    {PLANS.free.credits} free credits every month. No credit card required.
                 </span>
             </p>
         </section>

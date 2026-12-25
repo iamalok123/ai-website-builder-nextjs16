@@ -38,6 +38,8 @@ import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { PLANS, type Plan } from "@/lib/plans/catalog";
+import { PLAN_LIMITS } from "@/lib/plans/entitlements";
 import type { CodePanelTab, WorkspaceSnapshotSummary } from "@/types/workspace";
 
 const VIEWPORTS: Array<{ value: Viewport; label: string; icon: typeof MonitorIcon }> = [
@@ -79,6 +81,7 @@ interface CodeToolbarProps {
     onPolish: () => void;
     onRestart: () => void;
     isBusy: boolean;
+    plan: Plan;
     snapshots: WorkspaceSnapshotSummary[];
     onRevert?: (id: string) => void;
     isReverting: boolean;
@@ -105,6 +108,7 @@ export function CodeToolbar({
     onPolish,
     onRestart,
     isBusy,
+    plan,
     snapshots,
     onRevert,
     isReverting,
@@ -227,7 +231,12 @@ export function CodeToolbar({
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-80 max-w-[calc(100vw-1rem)]">
                             <DropdownMenuGroup>
-                                <DropdownMenuLabel>Restore a saved version</DropdownMenuLabel>
+                                <DropdownMenuLabel>
+                                    Restore a saved version
+                                    <span className="block font-normal text-muted-foreground">
+                                        {PLANS[plan].label} keeps your last {PLAN_LIMITS[plan].versions}
+                                    </span>
+                                </DropdownMenuLabel>
                                 <DropdownMenuSeparator />
                                 {snapshots.map((snapshot) => (
                                     <DropdownMenuItem

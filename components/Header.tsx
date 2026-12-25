@@ -1,12 +1,13 @@
 'use client'
 
-import { Show, SignInButton, SignUpButton, UserButton } from '@clerk/nextjs'
 import Image from 'next/image'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import React, { useEffect, useState } from 'react'
 import { NAV_LINKS } from '@/lib/data'
 import { cn } from '@/lib/utils'
+import { useSession } from './auth/session-context'
+import { UserMenu } from './auth/UserMenu'
 import { Button } from './ui/button'
 import { NavigationMenu, NavigationMenuItem, NavigationMenuLink, NavigationMenuList } from './ui/navigation-menu'
 import { UserCreditBadge } from './UserCreditBadge'
@@ -48,6 +49,7 @@ function useScrollState(isLanding: boolean) {
 
 const Header = () => {
     const pathname = usePathname()
+    const { status, openSignIn } = useSession()
     const { scrolled, activeId } = useScrollState(pathname === '/')
 
     if (pathname?.startsWith('/workspace')) {
@@ -95,34 +97,38 @@ const Header = () => {
                 <div className="flex items-center gap-2">
                     <ThemeToggle />
                     <div className="hidden items-center gap-2 lg:flex" suppressHydrationWarning>
-                        <Show when="signed-in">
-                            <Button
-                                variant="ghost"
-                                nativeButton={false}
-                                render={<Link href="/projects" />}
-                                className="px-3 text-[15px] font-normal"
-                            >
-                                Projects
-                            </Button>
-                            <UserCreditBadge />
-                            <UserButton />
-                        </Show>
-
-                        <Show when="signed-out">
-                            <SignInButton mode="modal">
+                        {status === 'signed-in' ? (
+                            <>
                                 <Button
                                     variant="ghost"
+                                    nativeButton={false}
+                                    render={<Link href="/projects" />}
+                                    className="px-3 text-[15px] font-normal"
+                                >
+                                    Projects
+                                </Button>
+                                <UserCreditBadge />
+                                <UserMenu />
+                            </>
+                        ) : null}
+
+                        {status === 'signed-out' ? (
+                            <>
+                                <Button
+                                    variant="ghost"
+                                    onClick={() => openSignIn()}
                                     className="h-10 rounded-lg px-4 text-[15px] font-normal text-z-ink hover:bg-z-sunken hover:text-z-ink dark:hover:bg-z-sunken"
                                 >
                                     Log in
                                 </Button>
-                            </SignInButton>
-                            <SignUpButton mode="modal">
-                                <Button className="h-10 rounded-lg bg-z-ink px-4 text-[15px] text-z-canvas hover:bg-z-ink/85">
+                                <Button
+                                    onClick={() => openSignIn({ mode: 'sign-up' })}
+                                    className="h-10 rounded-lg bg-z-ink px-4 text-[15px] text-z-canvas hover:bg-z-ink/85"
+                                >
                                     Start free
                                 </Button>
-                            </SignUpButton>
-                        </Show>
+                            </>
+                        ) : null}
                     </div>
                     <MobileHeaderMenu />
                 </div>

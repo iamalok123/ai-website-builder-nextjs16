@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { CameraIcon, DatabaseIcon, FileCodeIcon, FileTextIcon, ImageIcon, PaperclipIcon, PlusIcon } from "lucide-react";
 import { toast } from "sonner";
+import { PlanBadge } from "@/components/PlanBadge";
 import { Button } from "@/components/ui/button";
 import {
     DropdownMenu,
@@ -15,21 +16,26 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
+import { FEATURES } from "@/lib/plans/entitlements";
+import { openPricing } from "@/lib/pricing-dialog";
 import { cn } from "@/lib/utils";
 
 interface AttachmentPlusMenuProps {
     onSelectFiles: (files: File[]) => Promise<void> | void;
     disabled?: boolean;
     isUploading?: boolean;
+    /** False on plans without image and PDF uploads. Text, code and data files always work. */
+    canUploadImages: boolean;
     direction?: "up" | "down";
     className?: string;
 }
 
-const ALL_FILES = "image/*,.pdf,.txt,.md,.json,.csv,.js,.jsx,.ts,.tsx,.html,.css";
+const TEXT_FILES = ".txt,.md,.json,.csv,.js,.jsx,.ts,.tsx,.html,.css";
+const ALL_FILES = `image/*,.pdf,${TEXT_FILES}`;
 
-const FILE_KINDS = [
-    { label: "Photos and mockups", types: "PNG, JPG, SVG", accept: "image/*", icon: ImageIcon },
-    { label: "Documents", types: "PDF, TXT, MD", accept: ".pdf,.txt,.md,.markdown", icon: FileTextIcon },
+const FILE_KINDS: Array<{ label: string; types: string; accept: string; icon: typeof ImageIcon; locked?: boolean }> = [
+    { label: "Photos, mockups and PDFs", types: "PNG, JPG, PDF", accept: "image/*,.pdf", icon: ImageIcon, locked: true },
+    { label: "Documents", types: "TXT, MD", accept: ".txt,.md,.markdown", icon: FileTextIcon },
     { label: "Code", types: "TSX, JSX, CSS", accept: ".tsx,.jsx,.ts,.js,.html,.css,.py,.sql", icon: FileCodeIcon },
     { label: "Data", types: "JSON, CSV", accept: ".json,.csv,.sql", icon: DatabaseIcon },
 ];
@@ -38,11 +44,15 @@ export function AttachmentPlusMenu({
     onSelectFiles,
     disabled = false,
     isUploading = false,
+    canUploadImages,
     direction = "up",
     className,
 }: AttachmentPlusMenuProps) {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const isDisabled = disabled || isUploading;
+    const anyFile = canUploadImages ? ALL_FILES : TEXT_FILES;
+    const lockBadge = canUploadImages ? null : <PlanBadge plan={FEATURES.image_uploads.requires} className="ml-auto" />;
+    const askToUpgrade = () => openPricing("image_uploads");
 
     const openPicker = useCallback((accept: string) => {
         const input = fileInputRef.current;
@@ -56,12 +66,12 @@ export function AttachmentPlusMenu({
         const handleKeyDown = (event: KeyboardEvent) => {
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "u") {
                 event.preventDefault();
-                if (!isDisabled) openPicker(ALL_FILES);
+                if (!isDisabled) openPicker(anyFile);
             }
         };
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [isDisabled, openPicker]);
+    }, [anyFile, isDisabled, openPicker]);
 
     const handleTakeScreenshot = useCallback(async () => {
         try {
@@ -112,7 +122,7 @@ export function AttachmentPlusMenu({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept={ALL_FILES}
+                accept={anyFile}
                 className="hidden"
                 onChange={(event) => {
                     const files = Array.from(event.target.files ?? []);
@@ -129,24 +139,32 @@ export function AttachmentPlusMenu({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" side={direction === "up" ? "top" : "bottom"} className="w-72 max-w-[calc(100vw-1.5rem)]">
                     <DropdownMenuGroup>
-                        <DropdownMenuItem onClick={() => openPicker(ALL_FILES)}>
+                        <DropdownMenuItem onClick={() => openPicker(anyFile)}>
                             <PaperclipIcon />
                             Upload files
                             <DropdownMenuShortcut>Ctrl U</DropdownMenuShortcut>
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={handleTakeScreenshot}>
+                        <DropdownMenuItem onClick={canUploadImages ? handleTakeScreenshot : askToUpgrade}>
                             <CameraIcon />
                             Take a screenshot
+                            {lockBadge}
                         </DropdownMenuItem>
                     </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                     <DropdownMenuGroup>
                         <DropdownMenuLabel>Up to 10 MB each</DropdownMenuLabel>
-                        {FILE_KINDS.map(({ label, types, accept, icon: Icon }) => (
-                            <DropdownMenuItem key={label} onClick={() => openPicker(accept)}>
+                        {FILE_KINDS.map(({ label, types, accept, icon: Icon, locked }) => (
+                            <DropdownMenuItem
+                                key={label}
+                                onClick={() => (locked && !canUploadImages ? askToUpgrade() : openPicker(accept))}
+                            >
                                 <Icon />
                                 {label}
-                                <span className="ml-auto text-xs text-muted-foreground">{types}</span>
+                                {locked && lockBadge ? (
+                                    lockBadge
+                                ) : (
+                                    <span className="ml-auto text-xs text-muted-foreground">{types}</span>
+                                )}
                             </DropdownMenuItem>
                         ))}
                     </DropdownMenuGroup>

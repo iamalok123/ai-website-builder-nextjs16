@@ -2,22 +2,26 @@
 
 import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useAuth, useClerk } from "@clerk/nextjs";
+import { useSession } from "@/components/auth/session-context";
 import { getLandingPrompt, persistPendingProject, workspaceTarget } from "@/lib/landing-prompt";
+
+const MAX_LINK_LENGTH = 1_900;
 
 /** Starts a build from the shared landing prompt, going through sign-in first when needed. */
 export function useStartProject() {
-    const { isSignedIn, isLoaded } = useAuth();
-    const { openSignIn } = useClerk();
+    const { status, openSignIn } = useSession();
+    const isLoaded = status !== "loading";
     const router = useRouter();
-    // A click made before Clerk has loaded is remembered and carried out once it has.
+    // A click made before the session has loaded is remembered and carried out once it has.
     const [queued, setQueued] = useState(false);
 
     const go = () => {
         const { prompt, webSearch } = getLandingPrompt();
-        const target = workspaceTarget(prompt.trim(), webSearch);
-        if (isSignedIn) router.push(target);
-        else openSignIn({ forceRedirectUrl: target, signUpForceRedirectUrl: target });
+        const link = workspaceTarget(prompt.trim(), webSearch);
+        // A long prompt does not fit in an address. The workspace reads the saved copy instead.
+        const target = link.length > MAX_LINK_LENGTH ? "/workspace" : link;
+        if (status === "signed-in") router.push(target);
+        else openSignIn({ returnTo: target });
     };
 
     const runQueued = useEffectEvent(() => {

@@ -1,6 +1,8 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/prisma";
-import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
+import { captureReservation } from "@/lib/credits/reservations";
+import type { Plan } from "@/lib/plans/catalog";
+import { PLAN_LIMITS } from "@/lib/plans/entitlements";
 import type { AgentProcessData, FileData, Message, WorkspaceSnapshotSummary } from "@/types/workspace";
 import { BUILTIN_SAFE_PACKAGES, validateDependencies } from "@/lib/npm-validator";
 import { collectBareImports, runAutofixers, type AutofixChange } from "@/lib/autofix";
@@ -377,6 +379,9 @@ export interface CommitWorkspaceTurnOptions {
     title: string;
     source: "generate" | "improve";
     requestId?: string | null;
+    /** The credits taken for this run. They are spent in the same transaction as the save. */
+    reservationId: string;
+    plan: Plan;
     fallbackCredits: number;
 }
 
@@ -402,6 +407,8 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
         title,
         source,
         requestId,
+        reservationId,
+        plan,
         fallbackCredits,
     } = options;
 
@@ -416,49 +423,51 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
     ]);
     const messageMeta = extractWorkspaceMessageMeta(updatedMessages);
 
-    const savedWorkspace = workspaceId
-        ? await db.workspace.update({
-              where: { id_userId: { id: workspaceId, userId } },
-              data: {
-                  messages: updatedMessages as never,
-                  firstPrompt: messageMeta.firstPrompt,
-                  messageCount: messageMeta.messageCount,
-                  version: { increment: 1 },
-                  activeRequestId: requestId ?? null,
-                  fileData: newFileData as never,
-              },
-              select: { id: true, version: true, title: true },
-          })
-        : await db.workspace.create({
-              data: {
-                  userId,
-                  title: title || finalUserMessage?.content?.slice(0, 80) || "Zephyre App",
-                  messages: updatedMessages as never,
-                  firstPrompt: messageMeta.firstPrompt,
-                  messageCount: messageMeta.messageCount,
-                  activeRequestId: requestId ?? null,
-                  fileData: newFileData as never,
-              },
-              select: { id: true, version: true, title: true },
-          });
+    const sharedData = {
+        messages: updatedMessages as never,
+        firstPrompt: messageMeta.firstPrompt,
+        messageCount: messageMeta.messageCount,
+        activeRequestId: requestId ?? null,
+        fileData: newFileData as never,
+    };
+    const workspaceSelect = { id: true, version: true, title: true } as const;
+
+    // The project, its chat and the credits are saved together or not at all.
+    const save = () =>
+        db.$transaction(
+            async (tx) => {
+                await captureReservation(tx, reservationId);
+                const saved = workspaceId
+                    ? await tx.workspace.update({
+                          where: { id_userId: { id: workspaceId, userId } },
+                          data: { ...sharedData, version: { increment: 1 } },
+                          select: workspaceSelect,
+                      })
+                    : await tx.workspace.create({
+                          data: {
+                              ...sharedData,
+                              userId,
+                              title: title || finalUserMessage?.content?.slice(0, 80) || "Zephyre App",
+                          },
+                          select: workspaceSelect,
+                      });
+                await syncWorkspaceMessages(saved.id, updatedMessages, workspaceId ? priorMessageCount : 0, tx);
+                return saved;
+            },
+            { maxWait: 10_000, timeout: 20_000 }
+        );
+    const savedWorkspace = await save().catch(async (err: unknown) => {
+        // The build itself took minutes. One short network problem should not throw it away.
+        console.warn("[commitWorkspaceTurn] Save failed, trying once more:", err);
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        return save();
+    });
 
     const finalWorkspaceId = savedWorkspace.id;
     const savedVersion =
         savedWorkspace.version ?? (existingVersion ? existingVersion + 1 : 1);
 
-    // Run secondary writes sequentially to avoid starving the Prisma connection pool.
-    // Once the primary workspace row is committed above, log secondary errors without
-    // throwing so the caller does not mistakenly refund a credit for saved work.
-    try {
-        await syncWorkspaceMessages(
-            finalWorkspaceId,
-            updatedMessages,
-            workspaceId ? priorMessageCount : 0
-        );
-    } catch (syncErr) {
-        console.error("[commitWorkspaceTurn] syncWorkspaceMessages failed after workspace commit:", syncErr);
-    }
-
+    // A missing restore point is not worth failing a saved run.
     let snapshots: WorkspaceSnapshotSummary[] = [];
     try {
         snapshots = await createPrunedWorkspaceSnapshot({
@@ -468,6 +477,7 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
             summary: assistantMessage,
             title: savedWorkspace.title ?? title,
             fileData: newFileData,
+            keep: PLAN_LIMITS[plan].versions,
         });
     } catch (snapErr) {
         console.error("[commitWorkspaceTurn] createPrunedWorkspaceSnapshot failed after workspace commit:", snapErr);
@@ -491,6 +501,6 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
         version: savedVersion,
         snapshots,
         creditsRemaining:
-            updatedUser?.credits ?? Math.max(0, fallbackCredits - CREDIT_COST_PER_GENERATION),
+            updatedUser?.credits ?? fallbackCredits,
     };
 }

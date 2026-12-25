@@ -75,6 +75,7 @@ Return ONLY valid JSON:
 }`;
 
     const result = await generateGeminiContentWithFallback({
+        usageStage: "audit",
         client,
         preferredModel,
         contents: [

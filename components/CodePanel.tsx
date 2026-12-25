@@ -6,7 +6,9 @@ import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { MIN_CREDITS_TO_GENERATE } from "@/lib/constants";
+import { ACTION_COST, type Plan } from "@/lib/plans/catalog";
+import { hasFeature } from "@/lib/plans/entitlements";
+import { refuseForCredits } from "@/lib/run-refusal";
 import { resolveWorkspaceLoaderState } from "@/lib/process-loader";
 import { appendPreviewLog, readPreviewLog, type PreviewLogEntry } from "@/lib/preview-log";
 import type { AgentProcessData, CodePanelTab, FileData, StatusStep, WorkspaceSnapshotSummary } from "@/types/workspace";
@@ -58,8 +60,8 @@ interface CodePanelProps {
     onFilePatch: (patches: FileData, options?: { replaceFiles?: boolean }) => void;
     appTitle: string | null;
     isImproving: boolean;
-    isProUser: boolean;
-    credits?: number;
+    plan: Plan;
+    credits: number;
     onToggleView: () => void;
     isChatOpen?: boolean;
     onToggleChat?: () => void;
@@ -89,7 +91,7 @@ export function CodePanel({
     onFilePatch,
     appTitle,
     isImproving,
-    isProUser,
+    plan,
     credits,
     onToggleView,
     isChatOpen,
@@ -492,12 +494,16 @@ export function CodePanel({
         await onImprove(trimmed);
     };
 
+    // The Pro agent polishes on Pro. Other plans use the normal builder.
+    const isProUser = hasFeature(plan, "pro_agent");
+
     const handlePolishUi = useCallback(async () => {
         if (!sandboxId || !workspaceId || !previewUrl || isPolishingUi || isGenerating || isImproving) {
             return;
         }
-        if (typeof credits === "number" && credits < MIN_CREDITS_TO_GENERATE) {
-            toast.error("You're out of credits. Upgrade or wait for credits to polish UI.");
+        const polishCost = isProUser ? ACTION_COST.polish : ACTION_COST.change;
+        if (credits < polishCost) {
+            refuseForCredits(polishCost, credits);
             return;
         }
         setIsPolishingUi(true);
@@ -629,6 +635,7 @@ export function CodePanel({
                     onPolish={handlePolishUi}
                     onRestart={() => realFileData && startSandbox(realFileData, sandboxId)}
                     isBusy={isBusy}
+                    plan={plan}
                     snapshots={workspaceId ? snapshots : []}
                     onRevert={onRevertSnapshot}
                     isReverting={isRevertingSnapshot}

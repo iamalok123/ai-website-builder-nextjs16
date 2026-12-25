@@ -165,16 +165,41 @@ async function maybeCompressImageForUpload(
     }
 }
 
+/** Images and PDFs need a plan that includes uploads. Text, code and data files don't. */
+export function isImageOrPdf(file: { type: string; name: string }): boolean {
+    return /^(image\/|application\/pdf)/i.test(file.type) || /\.(png|jpe?g|webp|gif|svg|pdf)$/i.test(file.name);
+}
+
+/** Returns the public address, or undefined so the caller can send the file inline instead. */
+async function uploadToStorage(file: File, workspaceId?: string | null): Promise<string | undefined> {
+    try {
+        const permission = await fetch("/api/uploads", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ type: file.type, size: file.size, workspaceId }),
+        });
+        if (!permission.ok) return undefined;
+        const { uploadUrl, publicUrl } = (await permission.json()) as { uploadUrl: string; publicUrl: string };
+        const uploaded = await fetch(uploadUrl, {
+            method: "PUT",
+            headers: { "Content-Type": file.type, "Cache-Control": "max-age=3600" },
+            body: file,
+        });
+        return uploaded.ok ? publicUrl : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 /**
  * Reads a File object into an AttachedFile structure with base64/content and optional Supabase URL
  */
 export async function processFileAttachment(
     file: File,
     options?: {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        supabaseClient?: any;
-        userId?: string;
-        workspaceId?: string;
+        /** Uploads images and PDFs to storage. Needs a signed-in user whose plan includes it. */
+        upload?: boolean;
+        workspaceId?: string | null;
     }
 ): Promise<AttachedFile> {
     const validation = validateAttachment(file);
@@ -192,28 +217,9 @@ export async function processFileAttachment(
     let base64: string | undefined;
     let url: string | undefined;
 
-    // 1. Upload images/PDFs to Supabase first when signed in to avoid base64 encoding altogether
-    if (options?.supabaseClient && options.userId && (category === "image" || category === "pdf")) {
-        try {
-            const rawExt = name.split(".").pop() || (category === "pdf" ? "pdf" : "png");
-            const ext = rawExt.toLowerCase().replace(/[^a-z0-9]/g, "") || (category === "pdf" ? "pdf" : "png");
-            const path = `${options.userId}/${options.workspaceId ?? "home"}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
-
-            const { error: uploadError } = await options.supabaseClient.storage
-                .from("workspace-images")
-                .upload(path, optimizedFile, { contentType: type, upsert: false });
-
-            if (!uploadError) {
-                const { data } = options.supabaseClient.storage
-                    .from("workspace-images")
-                    .getPublicUrl(path);
-                if (data?.publicUrl) {
-                    url = data.publicUrl;
-                }
-            }
-        } catch {
-            // Silently fall back to inline base64 below
-        }
+    // 1. Images and PDFs go to storage, so they don't have to travel inside the request
+    if (options?.upload && (category === "image" || category === "pdf")) {
+        url = await uploadToStorage(optimizedFile, options.workspaceId);
     }
 
     // 2. Extract text content or fallback binary base64 when no persistent URL exists

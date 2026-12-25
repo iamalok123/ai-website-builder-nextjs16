@@ -1,11 +1,10 @@
-import { auth } from "@clerk/nextjs/server";
+import { randomUUID } from "node:crypto";
 import { pendingRunMarker } from "@/lib/run-state";
 import { settleUnsavedRun } from "@/lib/run-reconcile";
 import { NextRequest } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { db } from "@/lib/prisma";
 import type { FileData } from "@/types/workspace";
-import { CREDIT_COST_PER_GENERATION } from "@/lib/constants";
 import { detectWorkspaceStack } from "@/lib/workspace-paths";
 import { applyFileChanges } from "@/lib/ai-json-parser";
 import { getImproveSystemPrompt } from "@/lib/ai-prompts";
@@ -22,11 +21,13 @@ import {
     extractSafePromptUrls,
     parseJsonBodyWithSchema,
 } from "@/lib/ai-request-schema";
-import {
-    checkArcjetProtection,
-    lockAtomicCredit,
-    reserveUserCredit,
-} from "@/lib/ai-route-guard";
+import { checkArcjetProtection } from "@/lib/ai-route-guard";
+import { getViewer, unauthorized } from "@/lib/auth/viewer";
+import { reserveCredits, reserveFailureResponse } from "@/lib/credits/reservations";
+import { trackedStream } from "@/lib/credits/usage";
+import { PLAN_LIMITS } from "@/lib/plans/entitlements";
+import { denyWithoutFeature, withProjectInstructions } from "@/lib/plans/guard";
+import { QueueTimeoutError, runQueue, type RunSlot } from "@/lib/run-queue";
 import {
     commitWorkspaceTurn,
     validateAndSyncPackageJsonDeps,
@@ -85,10 +86,11 @@ function buildImproveInitialPrompt(
 }
 
 export async function POST(request: NextRequest) {
-    const { userId: clerkId, has } = await auth();
-    if (!clerkId) {
-        return Response.json({ message: "Unauthorized" }, { status: 401 });
-    }
+    const viewer = await getViewer();
+    if (!viewer) return unauthorized();
+    const { userId } = viewer;
+    const denied = denyWithoutFeature(viewer.plan, "pro_agent");
+    if (denied) return denied;
 
     const parsedBody = await parseJsonBodyWithSchema(request, ImproveRequestSchema);
     if (!parsedBody.ok) {
@@ -96,61 +98,47 @@ export async function POST(request: NextRequest) {
     }
 
     const {
-        userId,
         workspaceId,
         userRequest,
         displayContent,
-        requestId,
+        requestId = randomUUID(),
         fileData: bodyFileData,
         useWebSearch = false,
     } = parsedBody.data;
 
-    const arcjetDenial = await checkArcjetProtection({
-        req: request,
-        clerkId,
-        userId,
-        workspaceId,
-        promptText: userRequest,
-        contextLabel: "api/improve",
-        extraPayload: { userRequest },
-    });
-    if (arcjetDenial) {
-        return arcjetDenial;
-    }
-
-    // Enforce Pro gate & authorization cleanly before checking workspace ownership
-    const preAuth = await reserveUserCredit({
-        clerkId,
-        userId,
-        has,
-        requirePro: true,
-        cost: 0,
-    });
-    if (!preAuth.ok) {
-        return preAuth.response;
-    }
-    const user = preAuth.user;
-
-    const existingWorkspace = await db.workspace.findUnique({
-        where: { id_userId: { id: workspaceId, userId } },
-        select: {
-            id: true,
-            title: true,
-            version: true,
-            messages: true,
-            fileData: true,
-            messageRecords: {
-                orderBy: { seq: "asc" },
-                select: {
-                    role: true,
-                    content: true,
-                    displayContent: true,
-                    imageUrl: true,
-                    attachedFiles: true,
+    // The ownership lookup and the security check don't depend on each other.
+    const [existingWorkspace, arcjetDenial] = await Promise.all([
+        db.workspace.findUnique({
+            where: { id_userId: { id: workspaceId, userId } },
+            select: {
+                id: true,
+                title: true,
+                version: true,
+                messages: true,
+                fileData: true,
+                instructions: true,
+                messageRecords: {
+                    orderBy: { seq: "asc" },
+                    select: {
+                        role: true,
+                        content: true,
+                        displayContent: true,
+                        imageUrl: true,
+                        attachedFiles: true,
+                    },
                 },
             },
-        },
-    });
+        }),
+        checkArcjetProtection({
+            req: request,
+            userId,
+            workspaceId,
+            promptText: userRequest,
+            contextLabel: "api/improve",
+            extraPayload: { userRequest },
+        }),
+    ]);
+    if (arcjetDenial) return arcjetDenial;
     if (!existingWorkspace) {
         return Response.json({ message: "Workspace not found" }, { status: 404 });
     }
@@ -163,16 +151,9 @@ export async function POST(request: NextRequest) {
         return Response.json({ message: "Missing workspace files" }, { status: 400 });
     }
 
-    // Atomically lock credit without re-querying user record
-    const creditErr = await lockAtomicCredit(
-        userId,
-        clerkId,
-        user.credits,
-        CREDIT_COST_PER_GENERATION
-    );
-    if (creditErr) {
-        return creditErr;
-    }
+    const reserved = await reserveCredits({ userId, action: "polish", requestId, workspaceId });
+    if (!reserved.ok) return reserveFailureResponse(reserved);
+    const { reservation, account } = reserved;
 
     const encoder = new TextEncoder();
     const streamAbortController = new AbortController();
@@ -183,7 +164,7 @@ export async function POST(request: NextRequest) {
         request.signal.addEventListener("abort", onRequestAbort, { once: true });
     }
 
-    const stream = new ReadableStream({
+    const stream = trackedStream({ userId, workspaceId, requestId, reservationId: reservation.id }, {
         async start(controller) {
             let isClosed = false;
             const enqueue = (chunk: string) => {
@@ -209,7 +190,8 @@ export async function POST(request: NextRequest) {
             }, 2500);
 
             let creditCommitted = false;
-            let runMarkerWritten = false;
+            let releaseReason: "failed" | "queue_timeout" = "failed";
+            let slot: RunSlot | null = null;
             const improveStartedAt = Date.now();
 
             try {
@@ -218,10 +200,15 @@ export async function POST(request: NextRequest) {
                         where: { id_userId: { id: workspaceId, userId } },
                         data: { activeRequestId: pendingRunMarker(requestId) },
                     });
-                    runMarkerWritten = true;
                 } catch {
-                    // Best effort: without a marker, cleanup refunds directly.
+                    // The marker only helps a reconnecting browser. Credits don't depend on it.
                 }
+                slot = await runQueue.acquire({
+                    priority: PLAN_LIMITS[account.plan].queuePriority,
+                    signal: streamAbortController.signal,
+                    onWait: () =>
+                        enqueue(sseEvent("status", { message: "Waiting for a free build slot…", kind: "status" })),
+                });
                 const promptUrls = extractSafePromptUrls(userRequest);
                 const hasWebResearch = Boolean((useWebSearch || promptUrls.length > 0) && isTavilyConfigured());
                 const traceCollector = new AgentTraceCollector(
@@ -310,7 +297,11 @@ export async function POST(request: NextRequest) {
                     chats: ai.chats,
                     preferredImproveModel: process.env.GEMINI_IMPROVE_MODEL,
                     fallbackPrimaryModel: process.env.GEMINI_MODEL,
-                    systemInstruction: `${getImproveSystemPrompt(workspaceStack, selectiveContextMode)}\n\n${IMPROVE_DESIGN_NOTES}`,
+                    systemInstruction: withProjectInstructions(
+                        `${getImproveSystemPrompt(workspaceStack, selectiveContextMode)}\n\n${IMPROVE_DESIGN_NOTES}`,
+                        account.plan,
+                        existingWorkspace.instructions
+                    ),
                     initialPrompt,
                     files: fileData.files,
                     onThinkingText: (text) => enqueue(sseEvent("thinking", { text })),
@@ -443,7 +434,9 @@ export async function POST(request: NextRequest) {
                     title: existingWorkspace.title ?? appTitle,
                     source: "improve",
                     requestId,
-                    fallbackCredits: user.credits,
+                    reservationId: reservation.id,
+                    plan: account.plan,
+                    fallbackCredits: account.credits,
                 });
                 creditCommitted = true;
 
@@ -460,15 +453,16 @@ export async function POST(request: NextRequest) {
             } catch (err: unknown) {
                 if (streamAbortController.signal.aborted) {
                     console.info(
-                        "[improve] Request aborted by client; skipping save and refunding credit."
+                        "[improve] Request aborted by client; skipping save and returning credits."
                     );
                     return;
                 }
                 console.error("[improve] error:", err);
+                if (err instanceof QueueTimeoutError) releaseReason = "queue_timeout";
 
                 const classified = classifyGeminiError(err);
                 const errorMessage =
-                    classified.kind !== "fatal"
+                    classified.kind !== "fatal" && !(err instanceof QueueTimeoutError)
                         ? formatUserFacingGeminiError(err)
                         : err instanceof Error
                         ? err.message
@@ -477,13 +471,14 @@ export async function POST(request: NextRequest) {
                 enqueue(sseEvent("error", { message: errorMessage }));
             } finally {
                 request.signal.removeEventListener("abort", onRequestAbort);
+                slot?.release();
                 if (!creditCommitted) {
                     await settleUnsavedRun({
+                        reservationId: reservation.id,
+                        reason: streamAbortController.signal.aborted ? "stopped" : releaseReason,
                         workspaceId,
                         userId,
-                        clerkId,
                         requestId,
-                        markerWritten: runMarkerWritten,
                         contextLabel: "improve",
                     });
                 }
