@@ -238,6 +238,8 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
         const divider = page.getByRole("separator", { name: "Resize chat" });
         const composer = page.locator("textarea").first();
         const dragDivider = async (x: number) => {
+            // It slides into place after a resize. Hovering waits until it stands still.
+            await divider.hover();
             const box = (await divider.boundingBox())!;
             await page.mouse.move(box.x, 300);
             await page.mouse.down();
