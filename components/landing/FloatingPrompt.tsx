@@ -33,7 +33,7 @@ export function FloatingPrompt() {
                 event.preventDefault();
                 if (!start()) sendToHeroPrompt("");
             }}
-            className="z-float fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-lg items-center gap-2 rounded-xl border border-z-line bg-z-surface p-1.5 pl-4 shadow-[0_16px_44px_-14px_rgb(13_27_46/0.4)] focus-within:border-z-ink/50 dark:shadow-[0_16px_44px_-10px_rgb(0_0_0/0.8)]"
+            className="z-float fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-lg items-center gap-2 z-prompt-box rounded-xl bg-z-surface p-1.5 pl-4"
         >
             <input
                 value={prompt}

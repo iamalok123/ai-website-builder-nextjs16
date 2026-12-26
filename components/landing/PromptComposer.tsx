@@ -101,7 +101,7 @@ export function PromptComposer({ full = false, className }: PromptComposerProps)
     return (
         <div
             className={cn(
-                "rounded-2xl border border-z-line bg-z-surface p-3 text-left shadow-[0_18px_50px_-18px_rgb(13_27_46/0.28)] transition-[border-color] duration-200 focus-within:border-z-ink/50 dark:shadow-[0_18px_50px_-12px_rgb(0_0_0/0.7)]",
+                "z-prompt-box rounded-2xl bg-z-surface p-3 text-left",
                 className
             )}
         >

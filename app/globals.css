@@ -327,6 +327,18 @@ header :is(a, button):focus-visible {
   transform-origin: top;
 }
 
+/* Every prompt box: a line in the ink colour (white on black, dark on light) with a faint glow of the same. */
+.z-prompt-box {
+  border: 1px solid color-mix(in srgb, var(--z-ink) 75%, transparent);
+  box-shadow:
+    0 0 22px color-mix(in srgb, var(--z-ink) 16%, transparent),
+    0 18px 50px -18px rgb(13 27 46 / 0.28);
+}
+
+.z-prompt-box:focus-within {
+  border-color: var(--z-ink);
+}
+
 .z-float {
   transition:
     transform 0.6s var(--ease-out-expo),
