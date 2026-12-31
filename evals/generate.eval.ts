@@ -13,7 +13,8 @@
 import { describe, it, expect, afterAll } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { findProblems, withRunningApp } from "./browser";
 import { EVAL_CASES, type EvalCase } from "./cases";
 import { runDeterministicChecks, scoreChecks, type CheckResult } from "./checks";
 import {
@@ -21,6 +22,7 @@ import {
     DEFAULT_GEMINI_MODEL,
     generateGeminiContentWithFallback,
     streamGeminiWithFallback,
+    type ModelAttempt,
 } from "@/lib/gemini-client";
 import { formatDesignSpecForPrompt, generateDesignSpec } from "@/lib/design-architect";
 import { GENERATE_SYSTEM_PROMPT_V2, PROMPT_VERSION } from "@/lib/prompts-v2";
@@ -43,6 +45,7 @@ interface CaseReport {
     id: string;
     promptVersion: string;
     model?: string;
+    attempts?: ModelAttempt[];
     ok: boolean;
     error?: string;
     timings: Record<string, number>;
@@ -60,6 +63,8 @@ interface CaseReport {
     score?: number;
     sandbox?: { install: boolean; build: boolean; dev: boolean; api: boolean; served?: boolean; warm?: boolean; log?: string; ms: Record<string, number> };
     judge?: Record<string, number> & { notes?: string };
+    /** What a visitor would notice, with pictures in evals/results/shots. */
+    problems?: string[];
 }
 
 const reports: CaseReport[] = [];
@@ -224,8 +229,9 @@ describe.skipIf(!apiKey || cases.length === 0 || fromDump)("live generation eval
                         systemInstruction: designGuidance ? `${GENERATE_SYSTEM_PROMPT_V2}\n\n${designGuidance}` : GENERATE_SYSTEM_PROMPT_V2,
                         temperature: 0.7,
                         maxOutputTokens: 65536,
-                        thinkingConfig: { includeThoughts: true },
+                        thinkingConfig: { includeThoughts: true, thinkingLevel: ThinkingLevel[(process.env.EVAL_THINKING as "LOW") || "MEDIUM"] },
                     },
+                    onAttempt: (attempt) => (report.attempts ??= []).push(attempt),
                     onTextChunk: () => {
                         if (!firstTokenAt) firstTokenAt = Date.now();
                     },
@@ -267,6 +273,7 @@ describe.skipIf(!apiKey || cases.length === 0 || fromDump)("live generation eval
                     dependencies: { ...inferred, ...declared },
                     title: parsed.title || "Eval App",
                     designSpec: design,
+                    fonts: { request: testCase.prompt },
                     designGuidance,
                     userPrompt: testCase.prompt,
                     requireCompleteApp: true,
@@ -294,7 +301,9 @@ describe.skipIf(!apiKey || cases.length === 0 || fromDump)("live generation eval
                 report.score = scoreChecks(report.checks);
 
                 if (useSandbox) {
-                    report.sandbox = await compileInSandbox(healed.files, healed.dependencies, parsed.title || "Eval App");
+                    const app = { files: healed.files, dependencies: healed.dependencies, title: parsed.title || "Eval App" };
+                    report.sandbox = await compileInSandbox(app.files, app.dependencies, app.title);
+                    report.problems = await withRunningApp(app, (page, url) => findProblems(page, url, path.resolve("evals/results/shots", testCase.id)));
                 }
                 if (useJudge) {
                     report.judge = await judge(ai, testCase.prompt, healed.files).catch(() => undefined);
@@ -302,7 +311,8 @@ describe.skipIf(!apiKey || cases.length === 0 || fromDump)("live generation eval
                 report.ok =
                     !healed.hasCriticalRootStub &&
                     healed.syntaxErrors.length === 0 &&
-                    (!report.sandbox || report.sandbox.build);
+                    (!report.sandbox || report.sandbox.build) &&
+                    !report.problems?.length;
             } catch (err) {
                 report.error = (err as Error).message.slice(0, 500);
                 report.timings.total ??= Date.now() - started;

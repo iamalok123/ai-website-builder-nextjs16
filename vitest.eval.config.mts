@@ -14,7 +14,13 @@ export default defineConfig(({ mode }) => {
       testTimeout: 15 * 60_000,
       hookTimeout: 120_000,
       fileParallelism: false,
+      maxConcurrency: 2,
     },
-    resolve: { alias: { "@": path.resolve(import.meta.dirname, "./") } },
+    resolve: {
+      alias: {
+        "server-only": path.resolve(import.meta.dirname, "./tests/stubs/server-only.ts"),
+        "@": path.resolve(import.meta.dirname, "./"),
+      },
+    },
   };
 });
