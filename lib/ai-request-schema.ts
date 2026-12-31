@@ -3,13 +3,16 @@ import { readBodyText } from "@/lib/request-body";
 import { isSafeExternalUrl } from "@/lib/security";
 import { storable } from "@/lib/storable";
 
-/** Next.js cuts bodies off at 10 MB when proxy.ts is used, so anything larger could only fail in a confusing way. */
+/** Room for a few pictures. lib/body-gate.ts limits how many of these are read at the same time. */
 export const MAX_AI_JSON_BODY_BYTES = 9.5 * 1024 * 1024;
 /** All text of one request together. Every model retry sends it again, on a quota everyone shares. */
 export const MAX_REQUEST_TEXT_CHARS = 400_000;
 export const MAX_PROMPT_CHARS = 80_000;
 export const MAX_IMPROVE_PROMPT_CHARS = 30_000;
 export const MAX_RESEARCH_TOPIC_CHARS = 4_000;
+
+/** Chosen by the browser and used in addresses and markers, so only plain ids are accepted. */
+export const RequestIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
 export const AttachedFileSchema = z.object({
     name: z.string().min(1).max(260),
@@ -46,7 +49,7 @@ export const LooseFileDataSchema = z
 export const GenAiCodeRequestSchema = z
     .object({
         workspaceId: z.string().max(128).nullable().optional(),
-        requestId: z.string().trim().max(128).optional(),
+        requestId: RequestIdSchema.optional(),
         message: ChatMessageSchema.optional(),
         messages: z.array(ChatMessageSchema).max(80).optional(),
         fileData: LooseFileDataSchema.nullable().optional(),
@@ -79,7 +82,7 @@ export const ImproveRequestSchema = z.object({
     workspaceId: z.string().trim().min(1, "Missing required request fields").max(128),
     userRequest: z.string().trim().min(1, "Missing required request fields").max(MAX_IMPROVE_PROMPT_CHARS),
     displayContent: z.string().trim().max(1000).optional(),
-    requestId: z.string().trim().max(128).optional(),
+    requestId: RequestIdSchema.optional(),
     fileData: LooseFileDataSchema.optional(),
     useWebSearch: z.boolean().optional(),
 });

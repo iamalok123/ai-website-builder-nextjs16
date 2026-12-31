@@ -8,6 +8,10 @@
  */
 export const PENDING_RUN_PREFIX = "pending:";
 
+/** How often a running build touches its project, and how long without that means its server is gone. */
+export const RUN_BEAT_MS = 15_000;
+export const RUN_SILENT_MS = 60_000;
+
 export function pendingRunMarker(requestId?: string | null): string | null {
     return requestId ? `${PENDING_RUN_PREFIX}${requestId}` : null;
 }
@@ -21,24 +25,9 @@ export function runStatusFor(activeRequestId: unknown, requestId: string | null 
     return "none";
 }
 
-/**
- * After a dropped stream, polls the workspace until the run is saved or has
- * ended without saving. Returns the workspace payload only when it was saved.
- */
-export async function waitForRunOutcome<T extends { workspace?: { activeRequestId?: unknown } }>(
-    fetchWorkspace: () => Promise<T | null>,
-    requestId: string,
-    options: { timeoutMs?: number; intervalMs?: number; sleep?: (ms: number) => Promise<void> } = {}
-): Promise<T | null> {
-    const { timeoutMs = 60_000, intervalMs = 2_000 } = options;
-    const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-        const data = await fetchWorkspace().catch(() => null);
-        const status = runStatusFor(data?.workspace?.activeRequestId, requestId);
-        if (status === "committed") return data;
-        if (status === "none" && data) return null;
-        if (Date.now() + intervalMs > deadline) return null;
-        await sleep(intervalMs);
-    }
+/** The id of the run that a project is being built by right now. */
+export function pendingRequestId(activeRequestId: unknown): string | null {
+    return typeof activeRequestId === "string" && activeRequestId.startsWith(PENDING_RUN_PREFIX)
+        ? activeRequestId.slice(PENDING_RUN_PREFIX.length)
+        : null;
 }

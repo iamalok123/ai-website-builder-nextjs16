@@ -44,7 +44,9 @@ import {
 import { buildErrorFixPrompt, formatErrorFixDisplay, parseRawError } from "@/lib/error-fixer";
 import { sanitizeMessagesForPersistence } from "@/lib/message-sanitizer";
 import { useStreamingFileReveal } from "@/hooks/useStreamingFileReveal";
-import { waitForRunOutcome } from "@/lib/run-state";
+import { pendingRequestId } from "@/lib/run-state";
+import { followRun, forgetRun, rememberedRun, rememberRun, stopRun } from "@/lib/run-client";
+import type { RunEvent } from "@/lib/run-hub";
 import { EditSaver } from "@/lib/edit-saver";
 import { createRunTimer } from "@/lib/client-timing";
 
@@ -71,6 +73,35 @@ interface WorkspaceClientProps {
 
 
 const SAVE_TOAST = "unsaved-edit";
+const REJOINING = "Rejoining your build…";
+
+interface WatchedRun {
+    requestId: string;
+    mode: AgentRunMode;
+    /** What the person typed, to give it back after a reload. */
+    text?: string;
+    filesBefore: FileData | null;
+    messagesBefore: Message[];
+    /** Sends the request. Left out when joining a run that is already going. */
+    start?: (signal: AbortSignal) => Promise<Response>;
+    /** The message of a joined run. */
+    onMessage?: (message: Message) => void;
+}
+
+const hasFiles = (data: FileData | null) => Boolean(data?.files && Object.keys(data.files).length > 0);
+
+const modeOf = (prompt: string, files: FileData | null): AgentRunMode =>
+    !hasFiles(files) ? "generate" : prompt.startsWith("🚨") ? "fix" : "followup";
+
+/** The id lets a request be repeated safely: the server accepts each one once. */
+const newRequestId = () =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+
+/** A prompt stays without an answer when its first build was stopped or failed. */
+const unanswered = (messages: Message[]) => (messages.at(-1)?.role === "user" ? messages.at(-1)! : null);
+const withoutUnanswered = (messages: Message[]) => (unanswered(messages) ? messages.slice(0, -1) : messages);
 
 function parseMessages(raw: unknown): Message[] {
     if (!Array.isArray(raw)) return [];
@@ -103,8 +134,14 @@ export function WorkspaceClient({
     const [workspaceSandboxId, setWorkspaceSandboxId] = useState<string | null>(
         workspace?.sandboxId ?? null
     );
-    const [messages, setMessages] = useState<Message[]>(
-        parseMessages(workspace?.messages)
+    const isJoining = pendingRequestId(workspace?.activeRequestId) !== null;
+    const [messages, setMessages] = useState<Message[]>(() => {
+        const saved = parseMessages(workspace?.messages);
+        return isJoining ? saved : withoutUnanswered(saved);
+    });
+    /** A message that never got its answer. The chat puts it back in the box. */
+    const [returnedMessage, setReturnedMessage] = useState<Message | null>(() =>
+        isJoining ? null : unanswered(parseMessages(workspace?.messages))
     );
     const {
         authoritativeFileData: fileData,
@@ -133,8 +170,10 @@ export function WorkspaceClient({
         publishAccount({ credits: userCredits, plan: userPlan });
     }, [userCredits, userPlan]);
 
-    const [isGenerating, setIsGenerating] = useState(false);
-    const [statusLog, setStatusLog] = useState<StatusStep[]>([]);
+    const [isGenerating, setIsGenerating] = useState(isJoining);
+    const [statusLog, setStatusLog] = useState<StatusStep[]>(() =>
+        isJoining ? [{ label: REJOINING, status: "running", kind: "status" }] : []
+    );
     const [livePlan, setLivePlan] = useState<AgentPlanData | null>(null);
     const [liveReasoning, setLiveReasoning] = useState("");
     const [liveRunMode, setLiveRunMode] = useState<AgentRunMode>("generate");
@@ -168,35 +207,21 @@ export function WorkspaceClient({
     const [codeTab, setCodeTab] = useState<CodePanelTab>("preview");
     const [selectedTarget, setSelectedTarget] = useState<string | null>(null);
 
-    // AbortController refs — used to cancel in-flight streams
-    const generateAbortRef = useRef<AbortController | null>(null);
-    const improveAbortRef = useRef<AbortController | null>(null);
+    const activeRunRef = useRef<{ requestId: string; controller: AbortController } | null>(null);
     const inFlightRunRef = useRef(false);
-    const userStoppedRef = useRef(false);
+    const hasLeftRef = useRef(false);
 
     // Track whether fileData was modified manually by the user (prevents auto-save spam on mount)
     const saverRef = useRef(new EditSaver<FileData>(workspace?.version ?? 1));
 
-    // Abort any in-flight SSE streams when navigating away so URL/state never corrupt the next page
+    // Leaving the page stops watching a run, never the run itself.
     useEffect(() => {
+        hasLeftRef.current = false;
         return () => {
-            userStoppedRef.current = true;
-            generateAbortRef.current?.abort();
-            improveAbortRef.current?.abort();
+            hasLeftRef.current = true;
+            activeRunRef.current?.controller.abort();
         };
     }, []);
-
-    // Warn before closing or refreshing the tab while generation/improvement is active
-    useEffect(() => {
-        if (!isGenerating && !isImproving) return;
-        const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-            e.preventDefault();
-            e.returnValue = "";
-        };
-        window.addEventListener("beforeunload", handleBeforeUnload);
-        return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-    }, [isGenerating, isImproving]);
-
 
     // Refs to avoid stale closures in callbacks
     const messagesRef = useRef<Message[]>(messages);
@@ -366,19 +391,214 @@ export function WorkspaceClient({
         );
     }, [updateStatusLog]);
 
-    /** Resolves to false when the message was taken back, so whoever typed it can put it in the box again. */
+    const refreshAccount = useCallback(async () => {
+        const account = await getUserCreditInfo().catch(() => null);
+        if (account) publishAccount(account);
+        return account;
+    }, []);
+
+    /** Shows a result that was saved while this page wasn't looking. */
+    const showSaved = useCallback(
+        async (id: string): Promise<boolean> => {
+            for (let attempt = 0; attempt < 5; attempt++) {
+                if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
+                const res = await fetch(`/api/workspace/${encodeURIComponent(id)}`, { cache: "no-store" }).catch(() => null);
+                const data = res?.ok ? await res.json().catch(() => null) : null;
+                if (!data?.workspace) continue;
+                saverRef.current.reset();
+                setWorkspaceId(id);
+                window.history.replaceState(null, "", `/workspace?id=${id}`);
+                setMessages(sanitizeMessagesForPersistence(parseMessages(data.workspace.messages)));
+                snapToAuthoritative(parseFileData(data.workspace.fileData));
+                if (typeof data.workspace.version === "number") saverRef.current.setVersion(data.workspace.version);
+                if (Array.isArray(data.workspace.snapshots)) setSnapshots(data.workspace.snapshots);
+                if (typeof data.workspace.sandboxId === "string" || data.workspace.sandboxId === null) {
+                    setWorkspaceSandboxId(data.workspace.sandboxId);
+                }
+                if (typeof data.credits === "number") publishAccount({ credits: data.credits });
+                return true;
+            }
+            return false;
+        },
+        [snapToAuthoritative]
+    );
+
+    /**
+     * Shows a run until it ends, whether this page started it or joined it later.
+     * Resolves to false when the message was taken back, so whoever typed it can put it in the box again.
+     */
+    const watchRun = useCallback(
+        async (run: WatchedRun): Promise<boolean> => {
+            const controller = new AbortController();
+            activeRunRef.current = { requestId: run.requestId, controller };
+            const timer = createRunTimer();
+            let mode = run.mode;
+            let thinking = "";
+
+            const takeBack = () => {
+                cancelRun(run.filesBefore);
+                setMessages(run.messagesBefore);
+            };
+
+            const onEvent = (event: RunEvent) => {
+                timer.markOnce("firstEvent");
+                if (event.type === "run_started") {
+                    if (run.start) return;
+                    // Joined later: the project doesn't hold this message until the build is saved.
+                    const message = event.message as Message | undefined;
+                    mode = event.mode === "improve" ? "improve" : mode;
+                    setIsImproving(mode === "improve");
+                    setIsGenerating(mode !== "improve");
+                    if (!message) return;
+                    run.onMessage?.(message);
+                    if (mode !== "improve") mode = modeOf(message.content, run.filesBefore);
+                    setLiveRunMode(mode);
+                    setMessages([
+                        ...run.messagesBefore,
+                        message,
+                        ...(mode === "improve" ? [{ role: "assistant" as const, content: "" }] : []),
+                    ]);
+                } else if (event.type === "workspace_created" && typeof event.workspaceId === "string") {
+                    workspaceIdRef.current = event.workspaceId;
+                    setWorkspaceId(event.workspaceId);
+                    rememberRun({ requestId: run.requestId, workspaceId: event.workspaceId, text: run.text ?? "" });
+                    window.history.replaceState(null, "", `/workspace?id=${event.workspaceId}`);
+                } else if (event.type === "plan" && event.plan) {
+                    updateLivePlan(event.plan as AgentPlanData);
+                } else if (event.type === "status") {
+                    // Gemini thought label / structured agent step
+                    pushStep(String(event.message), event.kind as AgentEventKind, event.meta as StatusStepMeta);
+                } else if (event.type === "thought" && typeof event.text === "string") {
+                    appendThoughtDetail(typeof event.heading === "string" ? event.heading : null, event.text);
+                } else if (event.type === "thinking") {
+                    // Live reasoning/tool status text from improve agent
+                    thinking += String(event.text ?? "");
+                    setMessages((prev) => [...prev.slice(0, -1), { role: "assistant", content: thinking }]);
+                } else if (
+                    (event.type === "file" || event.type === "file_patch") &&
+                    typeof event.path === "string" &&
+                    typeof event.code === "string"
+                ) {
+                    // Shown in Explorer and Editor at once. The saved files stay untouched until the run is done.
+                    saverRef.current.reset();
+                    timer.markOnce("firstFile");
+                    enqueueStreamedFile(event.path, event.code);
+                    pushStep(`${event.type === "file" ? "Writing" : "Editing"} ${event.path}`, "file", {
+                        filePath: event.path,
+                        lineCount: event.code.split("\n").length,
+                        ...(typeof event.reason === "string" ? { detail: event.reason } : {}),
+                    });
+                }
+            };
+
+            const showResult = (event: RunEvent) => {
+                completeSteps();
+                saverRef.current.reset();
+                // Finalize authoritative files for E2B/ZIP/DB while animation converges cleanly
+                finalizeAuthoritative(event.fileData as FileData);
+                if (typeof event.version === "number") saverRef.current.setVersion(event.version);
+                if (Array.isArray(event.snapshots)) setSnapshots(event.snapshots);
+                publishAccount({ credits: event.creditsRemaining as number });
+                const agentProcess =
+                    (event.agentProcess as AgentProcessData | undefined) ||
+                    (statusLogRef.current.length > 0
+                        ? {
+                              mode,
+                              ...(livePlanRef.current ? { plan: livePlanRef.current } : {}),
+                              steps: statusLogRef.current.map((s) => ({ ...s, status: "done" as const })),
+                              ...(liveReasoningRef.current ? { reasoningText: liveReasoningRef.current } : {}),
+                          }
+                        : undefined);
+                const reply: Message = {
+                    role: "assistant",
+                    content: String((mode === "improve" ? event.summary : event.assistantMessage) ?? ""),
+                    ...(agentProcess ? { agentProcess } : {}),
+                };
+                // While improving, the last message is a placeholder for the reply.
+                setMessages((prev) => sanitizeMessagesForPersistence([...(mode === "improve" ? prev.slice(0, -1) : prev), reply]));
+                if (typeof event.workspaceId !== "string") return;
+                timer.mark("done");
+                timer.flush({ workspaceId: event.workspaceId, requestId: run.requestId });
+                setWorkspaceId(event.workspaceId);
+                setMobileView("preview");
+                window.history.replaceState(null, "", `/workspace?id=${event.workspaceId}`);
+            };
+
+            try {
+                const { start } = run;
+                const end = await followRun({
+                    requestId: run.requestId,
+                    ...(start
+                        ? {
+                              start: async (signal) => {
+                                  const response = await start(signal);
+                                  timer.markOnce("response");
+                                  return response;
+                              },
+                          }
+                        : {}),
+                    onEvent,
+                    onConnection: (state) =>
+                        pushStep(state === "lost" ? "Connection lost. Reconnecting…" : "Connected again", "status"),
+                    signal: controller.signal,
+                });
+                // Leaving the page only stops watching. The build goes on and is there on return.
+                if (end.type === "left" && hasLeftRef.current) return true;
+                if (end.type === "refused") {
+                    await explainRefusal(end.response, "This can't run right now. Please try again.");
+                    takeBack();
+                    return false;
+                }
+
+                forgetRun();
+                if (end.type === "done") {
+                    showResult(end.event);
+                    return true;
+                }
+                if (end.type === "saved") {
+                    if (await showSaved(end.workspaceId)) {
+                        toast.success("Your build finished and is saved.");
+                        return true;
+                    }
+                    takeBack();
+                    toast.error("Your build is saved, but it can't be loaded right now. Reload the page in a moment.");
+                    return true;
+                }
+                takeBack();
+                if (end.type === "left") return true;
+                if (end.type === "error") toast.error(end.message);
+                else if (end.type === "lost") {
+                    toast.error("The server restarted during this build. Your credits are back and so is your message, so you can send it again.");
+                } else toast.info("This build ended before it was finished. Your message is back in the box.");
+                // The server settles the credits right after it reports the end.
+                window.setTimeout(() => void refreshAccount(), 1500);
+                return false;
+            } finally {
+                activeRunRef.current = null;
+                inFlightRunRef.current = false;
+                setIsGenerating(false);
+                setIsImproving(false);
+                updateStatusLog([]);
+                updateLivePlan(null);
+                updateLiveReasoning("");
+            }
+        },
+        [appendThoughtDetail, cancelRun, completeSteps, enqueueStreamedFile, finalizeAuthoritative, pushStep, refreshAccount, showSaved, updateLivePlan, updateLiveReasoning, updateStatusLog]
+    );
+
     const handleGenerate = useCallback(
         async (
             prompt: string,
             attachmentOrUrl?: AttachedFile[] | string,
             displayContent?: string,
-            options?: { useWebSearch?: boolean }
+            options?: { useWebSearch?: boolean; requestId?: string }
         ): Promise<boolean> => {
             if (inFlightRunRef.current || isGenerating || isImproving) return false;
-            const savedFiles = fileDataRef.current?.files;
-            const action = !savedFiles || Object.keys(savedFiles).length === 0 ? "new_site" : prompt.startsWith("🚨") ? "fix" : "change";
-            if (credits < ACTION_COST[action]) {
-                refuseForCredits(ACTION_COST[action], credits);
+            const filesBefore = fileDataRef.current;
+            const mode = modeOf(prompt, filesBefore);
+            const cost = ACTION_COST[mode === "generate" ? "new_site" : mode === "fix" ? "fix" : "change"];
+            if (credits < cost) {
+                refuseForCredits(cost, credits);
                 return false;
             }
             inFlightRunRef.current = true;
@@ -395,284 +615,53 @@ export function WorkspaceClient({
                 ...(attachedFiles && attachedFiles.length > 0 ? { attachedFiles } : {}),
             };
 
-            const currentMessages = messagesRef.current;
+            const messagesBefore = messagesRef.current;
             const currentWorkspaceId = workspaceIdRef.current;
-            const preGenerateFileData = fileDataRef.current;
 
-            setMessages((prev) => [...prev, userMessage]);
+            setMessages([...messagesBefore, userMessage]);
             setIsGenerating(true);
-            const runMode: AgentRunMode = prompt.startsWith("🚨")
-                ? "fix"
-                : preGenerateFileData?.files && Object.keys(preGenerateFileData.files).length > 0
-                  ? "followup"
-                  : "generate";
-            setLiveRunMode(runMode);
+            setLiveRunMode(mode);
             updateLivePlan(null);
             updateLiveReasoning("");
             updateStatusLog([{ label: "Thinking…", status: "running", kind: "thought" }]);
-            beginRun(preGenerateFileData);
+            beginRun(filesBefore);
 
             // The server builds on the saved code. Without the last edit it would charge for work on an old version.
             if (currentWorkspaceId && !(await saveEdits())) {
-                cancelRun(preGenerateFileData);
-                setMessages((prev) => prev.slice(0, -1));
+                cancelRun(filesBefore);
+                setMessages(messagesBefore);
                 inFlightRunRef.current = false;
                 setIsGenerating(false);
                 updateStatusLog([]);
                 return false;
             }
 
-            // Create a fresh AbortController and requestId for mobile recovery & stop tracking
-            const requestId =
-                typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-                    ? crypto.randomUUID()
-                    : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-            userStoppedRef.current = false;
-            const abortController = new AbortController();
-            generateAbortRef.current = abortController;
-            const runTimer = createRunTimer();
-
-            try {
-                const useWebSearch = Boolean(options?.useWebSearch);
-                const payload = currentWorkspaceId
-                    ? {
-                          workspaceId: currentWorkspaceId,
-                          requestId,
-                          message: userMessage,
-                          ...(useWebSearch ? { useWebSearch: true } : {}),
-                      }
-                    : {
-                          workspaceId: null,
-                          requestId,
-                          messages: [...currentMessages, userMessage],
-                          fileData: fileDataRef.current,
-                          ...(useWebSearch ? { useWebSearch: true } : {}),
-                      };
-
-                const res = await fetch("/api/gen-ai-code", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    signal: abortController.signal,
-                    body: JSON.stringify(payload),
-                });
-                runTimer.mark("response");
-
-                if ([401, 402, 403, 409, 429].includes(res.status)) {
-                    await explainRefusal(res, "This can't run right now. Please try again.");
-                    cancelRun(preGenerateFileData);
-                    setMessages((prev) => prev.slice(0, -1));
-                    return false;
-                }
-                if (!res.ok || !res.body) {
-                    let errMsg = "Zephyre can't be reached right now. Please try again in a minute.";
-                    try {
-                        const errData = await res.json();
-                        errMsg = errData.message || errData.error || errMsg;
-                    } catch {
-                        const text = await res.text().catch(() => "");
-                        if (text) errMsg = text.slice(0, 150);
-                    }
-                    throw new Error(errMsg);
-                }
-
-                const reader = res.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = "";
-                let receivedDone = false;
-                let receivedError = false;
-
-                try {
-                    while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-
-                        buffer += decoder.decode(value, { stream: true });
-                        const lines = buffer.split("\n\n");
-                        buffer = lines.pop() ?? "";
-                        // Example buffer after a few chunks might look like:
-                        //   "data: {...}\n\ndata: {...}\n\ndata: {inc"
-                        // After split:
-                        //   ["data: {...}", "data: {...}", "data: {inc"]
-
-
-                        for (const line of lines) {
-                            if (!line.startsWith("data: ")) continue;
-                            let event;
-                            try {
-                                event = JSON.parse(line.slice(6));
-                            } catch {
-                                continue; // skip malformed SSE lines
-                            }
-                            runTimer.markOnce("firstEvent");
-
-                            if (event.type === "workspace_created" && typeof event.workspaceId === "string") {
-                                workspaceIdRef.current = event.workspaceId;
-                                setWorkspaceId(event.workspaceId);
-                                window.history.replaceState(
-                                    null,
-                                    "",
-                                    `/workspace?id=${event.workspaceId}`
-                                );
-                            } else if (event.type === "plan" && event.plan) {
-                                updateLivePlan(event.plan as AgentPlanData);
-                            } else if (event.type === "status") {
-                                // Gemini thought label / structured agent step
-                                pushStep(event.message, event.kind, event.meta);
-                            } else if (
-                                event.type === "thought" &&
-                                typeof event.text === "string"
-                            ) {
-                                appendThoughtDetail(
-                                    typeof event.heading === "string" ? event.heading : null,
-                                    event.text
-                                );
-                            } else if (
-                                event.type === "file" &&
-                                typeof event.path === "string" &&
-                                typeof event.code === "string"
-                            ) {
-                                saverRef.current.reset();
-                                runTimer.markOnce("firstFile");
-                                enqueueStreamedFile(event.path, event.code);
-                                pushStep(`Writing ${event.path}`, "file", {
-                                    filePath: event.path,
-                                    lineCount: event.code.split("\n").length,
-                                });
-                            } else if (event.type === "done") {
-                                receivedDone = true;
-                                runTimer.mark("done");
-                                runTimer.flush({ workspaceId: event.workspaceId, requestId });
-                                try {
-                                    sessionStorage.removeItem("zephyre_pending_project");
-                                } catch {}
-                                completeSteps();
-                                saverRef.current.reset();
-                                setWorkspaceId(event.workspaceId);
-                                finalizeAuthoritative(event.fileData);
-                                if (typeof event.version === "number") {
-                                    saverRef.current.setVersion(event.version);
-                                }
-                                if (Array.isArray(event.snapshots)) {
-                                    setSnapshots(event.snapshots);
-                                }
-                                publishAccount({ credits: event.creditsRemaining });
-                                setMobileView("preview");
-                                const fallbackProcess: AgentProcessData | undefined =
-                                    event.agentProcess ||
-                                    (statusLogRef.current.length > 0
-                                        ? {
-                                              mode: runMode,
-                                              ...(livePlanRef.current ? { plan: livePlanRef.current } : {}),
-                                              steps: statusLogRef.current.map((s) => ({
-                                                  ...s,
-                                                  status: "done" as const,
-                                              })),
-                                              ...(liveReasoningRef.current
-                                                  ? { reasoningText: liveReasoningRef.current }
-                                                  : {}),
-                                          }
-                                        : undefined);
-                                setMessages((prev) =>
-                                    sanitizeMessagesForPersistence([
-                                        ...prev,
-                                        {
-                                            role: "assistant",
-                                            content: event.assistantMessage,
-                                            ...(fallbackProcess ? { agentProcess: fallbackProcess } : {}),
-                                        },
-                                    ])
-                                );
-                                window.history.replaceState(
-                                    null,
-                                    "",
-                                    `/workspace?id=${event.workspaceId}`
-                                );
-                            } else if (event.type === "error") {
-                                receivedError = true;
-                                toast.error(event.message);
-                                cancelRun(preGenerateFileData);
-                                setMessages((prev) => prev.slice(0, -1));
-                                return false;
-                            }
-                        }
-                    }
-
-                    if (!receivedDone && !receivedError && !userStoppedRef.current) {
-                        toast.error("Connection ended before finishing. Please try again.");
-                        cancelRun(preGenerateFileData);
-                        setMessages((prev) => prev.slice(0, -1));
-                        return false;
-                    }
-                } catch (streamErr) {
-                    if (receivedDone) {
-                        return true;
-                    }
-                    if (streamErr instanceof Error && streamErr.name === "AbortError") {
-                        throw streamErr;
-                    }
-                    // Mobile connection dropped mid-stream: check if the server already saved this requestId
-                    if (currentWorkspaceId && !userStoppedRef.current) {
-                        try {
-                            const recData = await waitForRunOutcome(async () => {
-                                const recRes = await fetch(`/api/workspace/${encodeURIComponent(currentWorkspaceId)}`, {
-                                    cache: "no-store",
-                                });
-                                return recRes.ok ? recRes.json() : null;
-                            }, requestId);
-                            if (recData) {
-                                saverRef.current.reset();
-                                setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
-                                snapToAuthoritative(parseFileData(recData.workspace.fileData));
-                                if (typeof recData.workspace.version === "number") {
-                                    saverRef.current.setVersion(recData.workspace.version);
-                                }
-                                if (Array.isArray(recData.workspace.snapshots)) {
-                                    setSnapshots(recData.workspace.snapshots);
-                                }
-                                if (typeof recData.workspace.sandboxId === "string" || recData.workspace.sandboxId === null) {
-                                    setWorkspaceSandboxId(recData.workspace.sandboxId);
-                                }
-                                if (typeof recData.credits === "number") {
-                                    publishAccount({ credits: recData.credits });
-                                }
-                                toast.success("Reconnected — your changes were saved.");
-                                return true;
-                            }
-                        } catch {
-                            // Fall through to standard error recovery message
-                        }
-                    }
-                    console.error("Stream reading error:", streamErr);
-                    toast.error("Connection lost, please try again");
-                    cancelRun(preGenerateFileData);
-                    setMessages((prev) => prev.slice(0, -1));
-                    return false;
-                }
-                return true;
-            } catch (err) {
-                // User-initiated stop — silently roll back the user message
-                if (err instanceof Error && err.name === "AbortError") {
-                    cancelRun(preGenerateFileData);
-                    setMessages((prev) => prev.slice(0, -1));
-                    return true;
-                }
-                console.error(err);
-                toast.error(
-                    err instanceof Error ? err.message : "Something went wrong."
-                );
-                cancelRun(preGenerateFileData);
-                setMessages((prev) => prev.slice(0, -1));
-                return false;
-            } finally {
-                inFlightRunRef.current = false;
-                generateAbortRef.current = null;
-                setIsGenerating(false);
-                updateStatusLog([]);
-                updateLivePlan(null);
-                updateLiveReasoning("");
-            }
+            const requestId = options?.requestId ?? newRequestId();
+            const text = displayContent ?? prompt;
+            rememberRun({ requestId, workspaceId: currentWorkspaceId, text });
+            const body = JSON.stringify({
+                requestId,
+                ...(currentWorkspaceId
+                    ? { workspaceId: currentWorkspaceId, message: userMessage }
+                    : { workspaceId: null, messages: [...messagesBefore, userMessage], fileData: filesBefore }),
+                ...(options?.useWebSearch ? { useWebSearch: true } : {}),
+            });
+            return watchRun({
+                requestId,
+                mode,
+                text,
+                filesBefore,
+                messagesBefore,
+                start: (signal) =>
+                    fetch("/api/gen-ai-code", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        signal,
+                        body,
+                    }),
+            });
         },
-        [appendThoughtDetail, beginRun, cancelRun, completeSteps, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, pushStep, snapToAuthoritative, updateLivePlan, updateLiveReasoning, updateStatusLog, saveEdits]
+        [beginRun, cancelRun, credits, fileDataRef, isGenerating, isImproving, saveEdits, updateLivePlan, updateLiveReasoning, updateStatusLog, watchRun]
     );
 
     const handleImprove = useCallback(
@@ -685,11 +674,10 @@ export function WorkspaceClient({
                 refuseForCredits(ACTION_COST.polish, credits);
                 return false;
             }
-            if (!workspaceIdRef.current) return false;
-
+            const currentWorkspaceId = workspaceIdRef.current;
             // Read fileData from ref — never stale, never causes recreating this fn
-            const currentFileData = fileDataRef.current;
-            if (!currentFileData) return false;
+            const filesBefore = fileDataRef.current;
+            if (!currentWorkspaceId || !filesBefore) return false;
 
             inFlightRunRef.current = true;
             setIsImproving(true);
@@ -697,265 +685,102 @@ export function WorkspaceClient({
             updateLivePlan(null);
             updateLiveReasoning("");
             updateStatusLog([{ label: "Zephyre agent starting…", status: "running", kind: "thought" }]);
-            beginRun(currentFileData);
+            beginRun(filesBefore);
 
             const cleanDisplay = options?.displayContent?.trim();
-            setMessages((prev) => [
-                ...prev,
+            const messagesBefore = messagesRef.current;
+            setMessages([
+                ...messagesBefore,
                 { role: "user", content: cleanDisplay || userRequest },
                 { role: "assistant", content: "" }, // placeholder, updated live
             ]);
 
             if (!(await saveEdits())) {
-                cancelRun(currentFileData);
-                setMessages((prev) => prev.slice(0, -2));
+                cancelRun(filesBefore);
+                setMessages(messagesBefore);
                 inFlightRunRef.current = false;
                 setIsImproving(false);
                 updateStatusLog([]);
                 return false;
             }
 
-            const requestId =
-                typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-                    ? crypto.randomUUID()
-                    : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-            userStoppedRef.current = false;
-            // Create a fresh AbortController for this request
-            const abortController = new AbortController();
-            improveAbortRef.current = abortController;
-
-            try {
-                const res = await fetch("/api/improve", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    signal: abortController.signal,
-                    body: JSON.stringify({
-                        workspaceId: workspaceIdRef.current,
-                        requestId,
-                        userRequest,
-                        ...(cleanDisplay ? { displayContent: cleanDisplay } : {}),
-                        ...(typeof options?.useWebSearch === "boolean"
-                            ? { useWebSearch: options.useWebSearch }
-                            : {}),
+            const requestId = newRequestId();
+            const text = cleanDisplay || userRequest;
+            rememberRun({ requestId, workspaceId: currentWorkspaceId, text });
+            const body = JSON.stringify({
+                workspaceId: currentWorkspaceId,
+                requestId,
+                userRequest,
+                ...(cleanDisplay ? { displayContent: cleanDisplay } : {}),
+                ...(typeof options?.useWebSearch === "boolean" ? { useWebSearch: options.useWebSearch } : {}),
+            });
+            return watchRun({
+                requestId,
+                mode: "improve",
+                text,
+                filesBefore,
+                messagesBefore,
+                start: (signal) =>
+                    fetch("/api/improve", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        signal,
+                        body,
                     }),
-                });
-
-                if ([401, 402, 403, 409, 429].includes(res.status)) {
-                    await explainRefusal(res, "This can't run right now. Please try again.");
-                    cancelRun(currentFileData);
-                    setMessages((prev) => prev.slice(0, -2));
-                    return false;
-                }
-                if (!res.ok || !res.body) {
-                    let errMsg = "Zephyre can't be reached right now. Please try again in a minute.";
-                    try {
-                        const errData = await res.json();
-                        errMsg = errData.message || errData.error || errMsg;
-                    } catch {
-                        const text = await res.text().catch(() => "");
-                        if (text) errMsg = text.slice(0, 150);
-                    }
-                    throw new Error(errMsg);
-                }
-
-                const reader = res.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = "";
-                let accumulatedThinking = "";
-
-                let receivedDone = false;
-                let receivedError = false;
-
-                try {
-                    while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-
-                        buffer += decoder.decode(value, { stream: true });
-                        const lines = buffer.split("\n\n");
-                        buffer = lines.pop() ?? "";
-
-                        for (const line of lines) {
-                            if (!line.startsWith("data: ")) continue;
-                            let event;
-                            try {
-                                event = JSON.parse(line.slice(6));
-                            } catch {
-                                continue; // skip malformed SSE lines
-                            }
-
-                            if (event.type === "plan" && event.plan) {
-                                updateLivePlan(event.plan as AgentPlanData);
-                            } else if (event.type === "status") {
-                                pushStep(event.message, event.kind, event.meta);
-                            } else if (
-                                event.type === "thought" &&
-                                typeof event.text === "string"
-                            ) {
-                                appendThoughtDetail(
-                                    typeof event.heading === "string" ? event.heading : null,
-                                    event.text
-                                );
-                            } else if (event.type === "thinking") {
-                                // Live reasoning/tool status text from improve agent
-                                accumulatedThinking += event.text;
-                                setMessages((prev) => {
-                                    const updated = [...prev];
-                                    updated[updated.length - 1] = {
-                                        role: "assistant",
-                                        content: accumulatedThinking,
-                                    };
-                                    return updated;
-                                });
-                            } else if (
-                                event.type === "file_patch" &&
-                                typeof event.path === "string" &&
-                                typeof event.code === "string"
-                            ) {
-                                // Stream directly into visual Explorer + Editor while keeping authoritative state isolated
-                                enqueueStreamedFile(event.path, event.code);
-                                pushStep(`Editing ${event.path}`, "file", {
-                                    filePath: event.path,
-                                    lineCount: event.code.split("\n").length,
-                                    ...(typeof event.reason === "string" ? { detail: event.reason } : {}),
-                                });
-                            } else if (event.type === "done") {
-                                receivedDone = true;
-                                completeSteps();
-                                // Finalize authoritative files for E2B/ZIP/DB while animation converges cleanly
-                                saverRef.current.reset();
-                                finalizeAuthoritative(event.fileData);
-                                if (typeof event.version === "number") {
-                                    saverRef.current.setVersion(event.version);
-                                }
-                                if (Array.isArray(event.snapshots)) {
-                                    setSnapshots(event.snapshots);
-                                }
-                                publishAccount({ credits: event.creditsRemaining });
-                                const persistedProcess: AgentProcessData | undefined =
-                                    event.agentProcess ||
-                                    (statusLogRef.current.length > 0
-                                        ? {
-                                              mode: "improve",
-                                              ...(livePlanRef.current ? { plan: livePlanRef.current } : {}),
-                                              steps: statusLogRef.current.map((s) => ({
-                                                  ...s,
-                                                  status: "done" as const,
-                                              })),
-                                              ...(liveReasoningRef.current
-                                                  ? { reasoningText: liveReasoningRef.current }
-                                                  : {}),
-                                          }
-                                        : undefined);
-                                // Replace streaming placeholder with final summary + persisted trace
-                                setMessages((prev) => {
-                                    const updated = [...prev];
-                                    updated[updated.length - 1] = {
-                                        role: "assistant",
-                                        content: event.summary,
-                                        ...(persistedProcess ? { agentProcess: persistedProcess } : {}),
-                                    };
-                                    return sanitizeMessagesForPersistence(updated);
-                                });
-                            } else if (event.type === "error") {
-                                receivedError = true;
-                                toast.error(event.message);
-                                cancelRun(currentFileData);
-                                setMessages((prev) => prev.slice(0, -2));
-                                return false;
-                            }
-                        }
-                    }
-
-                    if (!receivedDone && !receivedError && !userStoppedRef.current) {
-                        toast.error("Connection ended before finishing. Please try again.");
-                        cancelRun(currentFileData);
-                        setMessages((prev) => prev.slice(0, -2));
-                        return false;
-                    }
-                } catch (streamErr) {
-                    if (receivedDone) {
-                        return true;
-                    }
-                    if (streamErr instanceof Error && streamErr.name === "AbortError") {
-                        throw streamErr;
-                    }
-                    const recoveryWorkspaceId = workspaceIdRef.current;
-                    if (recoveryWorkspaceId && !userStoppedRef.current) {
-                        try {
-                            const recData = await waitForRunOutcome(async () => {
-                                const recRes = await fetch(`/api/workspace/${encodeURIComponent(recoveryWorkspaceId)}`, {
-                                    cache: "no-store",
-                                });
-                                return recRes.ok ? recRes.json() : null;
-                            }, requestId);
-                            if (recData) {
-                                saverRef.current.reset();
-                                setMessages(sanitizeMessagesForPersistence(parseMessages(recData.workspace.messages)));
-                                snapToAuthoritative(parseFileData(recData.workspace.fileData));
-                                if (typeof recData.workspace.version === "number") {
-                                    saverRef.current.setVersion(recData.workspace.version);
-                                }
-                                if (Array.isArray(recData.workspace.snapshots)) {
-                                    setSnapshots(recData.workspace.snapshots);
-                                }
-                                if (typeof recData.workspace.sandboxId === "string" || recData.workspace.sandboxId === null) {
-                                    setWorkspaceSandboxId(recData.workspace.sandboxId);
-                                }
-                                if (typeof recData.credits === "number") {
-                                    publishAccount({ credits: recData.credits });
-                                }
-                                toast.success("Reconnected — improvements were saved.");
-                                return true;
-                            }
-                        } catch {}
-                    }
-                    console.error("Stream reading error:", streamErr);
-                    toast.error("Connection lost, please try again");
-                    cancelRun(currentFileData);
-                    setMessages((prev) => prev.slice(0, -2));
-                    return false;
-                }
-                return true;
-            } catch (err) {
-                // User-initiated stop — silently roll back the user + placeholder messages
-                if (err instanceof Error && err.name === "AbortError") {
-                    cancelRun(currentFileData);
-                    setMessages((prev) => prev.slice(0, -2));
-                    return true;
-                }
-                toast.error(err instanceof Error ? err.message : "Improve failed.");
-                cancelRun(currentFileData);
-                setMessages((prev) => prev.slice(0, -2));
-                return false;
-            } finally {
-                inFlightRunRef.current = false;
-                improveAbortRef.current = null;
-                setIsImproving(false);
-                updateStatusLog([]);
-                updateLivePlan(null);
-                updateLiveReasoning("");
-            }
+            });
         },
-        [appendThoughtDetail, beginRun, cancelRun, completeSteps, credits, enqueueStreamedFile, finalizeAuthoritative, fileDataRef, isGenerating, isImproving, pushStep, snapToAuthoritative, updateLivePlan, updateLiveReasoning, updateStatusLog, saveEdits]
+        [beginRun, cancelRun, credits, fileDataRef, isGenerating, isImproving, saveEdits, updateLivePlan, updateLiveReasoning, updateStatusLog, watchRun]
     );
 
-    // Cancel whichever stream is currently in-flight
-    const handleStop = useCallback(() => {
-        userStoppedRef.current = true;
-        generateAbortRef.current?.abort();
-        improveAbortRef.current?.abort();
-        // The server settles the run after the connection closes. Show the balance it decided on.
-        window.setTimeout(async () => {
+    // Opened while a build is going, for example after a refresh: join it instead of losing sight of it.
+    useEffect(() => {
+        if (!workspace) return;
+        const remembered = rememberedRun(workspace.id);
+        const isSaved = remembered?.requestId === workspace.activeRequestId;
+        const requestId = pendingRequestId(workspace.activeRequestId) ?? (isSaved ? null : remembered?.requestId);
+        if (!requestId) {
+            if (remembered) forgetRun();
+            return;
+        }
+        // One tick later, because React mounts twice in development.
+        const timer = setTimeout(async () => {
             if (inFlightRunRef.current) return;
-            const account = await getUserCreditInfo().catch(() => null);
-            if (!account || inFlightRunRef.current) return;
-            publishAccount(account);
-            if (account.credits < credits) {
-                toast.info(`This run was charged. After code appears, ${FREE_STOPS_PER_DAY} stops a day are free.`);
-            }
-        }, 2500);
-    }, [credits]);
+            inFlightRunRef.current = true;
+            let message: Message | undefined;
+            setIsGenerating(true);
+            updateStatusLog([{ label: REJOINING, status: "running", kind: "status" }]);
+            beginRun(fileDataRef.current);
+            const isGoingWell = await watchRun({
+                requestId,
+                mode: modeOf("", fileDataRef.current),
+                text: remembered?.text,
+                filesBefore: fileDataRef.current,
+                messagesBefore: withoutUnanswered(messagesRef.current),
+                onMessage: (sent) => (message = sent),
+            });
+            if (isGoingWell) return;
+            setReturnedMessage(message ?? (remembered?.text ? { role: "user", content: remembered.text } : unanswered(messagesRef.current)));
+        }, 0);
+        return () => clearTimeout(timer);
+        // Only what the page was opened with counts.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // Ends the run on the server too, wherever it was started from.
+    const handleStop = useCallback(async () => {
+        const run = activeRunRef.current;
+        if (!run) return;
+        run.controller.abort();
+        if (!(await stopRun(run.requestId))) {
+            toast.error("Stop didn't reach the server, so this build may still finish. Reload the page to see it.");
+            return;
+        }
+        if (inFlightRunRef.current) return;
+        const account = await refreshAccount();
+        if (account && account.credits < credits) {
+            toast.info(`This run was charged. After code appears, ${FREE_STOPS_PER_DAY} stops a day are free.`);
+        }
+    }, [credits, refreshAccount]);
 
     const handleFilePatch = useCallback(
         (patches: FileData, options?: { replaceFiles?: boolean }) => {
@@ -1062,6 +887,7 @@ export function WorkspaceClient({
                             liveRunMode={liveRunMode}
                             credits={credits}
                             initialPrompt={initialPrompt}
+                            returnedMessage={returnedMessage}
                             onGenerate={handleGenerate}
                             onStop={handleStop}
                             workspaceId={workspaceId}

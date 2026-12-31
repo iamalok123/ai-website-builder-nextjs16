@@ -31,6 +31,7 @@ if (!databaseUrl || !["localhost", "127.0.0.1"].includes(new URL(databaseUrl).ho
 }
 
 const PORT = Number(process.env.PLAYWRIGHT_PORT || 3099);
+const GEMINI_PORT = Number(process.env.FAKE_GEMINI_PORT || 3098);
 const baseURL = process.env.PLAYWRIGHT_BASE_URL || `http://localhost:${PORT}`;
 const authEnv = {
     BETTER_AUTH_SECRET: "browser-tests-only-0123456789abcdef",
@@ -54,7 +55,12 @@ export default defineConfig({
         trace: "on-first-retry",
         screenshot: "only-on-failure",
     },
-    webServer: {
+    webServer: [{
+        command: "node tests/e2e/fake-gemini.mjs",
+        url: `http://127.0.0.1:${GEMINI_PORT}`,
+        reuseExistingServer: !process.env.CI,
+        env: { FAKE_GEMINI_PORT: String(GEMINI_PORT) },
+    }, {
         // The build that ships, not the development server: faster pages and the real sign-in.
         command: `${process.env.E2E_SKIP_BUILD ? "" : "node ./node_modules/next/dist/bin/next build && "}node ./node_modules/next/dist/bin/next start -p ${PORT}`,
         url: `${baseURL}/api/health`,
@@ -70,6 +76,13 @@ export default defineConfig({
                 STRIPE_SECRET_KEY: "",
                 NODE_ENV: "production",
                 ARCJET_KEY: "",
+                // Tests never spend a real quota or write to a real dashboard.
+                GEMINI_API_KEY: "e2e",
+                GOOGLE_GEMINI_BASE_URL: `http://127.0.0.1:${GEMINI_PORT}`,
+                TAVILY_API_KEY: "",
+                E2B_API_KEY: "",
+                E2B_SANDBOX_API_KEY: "",
+                INNGEST_EVENT_KEY: "",
                 ...authEnv,
                 NEXT_DIST_DIR: ".next-playwright/browser",
                 NEXT_TSCONFIG_PATH: "tsconfig.playwright.json",
@@ -77,6 +90,6 @@ export default defineConfig({
                 (entry): entry is [string, string] => typeof entry[1] === "string"
             )
         ),
-    },
+    }],
     projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

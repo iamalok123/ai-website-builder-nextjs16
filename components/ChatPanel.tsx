@@ -27,6 +27,7 @@ import { suggestNextPrompts } from "@/lib/run-activity";
 import { ACTION_COST, LOW_CREDIT_THRESHOLD, type Plan } from "@/lib/plans/catalog";
 import { hasFeature } from "@/lib/plans/entitlements";
 import { openPricing } from "@/lib/pricing-dialog";
+import { PENDING_PROJECT_KEY } from "@/lib/run-client";
 import { refuseForCredits } from "@/lib/run-refusal";
 import type {
     AgentPlanData,
@@ -48,11 +49,13 @@ interface ChatPanelProps {
     liveRunMode?: AgentRunMode;
     credits: number;
     initialPrompt: string | null;
+    /** A message whose build ended without a result, to put back in the box. */
+    returnedMessage?: Message | null;
     onGenerate: (
         prompt: string,
         attachmentOrUrl?: AttachedFile[] | string,
         displayContent?: string,
-        options?: { useWebSearch?: boolean }
+        options?: { useWebSearch?: boolean; requestId?: string }
     ) => Promise<boolean>;
     onStop: () => void;
     workspaceId: string | null;
@@ -74,6 +77,8 @@ interface ChatPanelProps {
 const LOW_CREDIT_KEY = "zephyre_low_credit_reminder";
 
 interface PendingProject {
+    /** Stays the same across refreshes, so the server builds this prompt only once. */
+    requestId?: string;
     prompt?: string;
     useWebSearch?: boolean;
     attachedFiles?: AttachedFile[];
@@ -81,8 +86,15 @@ interface PendingProject {
 
 function readPendingProject(): PendingProject | null {
     try {
-        const raw = sessionStorage.getItem("zephyre_pending_project");
-        return raw ? (JSON.parse(raw) as PendingProject) : null;
+        const raw = sessionStorage.getItem(PENDING_PROJECT_KEY);
+        if (!raw) return null;
+        const pending = JSON.parse(raw) as PendingProject;
+        if (pending.requestId) return pending;
+        const withId = { ...pending, requestId: crypto.randomUUID() };
+        try {
+            sessionStorage.setItem(PENDING_PROJECT_KEY, JSON.stringify(withId));
+        } catch {}
+        return withId;
     } catch {
         return null;
     }
@@ -98,6 +110,7 @@ export function ChatPanel({
     liveRunMode = "generate",
     credits,
     initialPrompt,
+    returnedMessage,
     onGenerate,
     onStop,
     workspaceId,
@@ -122,8 +135,8 @@ export function ChatPanel({
     const research = useDeepResearch({ workspaceId, appTitle, workspaceFilePaths, onBrief: setInput });
 
     /** Sends a message, and puts it back in the box when the run was refused or lost. */
-    const send = async (prompt: string, typed: string, attachments: AttachedFile[], useWebSearch: boolean) => {
-        if (await onGenerate(prompt, attachments, undefined, { useWebSearch })) return;
+    const send = async (prompt: string, typed: string, attachments: AttachedFile[], useWebSearch: boolean, requestId?: string) => {
+        if (await onGenerate(prompt, attachments, undefined, { useWebSearch, requestId })) return;
         setInput((current) => current || typed);
         setPendingFiles((current) => (current.length > 0 ? current : attachments));
     };
@@ -149,7 +162,8 @@ export function ChatPanel({
     };
 
     useEffect(() => {
-        if (hasAutoSubmittedRef.current || messages.length > 0) return;
+        // A stored prompt is for a new project, never for one that is already open.
+        if (hasAutoSubmittedRef.current || workspaceId || messages.length > 0) return;
         const pending = readPendingProject();
         const searchFromUrl = new URLSearchParams(window.location.search).get("webSearch") === "1";
 
@@ -161,7 +175,7 @@ export function ChatPanel({
             return;
         }
 
-        // The stored prompt stays until generation completes, so a refresh mid-run keeps its attachments.
+        // The stored prompt stays until the run ends, so a refresh before the project exists joins the same run.
         const prompt = pending?.prompt;
         if (!prompt) {
             // Only the address holds a prompt, and anyone can send such a link. Its reader decides to spend credits.
@@ -173,15 +187,24 @@ export function ChatPanel({
             return () => clearTimeout(fill);
         }
 
-        // Wait one tick: in development React mounts twice, and the first unmount aborts any run
+        // Wait one tick: in development React mounts twice, and the first unmount stops watching any run
         // already started, which would leave the prompt marked as sent but never answered.
         const timer = setTimeout(() => {
             hasAutoSubmittedRef.current = true;
-            void send(prompt, prompt, pending.attachedFiles ?? [], Boolean(pending.useWebSearch || searchFromUrl));
+            void send(prompt, prompt, pending.attachedFiles ?? [], Boolean(pending.useWebSearch || searchFromUrl), pending.requestId);
         }, 0);
         return () => clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [noCredits]);
+
+    // Written this way because the message can come back at any time, also after the page was reloaded.
+    const [lastReturned, setLastReturned] = useState<Message | null>(null);
+    if (returnedMessage && returnedMessage !== lastReturned) {
+        setLastReturned(returnedMessage);
+        setInput((current) => current || returnedMessage.displayContent || returnedMessage.content);
+        const files = returnedMessage.attachedFiles?.filter((file) => file.url || file.content) ?? [];
+        setPendingFiles((current) => (current.length > 0 ? current : files));
+    }
 
     // One quiet reminder per visit, while there is still enough to finish something.
     useEffect(() => {

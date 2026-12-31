@@ -643,7 +643,7 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     }
   });
 
-  it("enforces atomic credit lock, refunds reserved credit on client abort, and loads authoritative workspace state from Postgres", async () => {
+  it("enforces atomic credit lock, refunds reserved credit on Stop, and loads authoritative workspace state from Postgres", async () => {
     const { POST: genPost } = await import("@/app/api/gen-ai-code/route");
     const { GET: getWorkspace } = await import("@/app/api/workspace/[id]/route");
 
@@ -666,8 +666,8 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     expect(raceRes.status).toBe(402);
     expect(mockStreamGemini).not.toHaveBeenCalled();
 
-    // 2. Client abort skips workspace save and refunds reserved credit, while passing externalSignal & loading server files/messages
-    const abortController = new AbortController();
+    // 2. Stop skips workspace save and refunds reserved credit, while passing externalSignal & loading server files/messages
+    const { runHub } = await import("@/lib/run-hub");
     mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 5, plan: "free" });
     mockWorkspaceFindUnique.mockResolvedValueOnce({
       id: "ws_auth_1",
@@ -681,14 +681,14 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
 
     mockStreamGemini.mockImplementationOnce(async (opts: { externalSignal?: AbortSignal }) => {
       expect(opts.externalSignal).toBeDefined();
-      abortController.abort();
+      void runHub.stop("db_user_a", "req-abort-1");
+      expect(opts.externalSignal!.aborted).toBe(true);
       throw new Error("Request aborted");
     });
 
     const abortRes = await genPost(
       new NextRequest("http://localhost/api/gen-ai-code", {
         method: "POST",
-        signal: abortController.signal,
         body: JSON.stringify({
           workspaceId: "ws_auth_1",
           userId: "db_user_a",

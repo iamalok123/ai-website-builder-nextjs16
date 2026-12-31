@@ -213,3 +213,12 @@ it("copies a project completely, and deleting the copy leaves the original", asy
     expect((await saved(workspaceId)).code).toBe("one");
     expect(await db.workspaceSnapshot.count({ where: { workspaceId: copy.id! } })).toBe(0);
 });
+
+it("copying is limited, so one account can't fill the shared database", async () => {
+    await signIn();
+    const { workspaceId } = await build(null, "one");
+    const results = [];
+    for (let i = 0; i < 21; i++) results.push((await duplicateProject(workspaceId)).success);
+    expect(results.filter(Boolean)).toHaveLength(20);
+    expect(results.at(-1)).toBe(false);
+});

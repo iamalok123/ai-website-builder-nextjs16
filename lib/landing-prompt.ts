@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { PENDING_PROJECT_KEY } from "@/lib/run-client";
 import type { AttachedFile } from "@/types/workspace";
 
 /**
@@ -58,7 +59,7 @@ export function persistPendingProject({ prompt, webSearch, files }: LandingPromp
     const store = (attachedFiles: AttachedFile[]) => {
         try {
             sessionStorage.setItem(
-                "zephyre_pending_project",
+                PENDING_PROJECT_KEY,
                 JSON.stringify({
                     prompt: prompt.trim(),
                     ...(webSearch ? { useWebSearch: true } : {}),
@@ -73,7 +74,7 @@ export function persistPendingProject({ prompt, webSearch, files }: LandingPromp
     if (store(files)) return "all";
     try {
         // An older prompt must not be built in place of this one.
-        sessionStorage.removeItem("zephyre_pending_project");
+        sessionStorage.removeItem(PENDING_PROJECT_KEY);
     } catch {}
     return files.length > 0 && store([]) ? "prompt" : "nothing";
 }

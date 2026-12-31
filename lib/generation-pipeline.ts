@@ -387,6 +387,23 @@ export interface CommitWorkspaceTurnOptions {
     fallbackCredits: number;
 }
 
+/** The build took minutes, so a database that is away for a moment must not throw it away. */
+const SAVE_RETRY_MS = [600, 3_000, 10_000];
+
+async function saveWithRetries<T>(save: () => Promise<T>): Promise<T> {
+    for (const wait of SAVE_RETRY_MS) {
+        try {
+            return await save();
+        } catch (err) {
+            // The project was deleted meanwhile. Trying again can't bring it back.
+            if ((err as { code?: string })?.code === "P2025") throw err;
+            console.warn(`[commitWorkspaceTurn] Save failed, trying again in ${wait} ms:`, err);
+            await new Promise((resolve) => setTimeout(resolve, wait));
+        }
+    }
+    return save();
+}
+
 /**
  * Atomically persists sanitized chat messages, updated codebase, workspace version increment,
  * normalized message records, and a compressed rollback snapshot, then returns summary state.
@@ -459,12 +476,7 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
             { maxWait: 10_000, timeout: 20_000 }
         );
     if (workspaceId) await keepCurrentVersion(workspaceId, userId, PLAN_LIMITS[plan].versions);
-    const savedWorkspace = await save().catch(async (err: unknown) => {
-        // The build itself took minutes. One short network problem should not throw it away.
-        console.warn("[commitWorkspaceTurn] Save failed, trying once more:", err);
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        return save();
-    });
+    const savedWorkspace = await saveWithRetries(save);
 
     const finalWorkspaceId = savedWorkspace.id;
     const savedVersion =

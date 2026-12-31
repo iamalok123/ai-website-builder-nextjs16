@@ -9,6 +9,7 @@ import {
     type CreditAccount,
     type Tx,
 } from "@/lib/credits/account";
+import { pendingRequestId, pendingRunMarker, RUN_SILENT_MS } from "@/lib/run-state";
 
 /**
  * A reservation is the receipt for one AI run.
@@ -87,6 +88,26 @@ async function priceable(tx: Tx, userId: string, action: CreditAction): Promise<
     return latest.length === FIXES_IN_A_ROW && latest.every((run) => run.action === "fix") ? "change" : "fix";
 }
 
+/** Runs whose server went away: a living one touches its project every few seconds. */
+async function silentRuns(
+    tx: Tx,
+    userId: string,
+    runs: Array<{ requestId: string; workspaceId: string | null; createdAt: Date }>
+): Promise<Set<string>> {
+    const before = new Date(Date.now() - RUN_SILENT_MS);
+    const old = runs.filter((run) => run.workspaceId && run.createdAt < before);
+    if (old.length === 0) return new Set();
+    const projects = await tx.workspace.findMany({
+        where: {
+            userId,
+            activeRequestId: { in: old.map((run) => pendingRunMarker(run.requestId)!) },
+            updatedAt: { lt: before },
+        },
+        select: { activeRequestId: true },
+    });
+    return new Set(projects.map((project) => pendingRequestId(project.activeRequestId)!));
+}
+
 /** Takes the price of a run up front, monthly credits first. */
 export async function reserveCredits(input: {
     userId: string;
@@ -107,15 +128,16 @@ export async function reserveCredits(input: {
             }),
             tx.creditReservation.findMany({
                 where: { userId, status: "reserved" },
-                select: { id: true, cost: true, purchasedPart: true, workspaceId: true, createdAt: true },
+                select: { id: true, cost: true, purchasedPart: true, workspaceId: true, requestId: true, createdAt: true },
             }),
         ]);
         if (repeat) return { ok: false, reason: "duplicate" };
 
         const cutoff = Date.now() - BLOCKING_RESERVATION_MS;
+        const silent = await silentRuns(tx, userId, active);
         const live = [];
         for (const run of active) {
-            if (run.createdAt.getTime() < cutoff) await releaseInTx(tx, account, run, "stale");
+            if (run.createdAt.getTime() < cutoff || silent.has(run.requestId)) await releaseInTx(tx, account, run, "stale");
             else live.push(run);
         }
         if (workspaceId && live.some((run) => run.workspaceId === workspaceId)) {

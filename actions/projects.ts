@@ -5,9 +5,14 @@ import { db } from "@/lib/prisma";
 import { getIdentity, getViewer, requireViewer } from "@/lib/auth/viewer";
 import { SIGNED_OUT } from "@/lib/auth/signed-out";
 import { hasFeature, upgradeMessage } from "@/lib/plans/entitlements";
+import { allowRequest } from "@/lib/rate-limit";
+import { runHub } from "@/lib/run-hub";
 import { killE2bSandbox } from "@/lib/e2b";
 import type { ProjectSummary } from "@/types/project";
 import { createClient } from "@supabase/supabase-js";
+
+/** Copies are free and all projects share one small database. */
+const DUPLICATE_LIMIT = [{ max: 20, windowMs: 60 * 60 * 1000 }];
 
 const SUPABASE_BUCKET = "workspace-images";
 
@@ -112,6 +117,9 @@ export async function duplicateProject(
     if (!hasFeature(viewer.plan, "duplicate_project")) {
         return { success: false, upgrade: true, error: upgradeMessage("duplicate_project") };
     }
+    if (!allowRequest(`duplicate:${viewer.userId}`, DUPLICATE_LIMIT)) {
+        return { success: false, error: "That's a lot of copies. Please try again in an hour." };
+    }
     try {
         const source = await db.workspace.findFirst({
             where: { id: workspaceId, userId: viewer.userId },
@@ -152,6 +160,8 @@ export async function deleteProject(workspaceId: string): Promise<{ success: boo
             return SIGNED_OUT;
         }
         const { userId } = identity;
+        // Nobody is waiting for its result any more.
+        await runHub.stopProject(userId, workspaceId);
 
         const workspace = await db.workspace.findFirst({
             where: { id: workspaceId, userId },

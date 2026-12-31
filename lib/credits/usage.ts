@@ -62,16 +62,3 @@ export async function claimDailyRun(
         },
     };
 }
-
-interface RunSource {
-    start: (controller: ReadableStreamDefaultController<Uint8Array>) => Promise<void>;
-    cancel: () => void;
-}
-
-/** Wraps a streaming run so its token use is saved. `context` may be completed while it runs. */
-export function trackedStream(context: UsageContext, source: RunSource): ReadableStream<Uint8Array> {
-    return new ReadableStream<Uint8Array>({
-        start: (controller) => withUsageTracking(context, () => source.start(controller)),
-        cancel: () => source.cancel(),
-    });
-}
