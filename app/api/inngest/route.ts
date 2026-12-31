@@ -1,11 +1,15 @@
 import { serve } from "inngest/next";
-import type { NextRequest } from "next/server";
+import { NextRequest } from "next/server";
 import { inngest, isInngestDevMode } from "@/lib/inngest/client";
 import { inngestFunctions } from "@/lib/inngest/functions";
+import { readBodyBytes } from "@/lib/request-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
+
+/** Far more than our small events need. The SDK itself would read any size before checking the signature. */
+const MAX_BODY_BYTES = 1024 * 1024;
 
 const handlers = serve({
     client: inngest,
@@ -28,17 +32,17 @@ function guarded(handler: Handler): Handler {
                 { status: 503 }
             );
         }
-        // Inngest always signs its requests. Answer unsigned ones (someone opening the
-        // URL in a browser, scanners) with the same 401 the SDK would send, minus its stack trace log.
-        if (
-            process.env.INNGEST_SIGNING_KEY &&
-            !isInngestDevMode() &&
-            req.method === "GET" &&
-            !req.headers.get("x-inngest-signature")
-        ) {
+        // Inngest always signs its requests. Answer unsigned ones (someone opening the URL in a browser,
+        // scanners) with the same 401 the SDK would send, minus its stack trace log. PUT asks for a sync,
+        // which the SDK answers without a signature.
+        if (!isInngestDevMode() && req.method !== "PUT" && !req.headers.get("x-inngest-signature")) {
             return Response.json({ message: "Unauthorized" }, { status: 401 });
         }
-        return handler(req, ctx);
+        if (!req.body) return handler(req, ctx);
+        const body = await readBodyBytes(req, MAX_BODY_BYTES);
+        if (!body) return Response.json({ message: "Too large" }, { status: 413 });
+        const checked = new NextRequest(req.url, { method: req.method, headers: req.headers, body: new Uint8Array(body) });
+        return handler(checked, ctx);
     };
 }
 

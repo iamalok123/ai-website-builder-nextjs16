@@ -1,4 +1,5 @@
 import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 
 const mockAjProtect = vi.fn();
@@ -21,27 +22,19 @@ describe("Proxy Quota Protection & Auth Routing (proxy.ts)", () => {
     });
   });
 
-  it("skips Arcjet calls for /api/sandbox/proxy subresources, AI routes, and router prefetches while protecting page loads", async () => {
+  it("runs for pages only, so API request bodies are never kept in memory before their check", async () => {
+    const { config } = await import("@/proxy");
+    const runs = (path: string) => unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: `http://localhost${path}` });
+    for (const page of ["/", "/workspace?id=ws_1", "/projects", "/password", "/apis", "/.env", "/wp-login"]) expect(runs(page), page).toBe(true);
+    for (const path of ["/api/gen-ai-code", "/api/sandbox", "/api/sandbox/proxy/sb_1/src/App.jsx", "/api/inngest", "/api/auth/sign-in/email", "/_next/static/x.js"]) {
+      expect(runs(path), path).toBe(false);
+    }
+  });
+
+  it("spends an Arcjet check on a visit, not on a prefetch", async () => {
     const { default: middleware } = await import("@/proxy");
-
-    // 1. Private sandbox proxy subresource must NOT trigger global Arcjet
-    await middleware(
-      new NextRequest("http://localhost/api/sandbox/proxy/sb_1/src/App.jsx"));
+    await middleware(new NextRequest("http://localhost/projects", { headers: { "next-router-prefetch": "1" } }));
     expect(mockAjProtect).not.toHaveBeenCalled();
-
-    // 2. /api/gen-ai-code uses dedicated route-level Arcjet, so global middleware must NOT double-count
-    await middleware(
-      new NextRequest("http://localhost/api/gen-ai-code", { method: "POST" }));
-    expect(mockAjProtect).not.toHaveBeenCalled();
-
-    // 3. Prefetch hover request must NOT consume Arcjet quota
-    await middleware(
-      new NextRequest("http://localhost/projects", {
-        headers: { "next-router-prefetch": "1" },
-      }));
-    expect(mockAjProtect).not.toHaveBeenCalled();
-
-    // 4. Genuine page navigation DOES invoke Arcjet global shield + bot check
     await middleware(new NextRequest("http://localhost/"));
     expect(mockAjProtect).toHaveBeenCalledTimes(1);
   });

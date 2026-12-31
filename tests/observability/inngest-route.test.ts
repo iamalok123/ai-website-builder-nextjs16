@@ -23,22 +23,30 @@ describe("/api/inngest guard", () => {
         expect(sdkHandler).not.toHaveBeenCalled();
     });
 
-    it("answers unsigned GETs with 401 without calling the SDK", async () => {
+    it("answers unsigned requests with 401 without calling the SDK", async () => {
         vi.stubEnv("INNGEST_SIGNING_KEY", "signkey-prod-test");
         vi.stubEnv("INNGEST_DEV", "");
-        const { GET } = await import("@/app/api/inngest/route");
-        const res = await GET(new NextRequest("https://app.test/api/inngest"), {});
-        expect(res.status).toBe(401);
+        const { GET, POST } = await import("@/app/api/inngest/route");
+        const url = "https://app.test/api/inngest";
+        expect((await GET(new NextRequest(url), {})).status).toBe(401);
+        expect((await POST(new NextRequest(url, { method: "POST", body: "{}" }), {})).status).toBe(401);
         expect(sdkHandler).not.toHaveBeenCalled();
     });
 
-    it("passes signed GETs and all PUT/POST requests to the SDK", async () => {
+    it("passes signed requests on unchanged, and refuses huge ones", async () => {
         vi.stubEnv("INNGEST_SIGNING_KEY", "signkey-prod-test");
         vi.stubEnv("INNGEST_DEV", "");
         const { GET, PUT, POST } = await import("@/app/api/inngest/route");
         await GET(new NextRequest("https://app.test/api/inngest", { headers: { "x-inngest-signature": "t=1&s=abc" } }), {});
         await PUT(new NextRequest("https://app.test/api/inngest", { method: "PUT" }), {});
-        await POST(new NextRequest("https://app.test/api/inngest", { method: "POST", body: "{}" }), {});
+        const post = (body: string) =>
+            POST(new NextRequest("https://app.test/api/inngest", { method: "POST", body, headers: { "x-inngest-signature": "t=1&s=abc" } }), {});
+        await post('{"a":"é"}');
+        expect(sdkHandler).toHaveBeenCalledTimes(3);
+        const [passed] = sdkHandler.mock.lastCall as unknown as [NextRequest];
+        expect(await passed.text()).toBe('{"a":"é"}');
+        expect(passed.headers.get("x-inngest-signature")).toBe("t=1&s=abc");
+        expect((await post("x".repeat(2_000_000))).status).toBe(413);
         expect(sdkHandler).toHaveBeenCalledTimes(3);
     });
 

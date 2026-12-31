@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getIdentity } from "@/lib/auth/viewer";
 import type { Identity } from "@/lib/auth/viewer";
 import { verifySandboxOwnership } from "@/lib/e2b";
+import { withBodyRoom } from "@/lib/body-gate";
 import { readBodyBytes, readBodyText } from "@/lib/request-body";
 import {
     extractE2bSandboxIdFromHost,
@@ -221,7 +222,11 @@ export async function forwardSandboxProxyRequest({
 
         const hasBody =
             req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS";
-        const bodyBuffer = hasBody ? await readBodyBytes(req, MAX_PROXY_BODY_BYTES) : undefined;
+        const read = hasBody
+            ? await withBodyRoom(req, identity.userId, () => readBodyBytes(req, MAX_PROXY_BODY_BYTES))
+            : undefined;
+        if (read && !read.ok) return read.response as NextResponse;
+        const bodyBuffer = read?.value;
         if (bodyBuffer === null) {
             return NextResponse.json({ error: "Request is too large" }, { status: 413 });
         }

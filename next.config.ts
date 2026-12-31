@@ -33,6 +33,10 @@ const nextConfig: NextConfig = {
   // Without this, proxy.ts can't tell a prefetch from a visit, and every link on a page costs an Arcjet check.
   skipProxyUrlNormalize: true,
   poweredByHeader: false,
+  experimental: {
+    // How much of a page request proxy.ts keeps in memory. Just above the 1 MB that a server action may have.
+    proxyClientMaxBodySize: "1100kb",
+  },
   async headers() {
     return [
       {

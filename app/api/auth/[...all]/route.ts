@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth/server";
+import { checkSignIn } from "@/lib/auth/sign-in-guard";
 import { checkSignUp } from "@/lib/auth/sign-up-guard";
 import { readBodyText, SMALL_BODY_BYTES } from "@/lib/request-body";
 
@@ -12,12 +13,14 @@ export async function POST(request: Request): Promise<Response> {
     const body = await readBodyText(request, SMALL_BODY_BYTES);
     if (body === null) return Response.json({ message: "Request is too large" }, { status: 413 });
 
-    if (new URL(request.url).pathname.replace(/\/+$/, "").endsWith("/sign-up/email")) {
+    const path = new URL(request.url).pathname.replace(/\/+$/, "");
+    const isSignUp = path.endsWith("/sign-up/email");
+    if (isSignUp || path.endsWith("/sign-in/email")) {
         // The auth library also reads HTML forms. Our own page only sends JSON, which is what gets checked.
         if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? "")) {
             return Response.json({ message: "Send JSON" }, { status: 415 });
         }
-        const refused = await checkSignUp(request, body);
+        const refused = isSignUp ? await checkSignUp(request, body) : checkSignIn(body);
         if (refused) return refused;
     }
     return auth.handler(

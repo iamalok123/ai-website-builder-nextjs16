@@ -57,16 +57,12 @@ function toSignIn(req: NextRequest) {
 
 /** Bot and attack protection. Returns a response only when the request must stop here. */
 async function guardRequest(req: NextRequest): Promise<NextResponse | null> {
-    const pathname = req.nextUrl.pathname;
-
-    // Reserve Arcjet's 10k/mo free quota for actual SSR page visits and route-level AI endpoints
-    // (/api/gen-ai-code and /api/improve run dedicated Arcjet protection in-route; skip API subresources/prefetches here)
-    const isApiRoute = pathname.startsWith("/api/");
+    // Arcjet's free quota is 10k checks a month, so it is kept for real page visits.
     const isPrefetch = req.method === "GET" && req.headers.has("next-router-prefetch");
 
     const isInternalProbe = process.env.NODE_ENV === "production" && !hasClientIp(req.headers);
 
-    if (!isApiRoute && !isInternalProbe) {
+    if (!isInternalProbe) {
         const isProduction = process.env.NODE_ENV === "production";
         if (isProduction && !withinPageLimit(req.headers)) {
             return new NextResponse("Too many requests. Please wait a minute.", { status: 429, headers: { "retry-after": "60" } });
@@ -98,13 +94,8 @@ async function guardRequest(req: NextRequest): Promise<NextResponse | null> {
     return null;
 }
 
-/** Health pings, signed Inngest calls and signed webhooks never carry a user. */
-const isMachineRoute = (pathname: string) =>
-    ["/api/health", "/api/webhooks", "/api/inngest"].some((prefix) => pathname.startsWith(prefix));
-
 export default async function proxy(req: NextRequest) {
     const { pathname } = req.nextUrl;
-    if (isMachineRoute(pathname)) return NextResponse.next();
     const blocked = await guardRequest(req);
     if (blocked) return blocked;
 
@@ -118,9 +109,8 @@ export default async function proxy(req: NextRequest) {
 
 export const config = {
     matcher: [
-        // Skip Next.js internals and all static files, unless found in search params
-        '/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)',
-        // Always run for API routes
-        '/(api|trpc)(.*)',
+        // Pages only. API routes check their callers themselves, and Next.js would keep the whole body
+        // of every request that comes through here in memory, before anyone has checked who sent it.
+        '/((?!_next|api/|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)',
     ],
-}
+};

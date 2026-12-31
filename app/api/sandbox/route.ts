@@ -26,6 +26,7 @@ import {
 import { buildSyncNpmInstallCommand, upgradeErrorBridge } from "@/lib/e2b-scripts";
 import { db } from "@/lib/prisma";
 import { parseJsonBodyWithSchema } from "@/lib/ai-request-schema";
+import { withBodyRoom } from "@/lib/body-gate";
 import { allowRequest, type RateRule } from "@/lib/rate-limit";
 import { sanitizeSandboxPath } from "@/lib/security";
 import { toSandboxRelativePath } from "@/lib/workspace-paths";
@@ -57,6 +58,11 @@ const MINUTE = 60_000;
 const CREATE_LIMIT: RateRule[] = [{ max: 12, windowMs: MINUTE }, { max: 90, windowMs: 60 * MINUTE }];
 const SCREENSHOT_LIMIT: RateRule[] = [{ max: 10, windowMs: MINUTE }];
 const OTHER_LIMIT: RateRule[] = [{ max: 240, windowMs: MINUTE }];
+/** Counted before the body is read, because reading it is the expensive part. */
+const ANY_LIMIT: RateRule[] = [{ max: 270, windowMs: MINUTE }];
+
+const tooManyRequests = () =>
+    NextResponse.json({ error: "Too many preview requests. Wait a minute, then try again." }, { status: 429 });
 
 /** The health check runs often. Tidying up once a minute is enough. */
 const TIDY_LIMIT = [{ max: 1, windowMs: 60 * 1000 }];
@@ -136,15 +142,15 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
     }
 
-    const parsed = await parseJsonBodyWithSchema(req, SandboxRequestSchema, MAX_SANDBOX_BODY_BYTES);
+    if (!allowRequest(`sandbox-any:${userId}`, ANY_LIMIT)) return tooManyRequests();
+    const read = await withBodyRoom(req, userId, () =>
+        parseJsonBodyWithSchema(req, SandboxRequestSchema, MAX_SANDBOX_BODY_BYTES)
+    );
+    if (!read.ok) return read.response;
+    const parsed = read.value;
     if (!parsed.ok) return parsed.response;
     const body = parsed.data;
-    if (!withinLimit(userId, body.action)) {
-        return NextResponse.json(
-            { error: "Too many preview requests. Wait a minute, then try again." },
-            { status: 429 }
-        );
-    }
+    if (!withinLimit(userId, body.action)) return tooManyRequests();
 
     try {
         const {

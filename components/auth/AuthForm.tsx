@@ -35,6 +35,9 @@ const ERROR_TEXT: Record<string, string> = {
 };
 
 export function errorText(error: AuthError, view?: AuthView): string {
+    if (error.code === "ACCOUNT_TRIES_USED") {
+        return "Too many tries for this account. Continue with Google, or try again in an hour.";
+    }
     if (error.status === 429) {
         return view === "sign-up"
             ? "Too many new accounts from your network. Continue with Google, or try again in an hour."

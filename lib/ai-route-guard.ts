@@ -1,34 +1,27 @@
 import { aj, classifyArcjetDenial, warnIfArcjetUnconfigured } from "@/lib/arcjet";
 import type { z } from "zod";
 import { parseJsonBodyWithSchema } from "@/lib/ai-request-schema";
+import { withBodyRoom } from "@/lib/body-gate";
 import { allowRequest } from "@/lib/rate-limit";
 
 /** A backstop for when Arcjet can't answer. Set above Arcjet's own limit, so normal use never meets it. */
 const AI_RUN_LIMIT = [
     { max: 10, windowMs: 60 * 1000 },
     { max: 80, windowMs: 60 * 60 * 1000 },
+    // Stopping before any code appears is free, but it still uses the model quota everyone shares.
+    { max: 200, windowMs: 24 * 60 * 60 * 1000 },
 ];
 
-/** Bodies can be megabytes, so one person can't have many in this small server's memory at once. */
 const BODY_LIMIT = [{ max: 30, windowMs: 60 * 1000 }];
-const MAX_BODIES_AT_ONCE = 2;
-const openBodies = new Map<string, number>();
 
 /** Reads the body of an AI request, after checking that this person isn't sending too many. */
 export async function readAiBody<TSchema extends z.ZodTypeAny>(req: Request, userId: string, schema: TSchema) {
-    const open = openBodies.get(userId) ?? 0;
-    if (open >= MAX_BODIES_AT_ONCE || !allowRequest(`ai-body:${userId}`, BODY_LIMIT)) {
+    if (!allowRequest(`ai-body:${userId}`, BODY_LIMIT)) {
         const response = Response.json({ message: "Too many requests at once. Please wait a moment." }, { status: 429 });
         return { ok: false as const, response };
     }
-    openBodies.set(userId, open + 1);
-    try {
-        return await parseJsonBodyWithSchema(req, schema);
-    } finally {
-        const left = (openBodies.get(userId) ?? 1) - 1;
-        if (left > 0) openBodies.set(userId, left);
-        else openBodies.delete(userId);
-    }
+    const read = await withBodyRoom(req, userId, () => parseJsonBodyWithSchema(req, schema));
+    return read.ok ? read.value : read;
 }
 
 export interface ArcjetGuardOptions {
