@@ -1,3 +1,4 @@
+import { NUMBER_FONTS, SITE_FONTS } from "@/lib/site-fonts";
 import type { FileData, Message } from "@/types/workspace";
 import type { FileSyntaxError } from "@/lib/ai-json-parser";
 import { isDiagnosticPrompt } from "@/lib/error-fixer";
@@ -52,7 +53,7 @@ CRITICAL ARCHITECTURAL CONVENTIONS & CONTEXT-AWARE INTELLIGENCE:
      * Leverage the full stack to make interfaces feel tactile and extraordinary: use \`motion/react\` (\`motion\`, \`AnimatePresence\`) for smooth spring transitions and staggered reveals, \`lucide-react\` for crisp iconography, \`@radix-ui/react-*\` primitives for accessible dialogs/tabs/menus, and \`recharts\` for data visualizations where analytics fit.
      * Optional SASS (\`.scss\`): Vite supports \`.scss\` natively — when custom keyframe animations, layered gradients, glassmorphism, or refined scrollbar styling elevate the visual craft, add a clean \`/src/styles/effects.scss\` imported in \`/src/main.jsx\` (or \`/src/App.jsx\`).
    - INTENTIONAL GOOGLE FONT PAIRING (/index.html):
-     * Always choose a bespoke display + body Google Font pairing (e.g. Plus Jakarta Sans + Inter, Instrument Serif + DM Sans, Space Grotesk + JetBrains Mono, Fraunces + Inter — matched to domain personality), load it in \`/index.html\` via \`<link rel="stylesheet" href="https://fonts.googleapis.com/css2?..." />\`, and include \`<meta name="viewport" content="width=device-width, initial-scale=1.0" />\`.
+     * Use one or two calm, professional Google Fonts from this list: ${SITE_FONTS.join(", ")} (${NUMBER_FONTS.join(" or ")} for numbers). Never cursive, handwritten or decorative ones, unless the user names one. Load them in \`/index.html\` via \`<link rel="stylesheet" href="https://fonts.googleapis.com/css2?..." />\`, and include \`<meta name="viewport" content="width=device-width, initial-scale=1.0" />\`.
    - PRECISION ALIGNMENT, WHITESPACE & RESPONSIVE LAYOUT:
      * Enforce clear grid alignment (\`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8\`), generous section whitespace (\`py-14 sm:py-20\`), disciplined card density (max 2–3 key data points per card, \`min-w-0\` on flex/grid children to stop text clipping), and restrained elevation via crisp 1px \`border-border\` hairlines instead of heavy wet blurs.
      * Mobile-first responsiveness across 375px, 768px, and 1280px+: zero horizontal scrollbar (\`overflow-x-hidden\` guard only after clean responsive grids/wrapping), accessible tap targets, and collapsible mobile navigation.

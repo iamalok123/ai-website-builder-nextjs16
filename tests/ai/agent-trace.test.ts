@@ -418,3 +418,13 @@ describe("Agent Plan & Trace System", () => {
         expect(finalized.reasoningText).toContain("**Crafting Authentic Notion Theme**");
     });
 });
+
+describe("models asked during a run", () => {
+    it("are kept with the saved run, within limits", () => {
+        const trace = new AgentTraceCollector("generate", createInitialAgentPlan({ mode: "generate" }));
+        for (let i = 0; i < 30; i++) trace.recordAttempt({ model: "gemini-4-hydrogen", outcome: "stalled", ms: 15_000 });
+        const saved = sanitizeAgentProcess(trace.finalize());
+        expect(saved?.modelAttempts).toHaveLength(12);
+        expect(saved?.modelAttempts?.[0]).toEqual({ model: "gemini-4-hydrogen", outcome: "stalled", ms: 15_000 });
+    });
+});

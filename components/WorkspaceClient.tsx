@@ -43,6 +43,7 @@ import {
 } from "@/actions/workspace";
 import { buildErrorFixPrompt, formatErrorFixDisplay, parseRawError } from "@/lib/error-fixer";
 import { sanitizeMessagesForPersistence } from "@/lib/message-sanitizer";
+import { AUTO_REPAIR_LABEL, isAutoRepair, recallFreshBuild, rememberFreshBuild, type FreshBuild } from "@/lib/auto-repair";
 import { useStreamingFileReveal } from "@/hooks/useStreamingFileReveal";
 import { pendingRequestId } from "@/lib/run-state";
 import { followRun, forgetRun, rememberedRun, rememberRun, stopRun } from "@/lib/run-client";
@@ -87,6 +88,8 @@ interface WatchedRun {
     messagesBefore: Message[];
     /** Sends the request. Left out when joining a run that is already going. */
     start?: (signal: AbortSignal) => Promise<Response>;
+    /** Nobody asked for this run, so nobody is told when it doesn't work out. */
+    isAutomatic?: boolean;
     /** The message of a joined run. */
     onMessage?: (message: Message) => void;
 }
@@ -231,6 +234,14 @@ export function WorkspaceClient({
 
     // Track whether fileData was modified manually by the user (prevents auto-save spam on mount)
     const saverRef = useRef(new EditSaver<FileData>(workspace?.version ?? 1));
+    const [freshBuild, setFreshBuild] = useState<FreshBuild | null>(null);
+
+    /** Marks the build that may be repaired by itself, or ends that. */
+    const markFresh = useCallback((id: string | null) => {
+        const build = id ? { workspaceId: id, version: saverRef.current.knownVersion, at: Date.now() } : null;
+        rememberFreshBuild(build);
+        setFreshBuild(build);
+    }, []);
 
     // Leaving the page stops watching a run, never the run itself.
     useEffect(() => {
@@ -453,6 +464,8 @@ export function WorkspaceClient({
             const timer = createRunTimer();
             let mode = run.mode;
             let thinking = "";
+            let { isAutomatic = false } = run;
+            markFresh(null);
 
             const takeBack = () => {
                 cancelRun(run.filesBefore);
@@ -470,6 +483,7 @@ export function WorkspaceClient({
                     setIsGenerating(mode !== "improve");
                     if (!message) return;
                     run.onMessage?.(message);
+                    isAutomatic = isAutoRepair(message);
                     if (mode !== "improve") mode = modeOf(message.content, run.filesBefore);
                     setLiveRunMode(mode);
                     setMessages([
@@ -540,6 +554,7 @@ export function WorkspaceClient({
                 timer.mark("done");
                 timer.flush({ workspaceId: event.workspaceId, requestId: run.requestId });
                 setWorkspaceId(event.workspaceId);
+                if (!isAutomatic) markFresh(event.workspaceId);
                 setMobileView("preview");
                 window.history.replaceState(null, "", `/workspace?id=${event.workspaceId}`);
             };
@@ -570,7 +585,7 @@ export function WorkspaceClient({
                 // Leaving the page only stops watching. The build goes on and is there on return.
                 if (end.type === "left" && hasLeftRef.current) return true;
                 if (end.type === "refused") {
-                    await explainRefusal(end.response, "This can't run right now. Please try again.");
+                    if (!isAutomatic) await explainRefusal(end.response, "This can't run right now. Please try again.");
                     takeBack();
                     return false;
                 }
@@ -582,6 +597,8 @@ export function WorkspaceClient({
                 }
                 if (end.type === "saved") {
                     if (await showSaved(end.workspaceId)) {
+                        if (isAutoRepair(messagesRef.current.findLast((m) => m.role === "user"))) return true;
+                        markFresh(end.workspaceId);
                         toast.success("Your build finished and is saved.");
                         return true;
                     }
@@ -591,6 +608,8 @@ export function WorkspaceClient({
                 }
                 takeBack();
                 if (end.type === "left") return true;
+                // The error and its button are still there.
+                if (isAutomatic) return false;
                 if (end.type === "error") toast.error(end.message);
                 else if (end.type === "lost") {
                     toast.error("The server restarted during this build. Your credits are back and so is your message, so you can send it again.");
@@ -609,7 +628,7 @@ export function WorkspaceClient({
                 updateLiveReasoning("");
             }
         },
-        [appendThoughtDetail, cancelRun, completeSteps, enqueueStreamedFile, finalizeAuthoritative, pushStep, refreshAccount, showSaved, updateLivePlan, updateLiveReasoning, updateStatusLog]
+        [appendThoughtDetail, cancelRun, completeSteps, enqueueStreamedFile, finalizeAuthoritative, markFresh, pushStep, refreshAccount, showSaved, updateLivePlan, updateLiveReasoning, updateStatusLog]
     );
 
     /** Back to the newest version, for good or because a build is about to change it. */
@@ -624,13 +643,13 @@ export function WorkspaceClient({
             prompt: string,
             attachmentOrUrl?: AttachedFile[] | string,
             displayContent?: string,
-            options?: { useWebSearch?: boolean; requestId?: string }
+            options?: { useWebSearch?: boolean; requestId?: string; automatic?: true }
         ): Promise<boolean> => {
             if (inFlightRunRef.current || isGenerating || isImproving) return false;
             const filesBefore = fileDataRef.current;
             const mode = modeOf(prompt, filesBefore);
             const cost = ACTION_COST[mode === "generate" ? "new_site" : mode === "fix" ? "fix" : "change"];
-            if (credits < cost) {
+            if (!options?.automatic && credits < cost) {
                 refuseForCredits(cost, credits);
                 return false;
             }
@@ -680,10 +699,12 @@ export function WorkspaceClient({
                     ? { workspaceId: currentWorkspaceId, version: saverRef.current.knownVersion, message: userMessage }
                     : { workspaceId: null, messages: [...messagesBefore, userMessage], fileData: filesBefore }),
                 ...(options?.useWebSearch ? { useWebSearch: true } : {}),
+                ...(options?.automatic ? { automatic: true } : {}),
             });
             return watchRun({
                 requestId,
                 mode,
+                isAutomatic: options?.automatic,
                 text,
                 filesBefore,
                 messagesBefore,
@@ -778,7 +799,9 @@ export function WorkspaceClient({
         const requestId = pendingRequestId(workspace.activeRequestId) ?? (isSaved ? null : remembered?.requestId);
         if (!requestId) {
             if (remembered) forgetRun();
-            return;
+            const fresh = recallFreshBuild(workspace.id, workspace.version ?? 1);
+            const timer = setTimeout(() => setFreshBuild(fresh), 0);
+            return () => clearTimeout(timer);
         }
         // One tick later, because React mounts twice in development.
         const timer = setTimeout(async () => {
@@ -796,7 +819,8 @@ export function WorkspaceClient({
                 messagesBefore: withoutUnanswered(messagesRef.current),
                 onMessage: (sent) => (message = sent),
             });
-            if (isGoingWell) return;
+            // Someone who typed something gets it back. The report of a repair isn't theirs.
+            if (isGoingWell || isAutoRepair(message) || remembered?.text.startsWith(AUTO_REPAIR_LABEL)) return;
             setReturnedMessage(message ?? (remembered?.text ? { role: "user", content: remembered.text } : unanswered(messagesRef.current)));
         }, 0);
         return () => clearTimeout(timer);
@@ -824,6 +848,7 @@ export function WorkspaceClient({
         (patches: FileData, options?: { replaceFiles?: boolean }) => {
             saverRef.current.touch();
             setIsEdited(true);
+            markFresh(null);
             applyManualFilePatch((prev) => {
                 if (!prev) return patches;
                 return {
@@ -842,7 +867,7 @@ export function WorkspaceClient({
                 };
             });
         },
-        [applyManualFilePatch]
+        [applyManualFilePatch, markFresh]
     );
 
 
@@ -907,6 +932,7 @@ export function WorkspaceClient({
                 setSnapshots(res.snapshots ?? []);
                 setMessages((chat) => chatUpTo(chat, number) ?? chat);
                 setIsEdited(false);
+                markFresh(null);
                 closeVersion();
                 toast.success(`You're on V${number} now.`);
             } catch {
@@ -919,7 +945,7 @@ export function WorkspaceClient({
                 setIsRevertingSnapshot(false);
             }
         },
-        [closeVersion, isRevertingSnapshot, saveEdits, showSaved, snapToAuthoritative]
+        [closeVersion, isRevertingSnapshot, markFresh, saveEdits, showSaved, snapToAuthoritative]
     );
 
     const lastRun = useMemo(
@@ -1015,7 +1041,8 @@ export function WorkspaceClient({
                         isGenerating={isGenerating}
                         statusLog={statusLog}
                         onImprove={handleImprove}
-                        onFixError={(error, displayMessage) => {
+                        freshBuild={freshBuild}
+                        onFixError={(error, displayMessage, options) => {
                             const currentFiles = fileDataRef.current || fileData || { files: {}, dependencies: {} };
                             const isPreformatted =
                                 error.startsWith("🚨") || Boolean(displayMessage?.startsWith("✨ Polish UI"));
@@ -1027,7 +1054,7 @@ export function WorkspaceClient({
                                 (isPreformatted
                                     ? undefined
                                     : formatErrorFixDisplay(parseRawError(error)));
-                            return handleGenerate(prompt, undefined, display);
+                            return handleGenerate(prompt, undefined, display, options);
                         }}
                         onFilePatch={handleFilePatch}
                         appTitle={fileData?.title ?? workspace?.title ?? null}

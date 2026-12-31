@@ -1,5 +1,5 @@
 import type { DesignSpec } from "@/lib/design-architect";
-import { buildDarkTokensCss, buildGoogleFontsStylesheetUrl } from "@/lib/design-architect";
+import { buildDarkTokensCss } from "@/lib/design-architect";
 import { findRegistryComponentByImportPath } from "@/lib/design-registry";
 import { PREWARMED_V2_UI_DEPENDENCIES, normalizeCssForTailwindV4, stripTailwindCdnScript } from "@/lib/e2b-scripts";
 
@@ -39,26 +39,6 @@ function ensureViewportMetaTag(html: string): string {
         return html.replace(/<\/head>/i, `${viewportTag}\n  </head>`);
     }
     return html;
-}
-
-function ensureGoogleFontsInHtml(html: string, designSpec?: DesignSpec | null): string {
-    if (!designSpec) return html;
-    if (/fonts\.googleapis\.com\/css2?/i.test(html)) {
-        return html;
-    }
-    const fontsHref = buildGoogleFontsStylesheetUrl(designSpec.typography);
-    if (!fontsHref) return html;
-
-    const fontLinks = [
-        '    <link rel="preconnect" href="https://fonts.googleapis.com" />',
-        '    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />',
-        `    <link rel="stylesheet" href="${fontsHref}" />`,
-    ].join("\n");
-
-    if (/<\/head>/i.test(html)) {
-        return html.replace(/<\/head>/i, `${fontLinks}\n  </head>`);
-    }
-    return `${fontLinks}\n${html}`;
 }
 
 function ensureTailwindV4ThemeBridge(css: string): string {
@@ -118,7 +98,7 @@ function ensureBodyTokenBinding(css: string): string {
 /**
  * Deterministically validates & self-hydrates web workspace files before Babel AST compilation:
  * - Preserves Python projects untouched
- * - Enforces viewport meta, Google Fonts links (when DesignSpec present), and strips Tailwind Play CDN
+ * - Enforces viewport meta and strips Tailwind Play CDN
  * - Normalizes CSS to Tailwind v4 (`@import "tailwindcss";` before `:root` / `@theme`)
  * - Auto-hydrates any imported `@/components/ui/*` or `components/motion/*` files from the
  *   local curated Design Registry and resolves `@/` aliases to exact Vite-safe relative paths
@@ -142,7 +122,6 @@ export function validateAndHydrateDesignFiles(
     if (out["/index.html"]) {
         let html = stripTailwindCdnScript(out["/index.html"].code);
         html = ensureViewportMetaTag(html);
-        html = ensureGoogleFontsInHtml(html, designSpec);
         out["/index.html"] = { code: html };
     }
 

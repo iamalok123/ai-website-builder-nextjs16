@@ -1,6 +1,14 @@
 import "server-only";
 import { db } from "@/lib/prisma";
-import { ACTION_COST, FIXES_IN_A_ROW, FREE_STOPS_PER_DAY, MAX_FAILED_RUNS_PER_DAY, type CreditAction } from "@/lib/plans/catalog";
+import {
+    AUTO_FIX_WINDOW_MS,
+    AUTO_FIXES_PER_DAY,
+    costOf,
+    FIXES_IN_A_ROW,
+    FREE_STOPS_PER_DAY,
+    MAX_FAILED_RUNS_PER_DAY,
+    type RunAction,
+} from "@/lib/plans/catalog";
 import { PLAN_LIMITS } from "@/lib/plans/entitlements";
 import {
     applyCreditChange,
@@ -43,13 +51,17 @@ export type ReserveResult =
     | { ok: true; reservation: Reservation; account: CreditAccount }
     | { ok: false; reason: "insufficient"; needed: number; available: number }
     | { ok: false; reason: "duplicate" | "project_busy" | "user_not_found" }
+    | { ok: false; reason: "no_auto_fix" }
     | { ok: false; reason: "too_many_failures" }
     | { ok: false; reason: "too_many_builds"; limit: number };
+
+/** Repairs that start by themselves must not use up what a person is allowed. */
+const ASKED_FOR = { action: { not: "auto_fix" } } as const;
 
 /** Runs of the last 24 hours that were refunded for this reason. */
 const refundedToday = (tx: Tx, userId: string, reason: ReleaseReason) =>
     tx.creditReservation.count({
-        where: { userId, status: "released", releaseReason: reason, settledAt: { gt: new Date(Date.now() - DAY_MS) } },
+        where: { userId, ...ASKED_FOR, status: "released", releaseReason: reason, settledAt: { gt: new Date(Date.now() - DAY_MS) } },
     });
 
 async function releaseInTx(
@@ -63,6 +75,7 @@ async function releaseInTx(
         data: { status: "released", releaseReason: reason, settledAt: new Date() },
     });
     if (won.count !== 1) return false;
+    if (reservation.cost === 0) return true;
     return applyCreditChange(tx, account, {
         type: "run_released",
         amount: reservation.cost,
@@ -77,15 +90,35 @@ async function releaseInTx(
  * An error report comes from the browser, so its price can't be proven. A real error rarely needs
  * more than a few tries, so a longer series is charged as the ordinary changes it then most likely is.
  */
-async function priceable(tx: Tx, userId: string, action: CreditAction): Promise<CreditAction> {
+async function priceable(tx: Tx, userId: string, action: RunAction): Promise<RunAction> {
     if (action !== "fix") return action;
     const latest = await tx.creditReservation.findMany({
-        where: { userId, status: { not: "released" } },
+        where: { userId, ...ASKED_FOR, status: { not: "released" } },
         orderBy: { createdAt: "desc" },
         take: FIXES_IN_A_ROW,
         select: { action: true },
     });
     return latest.length === FIXES_IN_A_ROW && latest.every((run) => run.action === "fix") ? "change" : "fix";
+}
+
+/**
+ * The browser says that a preview crashed, which can't be proven, so a free repair belongs to a build:
+ * one for each that was saved, soon after it, whether the repair works or not.
+ */
+async function mayAutoFix(tx: Tx, userId: string, workspaceId: string | null): Promise<boolean> {
+    if (!workspaceId) return false;
+    const now = Date.now();
+    const build = await tx.creditReservation.findFirst({
+        where: { userId, workspaceId, ...ASKED_FOR, status: "captured", releaseReason: null },
+        orderBy: { settledAt: "desc" },
+        select: { settledAt: true },
+    });
+    if (!build?.settledAt || now - build.settledAt.getTime() > AUTO_FIX_WINDOW_MS) return false;
+    const [sinceBuild, today] = await Promise.all([
+        tx.creditReservation.count({ where: { userId, workspaceId, action: "auto_fix", createdAt: { gte: build.settledAt } } }),
+        tx.creditReservation.count({ where: { userId, action: "auto_fix", createdAt: { gt: new Date(now - DAY_MS) } } }),
+    ]);
+    return sinceBuild === 0 && today < AUTO_FIXES_PER_DAY;
 }
 
 /** Runs whose server went away: a living one touches its project every few seconds. */
@@ -111,7 +144,7 @@ async function silentRuns(
 /** Takes the price of a run up front, monthly credits first. */
 export async function reserveCredits(input: {
     userId: string;
-    action: CreditAction;
+    action: RunAction;
     requestId: string;
     workspaceId: string | null;
 }): Promise<ReserveResult> {
@@ -128,7 +161,7 @@ export async function reserveCredits(input: {
             }),
             tx.creditReservation.findMany({
                 where: { userId, status: "reserved" },
-                select: { id: true, cost: true, purchasedPart: true, workspaceId: true, requestId: true, createdAt: true },
+                select: { id: true, cost: true, purchasedPart: true, workspaceId: true, requestId: true, createdAt: true, action: true },
             }),
         ]);
         if (repeat) return { ok: false, reason: "duplicate" };
@@ -143,14 +176,16 @@ export async function reserveCredits(input: {
         if (workspaceId && live.some((run) => run.workspaceId === workspaceId)) {
             return { ok: false, reason: "project_busy" };
         }
+        const isAutoFix = input.action === "auto_fix";
+        if (isAutoFix && !(await mayAutoFix(tx, userId, workspaceId))) return { ok: false, reason: "no_auto_fix" };
         if ((await refundedToday(tx, userId, "failed_with_code")) >= MAX_FAILED_RUNS_PER_DAY) {
             return { ok: false, reason: "too_many_failures" };
         }
         const limit = PLAN_LIMITS[account.plan].concurrentBuilds;
-        if (live.length >= limit) return { ok: false, reason: "too_many_builds", limit };
+        if (!isAutoFix && live.filter((run) => run.action !== "auto_fix").length >= limit) return { ok: false, reason: "too_many_builds", limit };
 
         const action = await priceable(tx, userId, input.action);
-        const cost = ACTION_COST[action];
+        const cost = costOf(action);
         if (account.credits < cost) {
             return { ok: false, reason: "insufficient", needed: cost, available: account.credits };
         }
@@ -161,7 +196,7 @@ export async function reserveCredits(input: {
             data: { userId, workspaceId, requestId, action, cost, purchasedPart, status: "reserved" },
             select: { id: true },
         });
-        await applyCreditChange(tx, account, {
+        if (cost > 0) await applyCreditChange(tx, account, {
             type: "run_reserved",
             amount: -cost,
             purchasedAmount: -purchasedPart,
@@ -210,7 +245,7 @@ export async function releaseReservation(reservationId: string, reason: ReleaseR
         if (!reservation || reservation.status !== "reserved") return false;
         const account = await lockAccount(tx, reservation.userId);
         if (!account) return false;
-        if (reason === "stopped_with_code") {
+        if (reason === "stopped_with_code" && reservation.cost > 0) {
             // The account is locked, so two stops at the same moment can't both be the last free one.
             if ((await refundedToday(tx, reservation.userId, reason)) >= FREE_STOPS_PER_DAY) {
                 await tx.creditReservation.updateMany({
@@ -267,6 +302,11 @@ export function reserveFailureResponse(result: Extract<ReserveResult, { ok: fals
         case "project_busy":
             return Response.json(
                 { code: "PROJECT_BUSY", message: "This project is already being built. Wait for it to finish." },
+                { status: 409 }
+            );
+        case "no_auto_fix":
+            return Response.json(
+                { code: "NO_AUTO_FIX", message: "This build was already repaired once. Click Fix it to try again." },
                 { status: 409 }
             );
         case "too_many_failures":

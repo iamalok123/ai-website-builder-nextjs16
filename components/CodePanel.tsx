@@ -23,6 +23,8 @@ import {
 } from "@/lib/error-fixer";
 import { isTrustedPreviewOrigin } from "@/lib/security";
 import { usePreviewScale } from "@/hooks/usePreviewScale";
+import { useAutoRepair } from "@/hooks/useAutoRepair";
+import { AUTO_REPAIR_LABEL, repairWait, type FreshBuild } from "@/lib/auto-repair";
 import { useSandbox } from "@/hooks/useSandbox";
 import { CodeToolbar } from "@/components/code-panel/CodeToolbar";
 import { ErrorRecoveryBanner } from "@/components/code-panel/ErrorRecoveryBanner";
@@ -58,7 +60,9 @@ interface CodePanelProps {
     isGenerating: boolean;
     statusLog: StatusStep[];
     onImprove: (userRequest: string, options?: { displayContent?: string }) => Promise<boolean>;
-    onFixError: (error: string, displayMessage?: string) => Promise<boolean>;
+    onFixError: (error: string, displayMessage?: string, options?: { automatic?: true }) => Promise<boolean>;
+    /** The build that is repaired once by itself if its preview crashes. */
+    freshBuild?: FreshBuild | null;
     onFilePatch: (patches: FileData, options?: { replaceFiles?: boolean }) => void;
     appTitle: string | null;
     isImproving: boolean;
@@ -88,6 +92,7 @@ export function CodePanel({
     statusLog,
     onImprove,
     onFixError,
+    freshBuild,
     onFilePatch,
     appTitle,
     isImproving,
@@ -254,14 +259,16 @@ export function CodePanel({
         return null;
     }, [isOldVersion, previewError, backendError, sandboxError]);
 
-    const handleFixActiveError = useCallback(async () => {
+    const handleFixActiveError = useCallback(async (options?: { automatic?: true }) => {
         if (!activeError || !realFileData) return;
         setIsFixingError(true);
         markFixPending(true);
         try {
             const prompt = buildErrorFixPrompt(activeError, realFileData);
-            const display = formatErrorFixDisplay(activeError);
-            await onFixError(prompt, display);
+            const display = options?.automatic
+                ? `${AUTO_REPAIR_LABEL} ${formatErrorFixDisplay(activeError).slice(3)}`
+                : formatErrorFixDisplay(activeError);
+            if (!(await onFixError(prompt, display, options))) markFixPending(false);
         } catch (err) {
             markFixPending(false);
             console.error("[CodePanel] Fix error failed:", err);
@@ -270,6 +277,21 @@ export function CodePanel({
             setIsFixingError(false);
         }
     }, [activeError, realFileData, onFixError, markFixPending]);
+
+    const repairable = isOldVersion ? null : freshBuild;
+    /** Someone who clicks before the free repair starts gets it, instead of paying for the same thing. */
+    const handleFixClick = () => {
+        const isFree = repairable && realFileData && repairWait(activeError, realFileData) !== null;
+        return handleFixActiveError(isFree ? { automatic: true } : undefined);
+    };
+
+    useAutoRepair({
+        build: repairable,
+        error: activeError,
+        project: realFileData,
+        isBusy: isGenerating || isImproving || isStartingSandbox || isSyncing || isRevertingSnapshot,
+        onRepair: () => void handleFixActiveError({ automatic: true }),
+    });
 
     const handleDismissError = useCallback(() => {
         setPreviewError(null);
@@ -693,7 +715,7 @@ export function CodePanel({
                         isFixingError={isFixingError}
                         hasFiles={Boolean(realFileData)}
                         onRetryStart={() => realFileData && startSandbox(realFileData)}
-                        onFixError={isOldVersion ? undefined : handleFixActiveError}
+                        onFixError={isOldVersion ? undefined : () => void handleFixClick()}
                         onDismissError={handleDismissError}
                     />
                 </TabsContent>
@@ -747,7 +769,7 @@ export function CodePanel({
                                 showErrorDetails={showErrorDetails}
                                 onToggleDetails={() => setShowErrorDetails((prev) => !prev)}
                                 isBusy={Boolean(isGenerating || isImproving || isFixingError)}
-                                onFix={handleFixActiveError}
+                                onFix={handleFixClick}
                                 onDismiss={handleDismissError}
                             />
                         )}

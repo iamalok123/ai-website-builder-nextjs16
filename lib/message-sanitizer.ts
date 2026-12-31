@@ -71,6 +71,15 @@ export function sanitizeAgentProcess(
         ...(typeof processData.durationMs === "number"
             ? { durationMs: processData.durationMs }
             : {}),
+        ...(Array.isArray(processData.modelAttempts) && processData.modelAttempts.length > 0
+            ? {
+                  modelAttempts: processData.modelAttempts.slice(0, 12).map((a) => ({
+                      model: String(a.model).slice(0, 60),
+                      outcome: String(a.outcome).slice(0, 40),
+                      ms: Number(a.ms) || 0,
+                  })),
+              }
+            : {}),
         ...(processData.stages && typeof processData.stages === "object"
             ? {
                   stages: Object.fromEntries(

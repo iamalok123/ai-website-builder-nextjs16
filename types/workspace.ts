@@ -47,6 +47,8 @@ export interface AgentProcessData {
     /** Milliseconds from request start until the first model output chunk. */
     firstTokenMs?: number;
     modelUsed?: string;
+    /** Every model asked for the code, in order, and why it was left. */
+    modelAttempts?: Array<{ model: string; outcome: string; ms: number }>;
     thoughtsTokenCount?: number;
     outputTokenCount?: number;
     promptVersion?: string;

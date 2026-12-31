@@ -16,6 +16,12 @@ export const PLANS: Record<Plan, { label: string; credits: number; price: number
 /** Credits charged for one successful run. Repairs inside a run are included. */
 export const ACTION_COST = { new_site: 10, polish: 5, change: 4, fix: 2 } as const;
 export type CreditAction = keyof typeof ACTION_COST;
+/** A run of the builder. The repair it does by itself, when a fresh build crashes in the preview, is free. */
+export type RunAction = CreditAction | "auto_fix";
+export const costOf = (action: RunAction): number => (action === "auto_fix" ? 0 : ACTION_COST[action]);
+/** How long after a build it may still be repaired for free, and how often a day. */
+export const AUTO_FIX_WINDOW_MS = 10 * 60 * 1000;
+export const AUTO_FIXES_PER_DAY = 10;
 export const MIN_ACTION_COST = Math.min(...Object.values(ACTION_COST));
 /** The error-fix price holds for this many fixes in a row on a project. The next one costs a change. */
 export const FIXES_IN_A_ROW = 3;

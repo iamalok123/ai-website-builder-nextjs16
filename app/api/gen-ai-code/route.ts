@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { db } from "@/lib/prisma";
 import type { AgentProcessData, Message, FileData } from "@/types/workspace";
 import {
@@ -378,6 +378,7 @@ export async function POST(req: NextRequest) {
         messages,
         fileData,
         useWebSearch = false,
+        automatic: isAutoFix = false,
         version: seen,
     } = parsedBody.data;
 
@@ -440,10 +441,12 @@ export async function POST(req: NextRequest) {
     const savedFiles = (existingWorkspace?.fileData as FileData | null | undefined)?.files;
     const reserved = await reserveCredits({
         userId,
-        action: classifyRun({
-            savedFileCount: savedFiles ? Object.keys(savedFiles).length : 0,
-            isErrorReport: isDiagnosticPrompt(lastUserMessage),
-        }),
+        action: isAutoFix
+            ? "auto_fix"
+            : classifyRun({
+                  savedFileCount: savedFiles ? Object.keys(savedFiles).length : 0,
+                  isErrorReport: isDiagnosticPrompt(lastUserMessage),
+              }),
         requestId,
         workspaceId,
     });
@@ -565,7 +568,7 @@ export async function POST(req: NextRequest) {
                 !useWebSearch &&
                 promptUrls.length === 0 &&
                 isSmallEditRequest(lastUserMessage, hasExistingWorkspaceFiles);
-            const preferredModel = isSmallEdit
+            const preferredModel = isSmallEdit || isAutoFix
                 ? LIGHT_MODEL
                 : process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
 
@@ -744,6 +747,7 @@ export async function POST(req: NextRequest) {
                 return parseLlmJson(text)?.files;
             };
 
+            const sendsBinary = contents.some((turn) => turn.parts.some((part) => "inlineData" in part));
             const generateStartedAt = Date.now();
             const generationResult = await streamGeminiWithFallback({
                 client: ai.models,
@@ -756,6 +760,8 @@ export async function POST(req: NextRequest) {
                     ...(protocol === "json" ? { responseMimeType: "application/json" } : {}),
                     thinkingConfig: {
                         includeThoughts: true,
+                        // A new site is designed as a whole, which gains most from thinking. Requests are counted, not thoughts.
+                        ...(runMode === "generate" ? { thinkingLevel: ThinkingLevel.MEDIUM } : {}),
                     },
                 },
                 externalSignal: run.signal,
@@ -768,6 +774,9 @@ export async function POST(req: NextRequest) {
                     enqueue(event("thought", { heading, text }));
                 },
                 onStatus: (statusMsg) => emitStep(statusMsg, "status"),
+                onAttempt: (attempt) => traceCollector.recordAttempt(attempt),
+                // Pictures and PDFs take a model longer to read before it can say anything.
+                ...(sendsBinary ? { timeouts: { firstChunkMs: 25_000 } } : {}),
                 onTextChunk: (accumulatedText) => {
                     traceCollector.markFirstToken();
                     // A model may still answer in JSON; stream with whichever parser fits.
@@ -935,6 +944,10 @@ export async function POST(req: NextRequest) {
                 dependencies: mergedDeps,
                 title: finalTitle,
                 designSpec,
+                fonts: {
+                    request: `${lastUserMessage}\n${existingWorkspace?.instructions ?? ""}`,
+                    before: hasExistingWorkspaceFiles ? effectiveFileData?.files : null,
+                },
                 designGuidance,
                 userPrompt: lastUserMessage,
                 requireCompleteApp:
@@ -1129,6 +1142,7 @@ export async function POST(req: NextRequest) {
                     modelUsed: finishedProcess?.modelUsed,
                     durationMs: Date.now() - generationStartedAt + preStreamMs,
                     firstTokenMs: finishedProcess?.firstTokenMs,
+                    modelAttempts: traceForMetrics?.getAttempts(),
                     stages: finishedProcess?.stages ?? traceForMetrics?.getStages(),
                     outputTokenCount: finishedProcess?.outputTokenCount,
                     thoughtsTokenCount: finishedProcess?.thoughtsTokenCount,

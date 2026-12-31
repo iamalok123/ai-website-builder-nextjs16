@@ -216,6 +216,87 @@ describe("the error-fix price", () => {
     });
 });
 
+describe("the automatic repair of a crashed preview", () => {
+    const autoFix = (userId: string, workspaceId: string) => reserveCredits({ userId, action: "auto_fix", requestId: randomUUID(), workspaceId });
+    async function built(userId: string, workspaceId: string, action: CreditAction = "new_site") {
+        const run = await reserve(userId, action, { workspaceId });
+        if (!run.ok) throw new Error(run.reason);
+        await capture(run.reservation.id);
+        return run.reservation.id;
+    }
+
+    it("is free and works without any credits left", async () => {
+        const user = await createUser({ credits: 10 });
+        const project = randomUUID();
+        await built(user.id, project);
+        expect(await autoFix(user.id, project)).toMatchObject({ ok: true, reservation: { cost: 0 } });
+        expect((await balance(user.id)).credits).toBe(0);
+    });
+
+    it("happens once per build, however it ends and however often it is asked for", async () => {
+        const user = await createUser({ credits: 100, plan: "pro" });
+        const project = randomUUID();
+        await built(user.id, project);
+        const answers = await Promise.all(Array.from({ length: 6 }, () => autoFix(user.id, project)));
+        const [first] = answers.filter((a) => a.ok);
+        expect(answers.filter((a) => a.ok)).toHaveLength(1);
+        if (first.ok) await releaseReservation(first.reservation.id, "failed");
+        expect(await autoFix(user.id, project)).toEqual({ ok: false, reason: "no_auto_fix" });
+        await built(user.id, project, "change");
+        expect((await autoFix(user.id, project)).ok).toBe(true);
+    });
+
+    it("needs a build of their own that was saved within the last ten minutes", async () => {
+        const [user, stranger] = await Promise.all([createUser({ credits: 100, plan: "pro" }), createUser({ credits: 100, plan: "pro" })]);
+        const project = randomUUID();
+        expect(await autoFix(user.id, project)).toEqual({ ok: false, reason: "no_auto_fix" });
+        const failed = await reserve(user.id, "new_site", { workspaceId: project });
+        if (failed.ok) await releaseReservation(failed.reservation.id, "failed");
+        expect((await autoFix(user.id, project)).ok).toBe(false);
+        const id = await built(user.id, project);
+        expect((await autoFix(stranger.id, project)).ok).toBe(false);
+        await db.creditReservation.update({ where: { id }, data: { settledAt: new Date(Date.now() - 11 * 60_000) } });
+        expect((await autoFix(user.id, project)).ok).toBe(false);
+    });
+
+    it("leaves the free stops, the fix price and the history alone", async () => {
+        const user = await createUser({ credits: 200, plan: "pro" });
+        const before = await db.creditTransaction.count({ where: { userId: user.id } });
+        for (let i = 0; i < 4; i++) {
+            const project = randomUUID();
+            await built(user.id, project, "fix");
+            const run = await autoFix(user.id, project);
+            if (run.ok) expect(await releaseReservation(run.reservation.id, "stopped_with_code")).toBe(true);
+        }
+        // Three fixes at 2 credits, then the fourth in a row at the price of a change, as without repairs.
+        expect((await balance(user.id)).credits).toBe(200 - 3 * 2 - 4);
+        expect(await db.creditTransaction.count({ where: { userId: user.id } })).toBe(before + 4);
+        const own = await reserve(user.id, "new_site");
+        if (own.ok) expect(await releaseReservation(own.reservation.id, "stopped_with_code")).toBe(true);
+    });
+
+    it("does not take the only build slot of a free account", async () => {
+        const user = await createUser({ credits: 100 });
+        const project = randomUUID();
+        await built(user.id, project);
+        expect((await autoFix(user.id, project)).ok).toBe(true);
+        expect((await reserve(user.id)).ok).toBe(true);
+    });
+
+    it("stops at ten a day", async () => {
+        const user = await createUser({ credits: 500, plan: "pro" });
+        const answers = [];
+        for (let i = 0; i < 11; i++) {
+            const project = randomUUID();
+            await built(user.id, project, "fix");
+            const run = await autoFix(user.id, project);
+            answers.push(run.ok);
+            if (run.ok) await capture(run.reservation.id);
+        }
+        expect(answers.filter(Boolean)).toHaveLength(10);
+    });
+});
+
 describe("refills and the new scale", () => {
     it("moves an old balance to the new scale once and tops it up", async () => {
         const user = await createUser({ credits: 8, creditScale: 1, lastCreditGrantKey: null });

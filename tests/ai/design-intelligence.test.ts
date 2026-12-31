@@ -13,7 +13,6 @@ import {
     retrieveRegistrySnippets,
 } from "@/lib/design-registry";
 import {
-    buildGoogleFontsStylesheetUrl,
     formatDesignSpecForPrompt,
     generateDesignSpec,
     type DesignSpec,
@@ -128,16 +127,14 @@ describe("Zephyre Design Intelligence System", () => {
 
         expect(spec).not.toBeNull();
         expect(spec?.themeMode).toBe("light");
-        expect(spec?.typography.displayFont).toBe("Fraunces");
-
-        const fontHref = buildGoogleFontsStylesheetUrl(spec!.typography);
-        expect(fontHref).toContain("Fraunces");
-        expect(fontHref).toContain("Plus+Jakarta+Sans");
+        // The planner picked a decorative serif that nobody asked for.
+        expect(spec?.typography).toEqual({ displayFont: "Newsreader", bodyFont: "Plus Jakarta Sans", monoFont: "JetBrains Mono" });
 
         const promptBlock = formatDesignSpecForPrompt(spec!);
         expect(promptBlock).toContain("--background: #FAF8F5;");
         expect(promptBlock).toContain("--color-border: var(--border);");
-        expect(promptBlock).toContain('"Fraunces", Georgia');
+        expect(promptBlock).toContain('"Newsreader", Georgia');
+        expect(promptBlock).toContain("css2?family=Newsreader:wght@400..700&family=Plus+Jakarta+Sans:wght@400..700");
         // Only blocks the starter kit lacks are pasted in; stock blocks made every app look alike.
         expect(promptBlock).toContain("/src/components/ui/sheet.jsx");
         expect(promptBlock).not.toContain("/src/components/ui/button.jsx");
@@ -157,7 +154,7 @@ describe("Zephyre Design Intelligence System", () => {
         expect(degraded).toBeNull();
     });
 
-    it("hydrates missing registry components, rewrites @/ aliases, normalizes CSS import order, and enforces viewport & fonts", () => {
+    it("hydrates missing registry components, rewrites @/ aliases, normalizes CSS import order, and enforces the viewport", () => {
         const rawCss = `@import "tailwindcss";\n@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap");\n:root { --bg: #FAF8F5; --ink: #161513; }`;
         const normalizedCss = normalizeCssForTailwindV4(rawCss);
         expect(normalizedCss.indexOf('@import url("https://fonts.googleapis.com')).toBeLessThan(
@@ -187,7 +184,6 @@ export default function App() {
 
         expect(validated["/index.html"].code).not.toContain("cdn.tailwindcss.com");
         expect(validated["/index.html"].code).toContain('name="viewport"');
-        expect(validated["/index.html"].code).toContain("fonts.googleapis.com/css2?family=Fraunces");
 
         expect(validated["/src/index.css"].code).toContain('@import "tailwindcss";');
         expect(validated["/src/index.css"].code).toContain("--color-border: var(--border");

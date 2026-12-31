@@ -8,7 +8,7 @@
  * a sufficient store; a restart just forgets and re-learns.
  */
 
-export type ModelCooldownReason = "daily_quota" | "minute_quota" | "unavailable" | "overloaded";
+export type ModelCooldownReason = "daily_quota" | "minute_quota" | "unavailable" | "overloaded" | "stalled";
 
 interface CooldownEntry {
     until: number;
@@ -16,10 +16,14 @@ interface CooldownEntry {
 }
 
 const cooldowns = new Map<string, CooldownEntry>();
+const stalls = new Map<string, { count: number; at: number }>();
 
 const MINUTE_QUOTA_DEFAULT_MS = 60_000;
 const UNAVAILABLE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const OVERLOADED_COOLDOWN_MS = 20_000;
+/** Pauses after a model gave no answer once, twice, and more often. */
+const STALLED_COOLDOWNS_MS = [2 * 60_000, 5 * 60_000, 15 * 60_000];
+const STALL_MEMORY_MS = 60 * 60_000;
 const MAX_RETRY_DELAY_MS = 10 * 60 * 1000;
 
 /** Milliseconds until the next midnight in America/Los_Angeles (Gemini daily quota reset). */
@@ -71,8 +75,25 @@ export function recordModelOverloaded(model: string, now = Date.now()): void {
     cooldowns.set(model, { until: now + OVERLOADED_COOLDOWN_MS, reason: "overloaded" });
 }
 
+/**
+ * The model kept a request waiting without a word. Finding that out costs every build many seconds,
+ * so it is skipped for longer than a model that refused at once, and longer still when it happens again.
+ */
+export function recordModelStalled(model: string, now = Date.now()): void {
+    const existing = cooldowns.get(model);
+    // Builds that were already waiting for it tell nothing new.
+    if (existing?.reason === "stalled" && existing.until > now) return;
+    const earlier = stalls.get(model);
+    const count = earlier && now - earlier.at < STALL_MEMORY_MS ? earlier.count + 1 : 1;
+    stalls.set(model, { count, at: now });
+    const until = now + STALLED_COOLDOWNS_MS[Math.min(count, STALLED_COOLDOWNS_MS.length) - 1];
+    if (existing && existing.until > until) return;
+    cooldowns.set(model, { until, reason: "stalled" });
+}
+
 export function recordModelSuccess(model: string): void {
     cooldowns.delete(model);
+    stalls.delete(model);
 }
 
 export function getModelCooldown(model: string, now = Date.now()): CooldownEntry | null {
@@ -124,4 +145,5 @@ export function earliestModelRecovery(models: string[], now = Date.now()): numbe
 /** Test helper. */
 export function resetModelCooldowns(): void {
     cooldowns.clear();
+    stalls.clear();
 }

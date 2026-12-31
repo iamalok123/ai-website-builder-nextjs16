@@ -49,11 +49,11 @@ describe("design brief", () => {
         expect(parsed.signature).toHaveLength(400);
     });
 
-    it("writes both colour sets, real fallbacks and swaps fonts Google does not have", () => {
-        const css = buildDesignCss(spec({ typography: { displayFont: "Made Up Font", bodyFont: "Figtree" } }));
+    it("writes both colour sets and real fallbacks", () => {
+        const css = buildDesignCss(spec({ typography: { displayFont: "Inter Tight", bodyFont: "Figtree" } }));
         expect(css).toMatch(/:root \{[^}]*--background/);
         expect(css).toMatch(/\.dark \{[^}]*--background/);
-        expect(css).toContain('"Bricolage Grotesque", system-ui');
+        expect(css).toContain('"Inter Tight", system-ui');
         expect(formatDesignSpecForPrompt(spec({ photoTopics: ["food"] }))).toContain("CHECKED PHOTOS");
     });
 

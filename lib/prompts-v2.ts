@@ -3,9 +3,10 @@
  * Bump PROMPT_VERSION whenever wording changes so evals can compare versions.
  */
 import type { FileData } from "@/types/workspace";
+import { NUMBER_FONTS, SITE_FONTS } from "@/lib/site-fonts";
 import { STARTER_KIT_FILES, STARTER_KIT_PROMPT } from "@/lib/starter-kit";
 
-export const PROMPT_VERSION = "v2.2026-12-24.4";
+export const PROMPT_VERSION = "v2.2026-12-31.1";
 
 const OUTPUT_FORMAT = `OUTPUT FORMAT (strict — raw code inside tags, never JSON, never markdown fences):
 <title>2-4 word app title</title>
@@ -47,6 +48,7 @@ const RESPONSIVE = `RESPONSIVE (checked at 320, 375, 768, 1024, 1280 and 1920px,
 const DESIGN_QUALITY = `DESIGN QUALITY (people judge the result in the first three seconds):
 - Commit to one idea. The brief's signature device appears on the first screen and returns through the app. If there is no brief, choose a real-world reference for the subject and design from it.
 - Type does the work: strong contrast between display and body sizes (a site or catalogue headline is about text-5xl to text-7xl on desktop and text-4xl on phones, with leading-[0.95] to leading-tight and slight negative tracking; app screens use calm text-xl to text-2xl titles). Body text 16-18px, at most 70 characters per line. Use font-display for headings and names, font-sans for the rest, font-mono only for numbers, codes, times and measurements.
+- Fonts: only calm, professional ones: ${SITE_FONTS.join(", ")}; for numbers ${NUMBER_FONTS.join(" or ")}. No cursive, handwritten, decorative or condensed fonts, unless the user names one. At most two families, loaded in one <link> in /index.html.
 - Compose with alignment, rules and space before boxes. Separate things with space first, a 1px border-border line second, a filled area third. Use a Card only for a real object that people pick up or compare. Never put a card inside a card.
 - A side column beside long content is sticky or about as tall as the content; never leave a tall empty strip.
 - Vary the rhythm: neighbouring sections differ in layout, width and density. One section may be full-bleed or inverted. Do not repeat a row of equal cards.
@@ -69,7 +71,7 @@ const NEW_APP_SETUP = `DESIGN SETUP:
   @import "tailwindcss";
   @custom-variant dark (&:where(.dark, .dark *));
   then :root { --background; --foreground; --card; --card-foreground; --muted; --muted-foreground; --accent; --accent-foreground; --border } and .dark { same tokens }, then
-  @theme inline { --color-background: var(--background); ...map every token...; --font-sans: "Body Font", sans-serif; --font-display: "Display Font", serif; --radius-md; --radius-lg; --radius-xl }.
+  @theme inline { --color-background: var(--background); ...map every token...; --font-sans: "Inter", system-ui, sans-serif; --font-display: "Inter Tight", system-ui, sans-serif; --radius-md; --radius-lg; --radius-xl }.
   Body text contrast is at least 4.5:1 in both modes.
 - /index.html has the viewport meta tag, a real <title> and description, the Google Fonts <link>, <div id="root"></div> and <script type="module" src="/src/main.jsx"></script>.
 - Put ThemeToggle in the header or toolbar.

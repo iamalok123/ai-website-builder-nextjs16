@@ -123,8 +123,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(<App />);`,
         expect(prompt).toContain("src/App.jsx (Line 26, Column 6)");
         expect(prompt).toContain("Missing semicolon");
         expect(prompt).toContain("26 | } from 'lucide-react';");
-        expect(prompt).toContain("--- /src/App.jsx ---");
-        expect(prompt).toContain("--- /package.json ---");
+        expect(prompt).toMatch(/Files connected to the error: .*\/src\/App\.jsx/);
         expect(prompt).toContain("CRITICAL FIX INSTRUCTIONS");
     });
 
@@ -185,9 +184,8 @@ CRITICAL FIX INSTRUCTIONS:`;
             `[plugin:vite:react-babel] /home/user/app/src/App.jsx: Unexpected token, expected "," (3:25)`,
             fileData
         );
-        expect(prompt).toContain("ADDITIONAL CORRUPTED OR TRUNCATED FILES DETECTED");
+        expect(prompt).toContain("Files that look cut off and must be fixed too");
         expect(prompt).toContain("/src/lib/utils.js");
-        expect(prompt).toContain('Return FULL complete corrected "code" (NOT "patches")');
 
         // Even if JS/JSX diagnostic context contains the word "python" (e.g. a code editor language list),
         // getSystemPrompt must route React diagnostic prompts to DIAGNOSTIC_FIX_SYSTEM_PROMPT.

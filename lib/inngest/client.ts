@@ -34,6 +34,7 @@ export type ZephyreEvent =
               modelUsed?: string;
               durationMs: number;
               firstTokenMs?: number;
+              modelAttempts?: Array<{ model: string; outcome: string; ms: number }>;
               stages?: Record<string, number>;
               outputTokenCount?: number;
               thoughtsTokenCount?: number;

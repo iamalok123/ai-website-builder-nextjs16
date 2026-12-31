@@ -29,6 +29,7 @@ import {
     TraceLine,
     TraceTitle,
 } from "@/components/ui/trace";
+import { isAutoRepair } from "@/lib/auto-repair";
 import { getDiagnosticDetails } from "@/lib/diagnostic-message";
 import { formatFileSize } from "@/lib/file-attachments";
 import { stripSourcesLine } from "@/lib/run-activity";
@@ -115,7 +116,11 @@ export function FixRequest({ message, active }: { message: ChatMessage; active: 
                         <TraceIcon>
                             <WrenchIcon />
                         </TraceIcon>
-                        <TraceTitle>Asked for a {details.category.toLowerCase()} fix</TraceTitle>
+                        <TraceTitle>
+                            {isAutoRepair(message)
+                                ? `Fixing a ${details.category.toLowerCase()} automatically, for free`
+                                : `Asked for a ${details.category.toLowerCase()} fix`}
+                        </TraceTitle>
                     </TraceLine>
                 </TraceCollapsibleTrigger>
                 <TraceCollapsibleContent className="flex flex-col gap-2">

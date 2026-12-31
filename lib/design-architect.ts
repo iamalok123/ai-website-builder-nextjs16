@@ -8,26 +8,10 @@ import {
 import { contrast, ensureContrast, luminance, mix } from "@/lib/color-contrast";
 import { retrieveRegistrySnippets } from "@/lib/design-registry";
 import { formatPhotosForPrompt, matchPhotoTopics, PHOTO_TOPICS } from "@/lib/photo-library";
+import { fontsHref, fontStack, NUMBER_FONTS, pickFont, SITE_FONTS } from "@/lib/site-fonts";
 import { STARTER_KIT_FILES } from "@/lib/starter-kit";
 
 const HEX_COLOR_REGEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
-
-const SERIF_FONTS = [
-    "Fraunces", "Newsreader", "Instrument Serif", "Playfair Display", "Cormorant Garamond", "DM Serif Display",
-    "Source Serif 4", "Literata", "Lora", "Libre Caslon Text", "Young Serif", "Gloock", "Bodoni Moda",
-    "Zilla Slab", "Roboto Slab", "IBM Plex Serif",
-];
-const SANS_FONTS = [
-    "Bricolage Grotesque", "Space Grotesk", "Syne", "Unbounded", "Archivo", "Archivo Black", "Anton", "Bebas Neue",
-    "Oswald", "Barlow Condensed", "Big Shoulders Display", "Familjen Grotesk", "Schibsted Grotesk",
-    "Hanken Grotesk", "Manrope", "Outfit", "Sora", "Urbanist", "Figtree", "Onest", "Albert Sans",
-    "Instrument Sans", "Geist", "Inter", "Inter Tight", "DM Sans", "Work Sans", "Public Sans", "IBM Plex Sans",
-    "Karla", "Rubik", "Nunito", "Nunito Sans", "Fredoka", "Baloo 2", "Epilogue", "Red Hat Display",
-    "Plus Jakarta Sans", "Chivo", "Poppins", "Lexend",
-];
-const MONO_FONTS = [
-    "JetBrains Mono", "IBM Plex Mono", "DM Mono", "Geist Mono", "Space Mono", "Spline Sans Mono", "Martian Mono",
-];
 
 /** The registry blocks the starter kit does not already cover. */
 const EXTRA_COMPONENT_IDS = ["sheet", "dropdown-menu", "animated-number-ticker"];
@@ -77,32 +61,6 @@ export const DesignSpecSchema = z.object({
 export type DesignSpec = z.infer<typeof DesignSpecSchema>;
 
 /**
- * Formats selected Google Fonts into a clean Google Fonts CSS2 stylesheet href.
- */
-export function buildGoogleFontsStylesheetUrl(
-    typography: DesignSpec["typography"]
-): string | null {
-    const families = Array.from(
-        new Set(
-            [typography.displayFont, typography.bodyFont, typography.monoFont]
-                .map((f) => f?.trim())
-                .filter((f): f is string => Boolean(f && f.length >= 2))
-        )
-    ).slice(0, 3);
-
-    if (families.length === 0) return null;
-
-    const query = families
-        .map((family) => {
-            const cleanName = family.replace(/["']/g, "").trim().replace(/\s+/g, "+");
-            return `family=${encodeURIComponent(cleanName).replace(/%2B/g, "+")}:wght@400;500;600;700`;
-        })
-        .join("&");
-
-    return `https://fonts.googleapis.com/css2?${query}&display=swap`;
-}
-
-/**
  * Runs a single fast structured Design Architect pass before code generation so each prompt
  * receives a bespoke domain palette, font pairing, non-generic layout architecture,
  * and curated UI registry primitives without hardcoded defaults or blocking fallbacks.
@@ -119,7 +77,7 @@ export async function generateDesignSpec(options: {
         prompt,
         preferredModel = process.env.GEMINI_ARCHITECT_MODEL || DEFAULT_ARCHITECT_GEMINI_MODEL,
         externalSignal,
-        timeoutMs = 15_000,
+        timeoutMs = 10_000,
     } = options;
 
     const trimmedPrompt = prompt.trim();
@@ -140,11 +98,10 @@ HOW TO DECIDE
 5. For software, finance and business products do NOT use terminals, ledgers, blueprints, cockpits or data centres as the reference; every machine-made design does. Look at who buys it and what their day is like, and show the product itself (a real-looking report, invoice or chart built in HTML) as the main picture.
 
 COLOUR: a background with a slight temperature that fits the subject, or plain white, or a confident full colour. Not every product is cream with terracotta: use it only when the subject is warm and handmade. One accent, used rarely. No purple-to-blue gradients, no neon on slate, no bluish black.
-TYPE: the pairing carries most of the identity, so pick for character and do not default to Inter or Fraunces.
-- Serif display: ${SERIF_FONTS.join(", ")}
-- Sans: ${SANS_FONTS.join(", ")}
-- Mono, never for headings, menus, buttons or sentences, only for numbers, codes, times or measurements: ${MONO_FONTS.join(", ")}
-Use only these fonts. Editorial, food, culture and hospitality suit a serif display with a plain sans body; tools and finance suit one good sans in two weights; sport, events and streetwear suit condensed or heavy display type.
+TYPE: calm, professional fonts, as on the sites of first-rate companies. Never cursive, handwritten, decorative, condensed or novelty fonts. The character comes from size, weight, spacing and line length, not from an unusual typeface.
+- Headings and text: ${SITE_FONTS.join(", ")}
+- Numbers, codes, times and measurements only: ${NUMBER_FONTS.join(", ")}
+Use only these, unless the request names another font. One family in two weights is often the best choice; a second one must differ clearly (a serif for headings of editorial, food, culture or hospitality, a sans for its text). Text in a script that these fonts can't write uses the matching Noto Sans family.
 LAYOUT: say what sits where, on which side, how large, and what breaks the grid. Avoid the centred headline with two buttons above three equal cards, and side columns that end long before the content beside them.
 DO NOT ASK FOR: labels, badges, edition numbers or dates above the headline; part of a headline in italic or another colour; uppercase letter-spaced captions; ribbons or tags over photos; fake system read-outs such as SYS.STATUS or latency figures; ticker strips; invented heritage, addresses, statistics or quotes. The signature device must be a layout, type or drawing idea, not a sticker.
 
@@ -180,6 +137,8 @@ Return ONLY this JSON (hex colours as #RRGGBB, text in plain English):
             },
             externalSignal,
             timeoutMs,
+            // The build waits for this, so it goes on without a brief after two silent models.
+            totalMs: 20_000,
             retryDelayMs: 0,
         });
 
@@ -204,33 +163,19 @@ Return ONLY this JSON (hex colours as #RRGGBB, text in plain English):
             return null;
         }
 
-        return validated.data;
+        const { displayFont, bodyFont, monoFont } = validated.data.typography;
+        return {
+            ...validated.data,
+            typography: {
+                displayFont: pickFont(displayFont, "display", trimmedPrompt),
+                bodyFont: pickFont(bodyFont, "body", trimmedPrompt),
+                ...(monoFont ? { monoFont: pickFont(monoFont, "mono", trimmedPrompt) } : {}),
+            },
+        };
     } catch (err) {
         console.warn("[design-architect] Lightweight planning skipped:", err);
         return null;
     }
-}
-
-function fontStack(font: string, kind: "display" | "body" | "mono"): string {
-    const name = font.replace(/["']/g, "").trim();
-    if (kind === "mono" || MONO_FONTS.includes(name)) return `"${name}", ui-monospace, monospace`;
-    return SERIF_FONTS.includes(name)
-        ? `"${name}", Georgia, "Times New Roman", serif`
-        : `"${name}", system-ui, sans-serif`;
-}
-
-/** Google rejects a stylesheet that asks for a family it does not have, so unknown names are swapped. */
-function safeTypography(typography: DesignSpec["typography"]): DesignSpec["typography"] {
-    const known = new Set([...SERIF_FONTS, ...SANS_FONTS, ...MONO_FONTS]);
-    const pick = (name: string, fallback: string) => {
-        const clean = name.replace(/["']/g, "").trim();
-        return known.has(clean) ? clean : fallback;
-    };
-    return {
-        displayFont: pick(typography.displayFont, "Bricolage Grotesque"),
-        bodyFont: pick(typography.bodyFont, "Instrument Sans"),
-        ...(typography.monoFont ? { monoFont: pick(typography.monoFont, "IBM Plex Mono") } : {}),
-    };
 }
 
 type FullPalette = Required<Palette>;
@@ -313,7 +258,7 @@ export function buildDarkTokensCss(spec: DesignSpec): string {
 
 export function buildDesignCss(spec: DesignSpec): string {
     const { light, dark } = resolvePalettes(spec);
-    const type = safeTypography(spec.typography);
+    const type = spec.typography;
     const radius = RADII[spec.radius ?? "medium"];
     return `@import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
@@ -329,8 +274,8 @@ ${tokenLines(dark)}
 }
 
 @theme inline {
-  --font-display: ${fontStack(type.displayFont, "display")};
-  --font-sans: ${fontStack(type.bodyFont, "body")};${type.monoFont ? `\n  --font-mono: ${fontStack(type.monoFont, "mono")};` : ""}
+  --font-display: ${fontStack(type.displayFont)};
+  --font-sans: ${fontStack(type.bodyFont)};${type.monoFont ? `\n  --font-mono: ${fontStack(type.monoFont)};` : ""}
   --radius-sm: ${Math.round(radius * 0.5)}px;
   --radius-md: ${Math.round(radius * 0.75)}px;
   --radius-lg: ${radius}px;
@@ -351,11 +296,11 @@ ${tokenLines(dark)}
   body {
     background: var(--background);
     color: var(--foreground);
-    font-family: ${fontStack(type.bodyFont, "body")};
+    font-family: ${fontStack(type.bodyFont)};
     overflow-wrap: break-word;
     -webkit-font-smoothing: antialiased;
   }
-  h1, h2, h3 { font-family: ${fontStack(type.displayFont, "display")}; text-wrap: balance; }
+  h1, h2, h3 { font-family: ${fontStack(type.displayFont)}; text-wrap: balance; }
   p { text-wrap: pretty; }
   /* Lets columns shrink to the screen, so a wide table scrolls in its own box, not the page. */
   :where(.grid > *, .flex > :is(main, section, article, aside)) { min-width: 0; }
@@ -365,7 +310,8 @@ ${tokenLines(dark)}
 
 /** Turns the planned design into the brief the code model builds from. */
 export function formatDesignSpecForPrompt(spec: DesignSpec): string {
-    const fontsHref = buildGoogleFontsStylesheetUrl(safeTypography(spec.typography));
+    const { displayFont, bodyFont, monoFont } = spec.typography;
+    const families = [...new Set([displayFont, bodyFont, ...(monoFont ? [monoFont] : [])])];
     const { light, dark } = resolvePalettes(spec);
     const accentIsText = [light, dark].every((p) => contrast(p.accent, p.bg) >= 4.5);
     const snippets = retrieveRegistrySnippets(
@@ -382,7 +328,7 @@ export function formatDesignSpecForPrompt(spec: DesignSpec): string {
         spec.voice ? `- Voice of the text: ${spec.voice}` : "",
         `- Opens in ${spec.themeMode} mode: ${spec.themeMode === "dark" ? 'put class="dark" on <html> and render' : "render"} <ThemeToggle defaultTheme="${spec.themeMode}" />.
 - Accent colour: ${accentIsText ? "fine for text and fills." : "for fills, icons, rules and text of 24px or more; small text in this colour is too faint."}
-- Fonts link for /index.html <head>: ${fontsHref}
+- Fonts link for /index.html <head>: ${fontsHref(families)}
 - Pages and sections:
 ${spec.sectionStructure.map((s, i) => `  ${i + 1}. ${s}`).join("\n")}
 - Placement:

@@ -1,3 +1,4 @@
+import { detectWorkspaceStack } from "@/lib/workspace-paths";
 import type { FileData } from "@/types/workspace";
 
 export interface ErrorInfo {
@@ -8,6 +9,8 @@ export interface ErrorInfo {
     column?: number;
     codeFrame?: string;
     stack?: string;
+    /** The page can't be shown at all. */
+    isCrash?: boolean;
 }
 
 /**
@@ -50,6 +53,7 @@ export function parseRawError(raw: unknown): ErrorInfo {
             column: typeof obj.column === "number" ? obj.column : undefined,
             codeFrame: obj.codeFrame ? String(obj.codeFrame) : undefined,
             stack: obj.stack ? String(obj.stack) : undefined,
+            isCrash: obj.category === "compile" || obj.crash === true || obj.isCrash === true,
         };
     }
 
@@ -103,7 +107,8 @@ export function parseRawError(raw: unknown): ErrorInfo {
 
     return {
         message,
-        category: str.includes("plugin:vite") ? "compile" : "runtime",
+        category: isViteCompile ? "compile" : "runtime",
+        isCrash: isViteCompile,
         file,
         line,
         column,
@@ -386,28 +391,46 @@ export function buildErrorFixPrompt(
     fileData: FileData
 ): string {
     const error = parseRawError(rawError);
-    const connected = getConnectedFiles(fileData, error.file);
+    const isPython = detectWorkspaceStack(fileData.files) === "python";
+    let connected = getConnectedFiles(fileData, error.file);
+    if (isPython && !Object.keys(connected).some((path) => path.endsWith(".py"))) {
+        connected = Object.fromEntries(Object.entries(fileData.files).map(([path, { code }]) => [path, code.slice(0, 20_000)]).slice(0, 3));
+    }
     const additionalBroken = findSuspiciousProjectFiles(fileData).filter(
         (issue) => !connected[issue.path]
     );
 
     const locationText = error.file
-        ? `${error.file}${error.line ? ` (Line ${error.line}${error.column ? `, Column ${error.column}` : ""})` : ""}`
+        ? `${error.file.slice(-200)}${error.line ? ` (Line ${error.line}${error.column ? `, Column ${error.column}` : ""})` : ""}`
         : "Preview Runtime";
 
     let prompt = `🚨 DIAGNOSTIC ERROR REPORT & ONE-CLICK AUTO-FIX REQUEST
 
 Location: ${locationText}
 Category: ${error.category || "Runtime"}
-Error Message: ${error.message}
+Error Message: ${error.message.slice(0, 2_000)}
 `;
 
     if (error.codeFrame) {
-        prompt += `\nError Code Frame:\n\`\`\`\n${error.codeFrame}\n\`\`\`\n`;
+        prompt += `\nError Code Frame:\n\`\`\`\n${error.codeFrame.slice(0, 3_000)}\n\`\`\`\n`;
     }
 
     if (error.stack && error.stack !== error.codeFrame) {
         prompt += `\nStack Trace Snippet:\n\`\`\`\n${error.stack.slice(0, 1000)}\n\`\`\`\n`;
+    }
+
+    // The server sends the whole project along with this, except for Python apps.
+    if (!isPython) {
+        const list = (paths: string[]) => paths.slice(0, 40).join(", ");
+        prompt += `\nFiles connected to the error: ${list(Object.keys(connected)) || "unknown"}\n`;
+        if (additionalBroken.length > 0) {
+            prompt += `Files that look cut off and must be fixed too: ${list(additionalBroken.map(({ path, reason }) => `${path} (${reason})`))}\n`;
+        }
+        return `${prompt}
+CRITICAL FIX INSTRUCTIONS:
+1. Find the cause of this error and fix it there. Check the connected files for the same mistake.
+2. Complete anything that was cut off. Make sure every import exists and every used component is exported.
+3. Keep all features, texts and styling as they are, and leave files that work alone.`;
     }
 
     prompt += `\n📁 Connected Files & Dependencies Context:\n`;
@@ -440,9 +463,9 @@ CRITICAL FIX INSTRUCTIONS:
  */
 export function formatErrorFixDisplay(error: ErrorInfo): string {
     const loc = error.file
-        ? `${error.file}${error.line ? `:${error.line}` : ""}`
+        ? `${error.file.slice(-200)}${error.line ? `:${error.line}` : ""}`
         : "application";
-    const cleanMsg = (error.message || "Unknown error").split("\n")[0].trim();
+    const cleanMsg = (error.message || "Unknown error").split("\n")[0].trim().slice(0, 400);
     const typeLabel = error.category === "compile" ? "compile error" : "runtime error";
     return `🔧 Fix ${typeLabel} in ${loc}: ${cleanMsg}`;
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isDiagnosticPrompt } from "@/lib/error-fixer";
 import { readBodyText } from "@/lib/request-body";
 import { isSafeExternalUrl } from "@/lib/security";
 import { storable } from "@/lib/storable";
@@ -8,6 +9,8 @@ export const MAX_AI_JSON_BODY_BYTES = 9.5 * 1024 * 1024;
 /** All text of one request together. Every model retry sends it again, on a quota everyone shares. */
 export const MAX_REQUEST_TEXT_CHARS = 400_000;
 export const MAX_PROMPT_CHARS = 80_000;
+/** Enough for an error with its place in the code, too little to smuggle in a project. */
+export const AUTO_FIX_PROMPT_CHARS = 12_000;
 export const MAX_IMPROVE_PROMPT_CHARS = 30_000;
 export const MAX_RESEARCH_TOPIC_CHARS = 4_000;
 
@@ -54,6 +57,8 @@ export const GenAiCodeRequestSchema = z
         messages: z.array(ChatMessageSchema).max(80).optional(),
         fileData: LooseFileDataSchema.nullable().optional(),
         useWebSearch: z.boolean().optional(),
+        /** The builder repairs a crashed preview by itself. Free, so it takes an error report and nothing else. */
+        automatic: z.literal(true).optional(),
         /** The save counter of the project the page shows. */
         version: z.number().int().nonnegative().optional(),
     })
@@ -70,6 +75,17 @@ export const GenAiCodeRequestSchema = z
         );
         if (textChars > MAX_REQUEST_TEXT_CHARS) {
             ctx.addIssue({ code: "custom", message: "That's too much text for one request. Attach fewer or smaller files.", path: ["messages"] });
+        }
+        if (data.automatic) {
+            const { message } = data;
+            const isReport =
+                data.workspaceId &&
+                message &&
+                isDiagnosticPrompt(message.content) &&
+                message.content.length <= AUTO_FIX_PROMPT_CHARS &&
+                !message.attachedFiles?.length &&
+                !message.imageUrl;
+            if (!isReport) ctx.addIssue({ code: "custom", message: "Only a crashed preview can be repaired automatically", path: ["automatic"] });
         }
         if (!hasSingle && !hasArray) {
             ctx.addIssue({

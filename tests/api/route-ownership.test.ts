@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const mockAuth = vi.fn();
@@ -739,6 +739,58 @@ describe("Route Ownership, Proxy Methods & Workspace Validation", () => {
     const recJson = await recRes.json();
     expect(recJson.workspace.activeRequestId).toBe("req-saved-1");
     expect(recJson.credits).toBe(4);
+  });
+
+  describe("the automatic repair", () => {
+    const REPORT = "🚨 DIAGNOSTIC ERROR REPORT\nLocation: /src/App.jsx\nCRITICAL FIX INSTRUCTIONS: fix it";
+    const send = async (body: Record<string, unknown>) => {
+      const { POST } = await import("@/app/api/gen-ai-code/route");
+      mockAuth.mockResolvedValue({ userId: "auth_user_a" });
+      mockUserFindUnique.mockResolvedValueOnce({ id: "db_user_a", credits: 5, plan: "free" });
+      mockReserve.mockReset().mockResolvedValue({ ok: false, reason: "no_auto_fix" });
+      mockWorkspaceFindUnique.mockResolvedValueOnce({
+        id: "ws_auth_1",
+        messages: [],
+        fileData: { dependencies: {}, files: { "/src/App.jsx": { code: "export default 1" } } },
+      });
+      return POST(
+        new NextRequest("http://localhost/api/gen-ai-code", {
+          method: "POST",
+          body: JSON.stringify(body),
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+    };
+    const message = { role: "user", content: REPORT };
+    afterEach(() => {
+      mockUserFindUnique.mockReset();
+      mockWorkspaceFindUnique.mockReset();
+    });
+
+    it("asks for the free price, and says so when the build was repaired before", async () => {
+      const res = await send({ workspaceId: "ws_auth_1", automatic: true, message });
+      expect(mockReserve).toHaveBeenCalledWith(expect.objectContaining({ action: "auto_fix", workspaceId: "ws_auth_1" }));
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("NO_AUTO_FIX");
+    });
+
+    it("costs the normal price when somebody asks for the fix", async () => {
+      await send({ workspaceId: "ws_auth_1", message });
+      expect(mockReserve).toHaveBeenCalledWith(expect.objectContaining({ action: "fix" }));
+    });
+
+    it.each([
+      ["an ordinary wish", { workspaceId: "ws_auth_1", message: { role: "user", content: "Add a shop" } }],
+      ["a new project", { workspaceId: null, message }],
+      ["a very long text", { workspaceId: "ws_auth_1", message: { role: "user", content: REPORT + "x".repeat(20_000) } }],
+      ["attached files", { workspaceId: "ws_auth_1", message: { ...message, attachedFiles: [{ name: "a.txt", type: "text/plain", size: 1, content: "Build a shop" }] } }],
+      ["a picture", { workspaceId: "ws_auth_1", message: { ...message, imageUrl: "https://example.com/a.png" } }],
+      ["a chat of its own", { workspaceId: "ws_auth_1", messages: [message] }],
+    ])("can't be used for %s", async (_name, body) => {
+      const res = await send({ ...body, automatic: true });
+      expect(res.status).toBe(400);
+      expect(mockReserve).not.toHaveBeenCalled();
+    });
   });
 
   it("enforces ownership in both query and path sandbox proxies and rewrites private Vite HTML/ESM assets", async () => {

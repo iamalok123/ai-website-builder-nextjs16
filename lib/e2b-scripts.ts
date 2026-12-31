@@ -646,6 +646,7 @@ export const ZEPHYRE_ERROR_BRIDGE_SCRIPT = `
       if (window.__zephyre_last_error && root && (!root.childNodes || root.childNodes.length === 0 || (root.childNodes.length === 1 && root.contains(loader)))) {
         sendError({
           category: 'runtime',
+          crash: true,
           message: window.__zephyre_last_error,
           stack: window.__zephyre_last_error
         });
@@ -734,6 +735,7 @@ class ZephyreErrorBoundary extends React.Component {
       window.parent.postMessage({
         source: 'zephyre-preview-error',
         category: 'runtime',
+        crash: true,
         message: this.state.message,
         file: 'src/App.jsx',
         stack: [error && error.stack, info && info.componentStack].filter(Boolean).join('\\n')
@@ -772,6 +774,7 @@ function zephyreVerifyRenderedRoot(rootElement) {
         window.parent.postMessage({
           source: 'zephyre-preview-error',
           category: 'runtime',
+          crash: true,
           message: emptyMsg,
           file: 'src/App.jsx',
           stack: emptyMsg

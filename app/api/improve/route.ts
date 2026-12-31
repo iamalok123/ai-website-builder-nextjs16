@@ -346,6 +346,7 @@ export async function POST(request: NextRequest) {
                 files: mergedFiles,
                 dependencies: syncedDeps,
                 title: appTitle,
+                fonts: { request: userRequest, before: fileData.files },
                 externalSignal: run.signal,
                 contextLabel: "improve",
                 onStatus: (msg) =>

@@ -29,6 +29,7 @@ import { buildSyntaxRepairPrompt, DIAGNOSTIC_FIX_SYSTEM_PROMPT } from "@/lib/ai-
 import { detectWorkspaceStack } from "@/lib/workspace-paths";
 import type { DesignSpec } from "@/lib/design-architect";
 import { validateAndHydrateDesignFiles } from "@/lib/design-validator";
+import { fitSiteFonts } from "@/lib/site-fonts";
 import { generateGeminiContentWithFallback, type GeminiModelsClient } from "@/lib/gemini-client";
 import {
     extractWorkspaceMessageMeta,
@@ -104,6 +105,8 @@ export interface VerifyHealOptions {
     dependencies: Record<string, string>;
     title: string;
     designSpec?: DesignSpec | null;
+    /** What the person asked for, with the rules of the project, and the files from before the change. */
+    fonts?: Parameters<typeof fitSiteFonts>[1];
     designGuidance?: string;
     userPrompt?: string;
     requireCompleteApp?: boolean;
@@ -156,6 +159,7 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
         dependencies,
         title,
         designSpec,
+        fonts,
         designGuidance,
         userPrompt,
         requireCompleteApp = false,
@@ -192,7 +196,11 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
         }
     }
     const ensured = ensureStandardFiles(withKit.files, { ...kitDeps, ...dependencies }, title);
-    let fullFiles = validateAndHydrateDesignFiles(ensured.files, designSpec);
+    const finishDesign = (files: Record<string, { code: string }>) => {
+        const designed = validateAndHydrateDesignFiles(files, designSpec);
+        return fonts && !isPython ? fitSiteFonts(designed, fonts) : designed;
+    };
+    let fullFiles = finishDesign(ensured.files);
     const autofixed = isPython ? { files: fullFiles, changes: [] as AutofixChange[] } : runAutofixers(fullFiles);
     fullFiles = autofixed.files;
     if (autofixed.changes.length > 0) {
@@ -318,7 +326,7 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
 
             const reapplied = applyFileChanges(fullFiles, repairedParsed.files);
             const reEnsured = ensureStandardFiles(reapplied, fullDeps, title);
-            fullFiles = validateAndHydrateDesignFiles(reEnsured.files, designSpec);
+            fullFiles = finishDesign(reEnsured.files);
             if (!isPython) {
                 const refixed = runAutofixers(fullFiles);
                 fullFiles = refixed.files;

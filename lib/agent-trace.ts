@@ -200,6 +200,7 @@ export class AgentTraceCollector {
     private readonly startedAt: number;
     private stages: Record<string, number> = {};
     private firstTokenMs: number | undefined;
+    private modelAttempts: NonNullable<AgentProcessData["modelAttempts"]> = [];
 
     constructor(mode: AgentRunMode, plan: AgentPlanData, startedAt = Date.now()) {
         this.mode = mode;
@@ -305,6 +306,14 @@ export class AgentTraceCollector {
         }
     }
 
+    recordAttempt(attempt: NonNullable<AgentProcessData["modelAttempts"]>[number]): void {
+        this.modelAttempts.push(attempt);
+    }
+
+    getAttempts() {
+        return [...this.modelAttempts];
+    }
+
     getStages(): Record<string, number> {
         return { ...this.stages };
     }
@@ -344,6 +353,7 @@ export class AgentTraceCollector {
             durationMs: Date.now() - this.startedAt,
             ...(Object.keys(this.stages).length > 0 ? { stages: { ...this.stages } } : {}),
             ...(this.firstTokenMs !== undefined ? { firstTokenMs: this.firstTokenMs } : {}),
+            ...(this.modelAttempts.length > 0 ? { modelAttempts: this.getAttempts() } : {}),
             ...(extras?.promptVersion ? { promptVersion: extras.promptVersion } : {}),
             ...(extras?.modelUsed ? { modelUsed: extras.modelUsed } : {}),
             ...(typeof extras?.thoughtsTokenCount === "number"

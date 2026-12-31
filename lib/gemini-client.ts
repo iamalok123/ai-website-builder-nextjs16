@@ -15,6 +15,7 @@ import {
     orderModelsByAvailability,
     recordModelOverloaded,
     recordModelQuotaError,
+    recordModelStalled,
     recordModelSuccess,
     recordModelUnavailable,
 } from "@/lib/gemini-quota";
@@ -97,6 +98,12 @@ export function normalizeGeminiModelName(model?: string | null): string | null {
     return clean;
 }
 
+const isLight = (model: string) => model.includes("lite");
+
+/** The big models allow few requests a day, and those are for building. A job for a light model uses them last. */
+const lightFirst = (models: string[]) =>
+    isLight(models[0]) ? [...models.filter(isLight), ...models.filter((model) => !isLight(model))] : models;
+
 /**
  * Builds a deduplicated, prioritized list of active streaming Gemini models.
  * Ensures deprecated models like gemini-2.5-flash are never selected.
@@ -107,7 +114,7 @@ export function getGeminiCandidateModels(preferredModel?: string | null): string
         ...(normalizedPreferred ? [normalizedPreferred] : []),
         ...ACTIVE_GEMINI_STREAM_MODELS,
     ];
-    return orderModelsByAvailability([...new Set(ordered)]);
+    return orderModelsByAvailability(lightFirst([...new Set(ordered)]));
 }
 
 /**
@@ -340,6 +347,7 @@ export interface StreamWithFallbackOptions {
     onThoughtDetail?: (heading: string | null, thoughtText: string) => void;
     onStatus?: (message: string) => void;
     onTextChunk?: (accumulatedText: string) => void;
+    onAttempt?: (attempt: ModelAttempt) => void;
     canRecoverPartial?: (accumulatedText: string) => boolean;
     /** Optional validator run when a stream/unary call finishes without throwing. */
     validateCompletedText?: (accumulatedText: string) => boolean;
@@ -370,6 +378,22 @@ export interface StreamWithFallbackResult {
     usage?: GeminiUsageSummary;
 }
 
+/** How long a model may stay silent. Healthy ones begin within about 8 seconds, thinking included. */
+const FIRST_WORD_MS = 15_000;
+/** After one silent model the person has waited enough, so the others get a bit less. */
+const NEXT_FIRST_WORD_SHARE = 0.8;
+/** The agent sends whole files with every step, which takes a model a little longer to read. */
+const AGENT_FIRST_WORD_MS = 20_000;
+/** Less time than this is not worth a request. */
+const MIN_UNARY_MS = 10_000;
+
+/** One model asked during a run. Saved with the run, so slow builds can be explained later. */
+export interface ModelAttempt {
+    model: string;
+    outcome: "answered" | "stalled" | "incomplete" | GeminiErrorKind;
+    ms: number;
+}
+
 /** After this many finished answers without a usable app, the prompt is the cause and not the model. */
 const MAX_INCOMPLETE_ANSWERS = 3;
 
@@ -393,6 +417,7 @@ export async function streamGeminiWithFallback(
         onThoughtDetail,
         onStatus,
         onTextChunk,
+        onAttempt,
         canRecoverPartial,
         validateCompletedText,
         externalSignal,
@@ -400,7 +425,7 @@ export async function streamGeminiWithFallback(
         retryDelayMs = 450,
     } = options;
 
-    const firstChunkMs = timeouts?.firstChunkMs ?? 35000;
+    const firstChunkMs = timeouts?.firstChunkMs ?? FIRST_WORD_MS;
     const idleMs = timeouts?.idleMs ?? 45000;
     const totalMs = timeouts?.totalMs ?? 150000;
     const unaryMs = timeouts?.unaryMs ?? 45000;
@@ -417,7 +442,11 @@ export async function streamGeminiWithFallback(
 
         for (let compatPass = 0; compatPass < 3; compatPass++) {
             const attemptController = new AbortController();
+            const attemptStartedAt = Date.now();
+            const report = (outcome: ModelAttempt["outcome"]) =>
+                onAttempt?.({ model, outcome, ms: Date.now() - attemptStartedAt });
             let gotAnyChunk = false;
+            let stalled = false;
             let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
             const onExternalAbort = () => attemptController.abort();
@@ -429,11 +458,11 @@ export async function streamGeminiWithFallback(
             }
 
             const totalTimer = setTimeout(() => attemptController.abort(), totalMs);
-            // Fallback models get a shorter first-chunk window: if the first model stalled,
-            // waiting the full window again doubles the user's wait.
-            const attemptFirstChunkMs = idx === 0 ? firstChunkMs : Math.min(firstChunkMs, 20_000);
+            const attemptFirstChunkMs = idx === 0 ? firstChunkMs : firstChunkMs * NEXT_FIRST_WORD_SHARE;
             const firstChunkTimer = setTimeout(() => {
-                if (!gotAnyChunk) attemptController.abort();
+                if (gotAnyChunk) return;
+                stalled = true;
+                attemptController.abort();
             }, attemptFirstChunkMs);
 
             const refreshIdleTimer = () => {
@@ -530,6 +559,7 @@ export async function streamGeminiWithFallback(
                 }
 
                 recordModelSuccess(model);
+                report("answered");
                 const groundingSources = Array.from(collectedSources.values());
                 return {
                     text: accumulated,
@@ -559,6 +589,7 @@ export async function streamGeminiWithFallback(
                     console.info(
                         `[gen-ai-code] Resilient stream recovery on ${model}: using valid accumulated files (${accumulated.length} bytes).`
                     );
+                    report("answered");
                     const groundingSources = Array.from(collectedSources.values());
                     return {
                         text: accumulated,
@@ -590,16 +621,19 @@ export async function streamGeminiWithFallback(
                 if (!classified.isRetryable) {
                     throw err;
                 }
+                report(completedValidationFailed ? "incomplete" : stalled ? "stalled" : classified.kind);
                 if (completedValidationFailed) {
                     // The model works; this prompt just doesn't lead to a usable app. More models rarely help.
                     if (++incompleteAnswers >= MAX_INCOMPLETE_ANSWERS) throw err;
+                } else if (stalled) {
+                    recordModelStalled(model);
                 } else {
                     noteGeminiModelFailure(model, classified);
                 }
 
                 const nextModel = streamCandidates[idx + 1];
                 console.warn(
-                    `[gen-ai-code] Model ${model} failed (${classified.kind}${classified.status ? ` ${classified.status}` : ""}). ${
+                    `[gen-ai-code] Model ${model} failed (${stalled ? "stalled" : classified.kind}${classified.status ? ` ${classified.status}` : ""}). ${
                         nextModel ? `Switching to ${nextModel}...` : "Trying unary lite fallback..."
                     }`
                 );
@@ -640,6 +674,7 @@ export async function streamGeminiWithFallback(
 
     for (const model of allUnaryCandidates) {
         if (externalSignal?.aborted) throw lastError ?? new Error("Request aborted");
+        const unaryStartedAt = Date.now();
         try {
             if (onStatus) {
                 onStatus(`Retrying with ${model}…`);
@@ -659,6 +694,7 @@ export async function streamGeminiWithFallback(
             });
             recordTokens("generate", model, response.usageMetadata);
             const text = response.text || "";
+            onAttempt?.({ model, outcome: text.trim() ? "answered" : "incomplete", ms: Date.now() - unaryStartedAt });
             if (text.trim().length > 0) recordModelSuccess(model);
             if (text.trim().length > 0 && (!validateCompletedText || validateCompletedText(text))) {
                 return {
@@ -675,6 +711,7 @@ export async function streamGeminiWithFallback(
             lastError = err;
             if (externalSignal?.aborted) throw err;
             const classified = classifyGeminiError(err);
+            onAttempt?.({ model, outcome: classified.kind, ms: Date.now() - unaryStartedAt });
             console.warn(`[gen-ai-code] Unary fallback ${model} failed (${classified.kind}).`);
             if (!classified.isRetryable) throw err;
             noteGeminiModelFailure(model, classified);
@@ -691,6 +728,8 @@ export interface GenerateWithFallbackOptions {
     config: Omit<GenerateContentConfig, "abortSignal">;
     externalSignal?: AbortSignal;
     timeoutMs?: number;
+    /** Time for all models together. */
+    totalMs?: number;
     retryDelayMs?: number;
     /** What the call is for, in the token records. */
     usageStage?: UsageStage;
@@ -710,25 +749,23 @@ export async function generateGeminiContentWithFallback(
         config,
         externalSignal,
         timeoutMs = 45000,
+        totalMs = 120_000,
         retryDelayMs = 350,
         usageStage = "repair",
     } = options;
 
-    const candidates = orderModelsByAvailability([
-        ...new Set([
-            ...getGeminiCandidateModels(preferredModel),
-            ...ACTIVE_GEMINI_UNARY_FALLBACK_MODELS.filter(
-                (m) => !ACTIVE_GEMINI_STREAM_MODELS.includes(m as (typeof ACTIVE_GEMINI_STREAM_MODELS)[number])
-            ),
-        ]),
-    ]);
+    const known = [...new Set([...getGeminiCandidateModels(preferredModel), ...ACTIVE_GEMINI_UNARY_FALLBACK_MODELS])];
+    const candidates = orderModelsByAvailability(lightFirst(known));
 
     let lastError: unknown;
+    const startedAt = Date.now();
 
     for (const model of candidates) {
         if (externalSignal?.aborted) {
             throw new Error("Request aborted");
         }
+        const timeLeft = totalMs - (Date.now() - startedAt);
+        if (lastError && timeLeft < MIN_UNARY_MS) break;
         try {
             const response = await client.generateContent({
                 model,
@@ -738,7 +775,7 @@ export async function generateGeminiContentWithFallback(
                     ...(externalSignal ? { abortSignal: externalSignal } : {}),
                     httpOptions: {
                         ...(config.httpOptions || {}),
-                        timeout: Math.max(10_000, timeoutMs),
+                        timeout: Math.min(Math.max(MIN_UNARY_MS, timeoutMs), Math.max(MIN_UNARY_MS, timeLeft)),
                     },
                 },
             });
@@ -968,6 +1005,7 @@ export async function runGeminiImproveAgent(
         );
 
         let useThinking = true;
+        let stalled = false;
 
         for (let compatPass = 0; compatPass < 2; compatPass++) {
             const baseConfig: GenerateContentConfig = {
@@ -1007,7 +1045,10 @@ export async function runGeminiImproveAgent(
                     const onExternalAbort = () => turnController.abort();
                     externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
                     const turnTimer = setTimeout(() => turnController.abort(), turnTimeoutMs);
-                    let idleTimer = setTimeout(() => turnController.abort(), idleTimeoutMs);
+                    let idleTimer = setTimeout(() => {
+                        stalled = true;
+                        turnController.abort();
+                    }, AGENT_FIRST_WORD_MS);
                     const resetIdleTimer = () => {
                         clearTimeout(idleTimer);
                         idleTimer = setTimeout(() => turnController.abort(), idleTimeoutMs);
@@ -1280,7 +1321,8 @@ export async function runGeminiImproveAgent(
                     useThinking = false;
                     continue;
                 }
-                if (classified.isRetryable) {
+                if (stalled) recordModelStalled(model);
+                else if (classified.isRetryable) {
                     noteGeminiModelFailure(model, classified);
                 }
                 if (hasAppliedPatches || !classified.isRetryable || idx === candidateModels.length - 1) {

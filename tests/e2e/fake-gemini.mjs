@@ -39,7 +39,7 @@ http.createServer(async (req, res) => {
     res.on("close", () => (open = false));
     const send = (parts, finish) => open && res.write(`data: ${JSON.stringify(answer(parts, finish))}\r\n\r\n`);
 
-    const app = `export default function App() {\n  return <main><h1>${name} is ready</h1></main>;\n}`;
+    const app = `export default function App() {\n  return <main><h1>${name} is ${asked.includes("DIAGNOSTIC ERROR REPORT") ? "repaired" : "ready"}</h1></main>;\n}`;
     if (isAgent) {
         if (asked.includes("functionResponse")) {
             send([{ functionCall: { name: "done_improving", args: { summary: `Polished ${name}.` } } }], "STOP");
