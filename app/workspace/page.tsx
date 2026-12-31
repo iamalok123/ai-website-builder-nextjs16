@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { WorkspaceClient } from "@/components/WorkspaceClient";
+import { WorkspaceScreen } from "@/components/WorkspaceScreen";
 import { getWorkspaceUser, getWorkspaceById } from "@/actions/workspace";
 
 interface WorkspacePageProps {
@@ -24,8 +24,7 @@ export default async function WorkspacePage({
     }
 
     return (
-        <WorkspaceClient
-            key={workspace?.id ?? "new"}
+        <WorkspaceScreen
             initialPrompt={prompt ?? null}
             workspace={workspace}
             userCredits={user.credits}

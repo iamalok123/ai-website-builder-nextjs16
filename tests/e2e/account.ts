@@ -5,6 +5,9 @@ export const PASSWORD = "a long test password";
 /** Creates an account through the real sign-up window. Ends signed in. */
 export async function signUp(page: Page): Promise<string> {
     const email = `e2e-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.test`;
+    // Sign-ups are limited per address, and there are more tests than one address may have accounts.
+    const address = Array.from({ length: 4 }, () => 1 + Math.floor(Math.random() * 250)).join(".");
+    await page.context().setExtraHTTPHeaders({ "x-forwarded-for": address });
     await page.goto("/");
     await page.getByRole("button", { name: "Start free" }).first().click();
     const dialog = page.getByRole("dialog");

@@ -1,6 +1,6 @@
 import { gzipSync, gunzipSync } from "node:zlib";
 import { db } from "@/lib/prisma";
-import type { AttachedFile, FileData, Message, WorkspaceSnapshotSummary } from "@/types/workspace";
+import type { AttachedFile, FileData, Message } from "@/types/workspace";
 import type { Tx } from "@/lib/credits/account";
 
 export interface StoredWorkspaceMessageRow {
@@ -129,91 +129,4 @@ export async function syncWorkspaceMessages(
         data: rows,
         skipDuplicates: true,
     });
-}
-
-/**
- * Hand edits are saved without a restore point. Call this before something replaces the code, so work
- * written by hand, also in another tab while a build ran, can still be brought back.
- */
-export async function keepCurrentVersion(workspaceId: string, userId: string, keep: number): Promise<void> {
-    try {
-        const current = await db.workspace.findUnique({
-            where: { id_userId: { id: workspaceId, userId } },
-            select: {
-                version: true,
-                title: true,
-                fileData: true,
-                snapshots: { orderBy: { version: "desc" }, take: 1, select: { version: true } },
-            },
-        });
-        if (!current?.fileData || (current.snapshots?.[0]?.version ?? 0) >= current.version) return;
-        await createPrunedWorkspaceSnapshot({
-            workspaceId,
-            version: current.version,
-            source: "edit",
-            summary: "Your project before the next change",
-            title: current.title,
-            fileData: current.fileData as unknown as FileData,
-            keep,
-        });
-    } catch (err) {
-        // A missing restore point must not stop the save it comes before.
-        console.error("[keepCurrentVersion] failed:", err);
-    }
-}
-
-/**
- * Saves a restore point. Once a project has more than `keep`, each save removes the
- * oldest one, so the count stops growing. A smaller plan never wipes history at once.
- */
-export async function createPrunedWorkspaceSnapshot(params: {
-    workspaceId: string;
-    version: number;
-    source: "generate" | "improve" | "revert" | "edit";
-    summary: string;
-    title?: string | null;
-    fileData: FileData;
-    /** How many versions the owner's plan includes. */
-    keep: number;
-}): Promise<WorkspaceSnapshotSummary[]> {
-    const snapshotDelegate = (db as unknown as {
-        workspaceSnapshot?: {
-            create: (args: unknown) => Promise<WorkspaceSnapshotSummary>;
-            findMany: (args: unknown) => Promise<WorkspaceSnapshotSummary[]>;
-            deleteMany: (args: unknown) => Promise<unknown>;
-        };
-    }).workspaceSnapshot;
-
-    if (!snapshotDelegate) return [];
-
-    await snapshotDelegate.create({
-        data: {
-            workspaceId: params.workspaceId,
-            version: params.version,
-            source: params.source,
-            summary: params.summary.trim().slice(0, 240),
-            title: params.title ?? params.fileData.title ?? null,
-            fileDataGzip: compressWorkspaceFileData(params.fileData),
-        },
-        select: { id: true },
-    });
-
-    const ordered = await snapshotDelegate.findMany({
-        where: { workspaceId: params.workspaceId },
-        orderBy: [{ createdAt: "desc" }, { version: "desc" }],
-        select: {
-            id: true,
-            version: true,
-            source: true,
-            summary: true,
-            title: true,
-            createdAt: true,
-        },
-    });
-
-    if (ordered.length > params.keep) {
-        await snapshotDelegate.deleteMany({ where: { id: ordered[ordered.length - 1].id } });
-    }
-
-    return ordered.slice(0, params.keep);
 }

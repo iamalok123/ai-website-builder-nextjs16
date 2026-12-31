@@ -84,24 +84,7 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
             files: appFiles,
         };
 
-        const mockSnapshots = [
-            {
-                id: "snap_e2e_v2",
-                version: 2,
-                source: "generate",
-                summary: "Added TimerDisplay component",
-                title: "Pomodoro Timer",
-                createdAt: "2026-12-06T12:00:00.000Z",
-            },
-            {
-                id: "snap_e2e_v1",
-                version: 1,
-                source: "generate",
-                summary: "Initial Pomodoro scaffold",
-                title: "Pomodoro Timer",
-                createdAt: "2026-12-06T11:55:00.000Z",
-            },
-        ];
+        const mockSnapshots = [{ number: 1, version: 2 }];
 
         let markWarmSeen: (() => void) | null = null;
         const warmSeenPromise = new Promise<void>((resolve) => {
@@ -273,10 +256,11 @@ test.describe("Zephyre Critical Smoke Flows (Mocked External Providers)", () => 
             timeout: 10_000,
         });
 
-        // Open History dropdown and verify snapshot checkpoints are rendered
-        await page.getByRole("button", { name: /History/i }).click();
-        await expect(page.getByText("v2 · generate")).toBeVisible();
-        await expect(page.getByText("v1 · generate")).toBeVisible();
+        // Versions live in the chat, and only there
+        const version = page.getByRole("group", { name: "Version 1" });
+        await expect(version).toContainText("Current");
+        await expect(version.getByRole("button", { name: "Go to V1" })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: /History/i })).toHaveCount(0);
 
         // Verify /projects page renders cleanly while signed in
         await page.goto("/projects");

@@ -37,7 +37,8 @@ interface PreviewPaneProps {
     isFixingError: boolean;
     hasFiles: boolean;
     onRetryStart: () => void;
-    onFixError: () => void;
+    /** Left out for an older version, because a fix changes the current one. */
+    onFixError?: () => void;
     onDismissError: () => void;
 }
 
@@ -126,7 +127,7 @@ export function PreviewPane({
                             showErrorDetails={showErrorDetails}
                             onToggleDetails={onToggleDetails}
                             isBusy={Boolean(isGenerating || isImproving || isFixingError)}
-                            onFix={onFixError}
+                            onFix={() => onFixError?.()}
                             onDismiss={onDismissError}
                         />
                     )}
@@ -174,10 +175,12 @@ export function PreviewPane({
                         <RefreshCwIcon data-icon="inline-start" />
                         Try again
                     </Button>
-                    <Button variant="outline" disabled={busy} onClick={onFixError}>
-                        {isFixingError ? <Spinner data-icon="inline-start" /> : <WrenchIcon data-icon="inline-start" />}
-                        {isFixingError ? "Fixing" : "Fix with AI"}
-                    </Button>
+                    {onFixError ? (
+                        <Button variant="outline" disabled={busy} onClick={onFixError}>
+                            {isFixingError ? <Spinner data-icon="inline-start" /> : <WrenchIcon data-icon="inline-start" />}
+                            {isFixingError ? "Fixing" : "Fix with AI"}
+                        </Button>
+                    ) : null}
                 </EmptyContent>
             </Empty>
         );

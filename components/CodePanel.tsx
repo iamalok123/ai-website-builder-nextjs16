@@ -12,7 +12,7 @@ import { hasFeature } from "@/lib/plans/entitlements";
 import { refuseForCredits } from "@/lib/run-refusal";
 import { resolveWorkspaceLoaderState } from "@/lib/process-loader";
 import { appendPreviewLog, readPreviewLog, type PreviewLogEntry } from "@/lib/preview-log";
-import type { AgentProcessData, CodePanelTab, FileData, StatusStep, WorkspaceSnapshotSummary } from "@/types/workspace";
+import type { AgentProcessData, CodePanelTab, FileData, StatusStep } from "@/types/workspace";
 import { getFileIcon } from "@/components/ui/file-icons";
 import {
     ErrorInfo,
@@ -45,7 +45,8 @@ interface CodePanelProps {
     onTabChange: (tab: CodePanelTab) => void;
     /** Details of the newest finished run, for the status line and the Logs tab. */
     lastRun?: AgentProcessData | null;
-    currentVersion?: number;
+    /** Set while an older version is on screen. It can be looked at, not changed. */
+    viewedVersion?: number | null;
     workspaceId?: string | null;
     workspaceSandboxId?: string | null;
     fileData: FileData | null;
@@ -67,8 +68,6 @@ interface CodePanelProps {
     isChatOpen?: boolean;
     onToggleChat?: () => void;
     onInspectElement?: (targetLabel: string) => void;
-    snapshots?: WorkspaceSnapshotSummary[];
-    onRevertSnapshot?: (snapshotId: string) => Promise<void>;
     isRevertingSnapshot?: boolean;
 }
 
@@ -76,7 +75,7 @@ export function CodePanel({
     activeTab,
     onTabChange,
     lastRun,
-    currentVersion,
+    viewedVersion = null,
     workspaceId,
     workspaceSandboxId,
     fileData,
@@ -98,8 +97,6 @@ export function CodePanel({
     isChatOpen,
     onToggleChat,
     onInspectElement,
-    snapshots = [],
-    onRevertSnapshot,
     isRevertingSnapshot = false,
 }: CodePanelProps) {
     const [viewport, setViewport] = useState<Viewport>("desktop");
@@ -118,6 +115,7 @@ export function CodePanel({
     const [isPolishingUi, setIsPolishingUi] = useState(false);
     const [previewLogs, setPreviewLogs] = useState<PreviewLogEntry[]>([]);
 
+    const isOldVersion = viewedVersion !== null;
     const realFileData = authoritativeFileData !== undefined ? authoritativeFileData : fileData;
 
     useEffect(() => {
@@ -182,7 +180,7 @@ export function CodePanel({
             if (!event.data || typeof event.data !== "object") return;
 
             if (event.data.source === "zephyre-preview-error") {
-                if (isPreviewNoise(event.data.message)) return;
+                if (isOldVersion || isPreviewNoise(event.data.message)) return;
                 const error = parseRawError(event.data);
                 setPreviewError(error);
                 setPreviewLogs((entries) =>
@@ -208,6 +206,7 @@ export function CodePanel({
                 setPreviewError(null);
             } else if (event.data.source === "zephyre-element-inspected") {
                 setIsInspectorActive(false);
+                if (isOldVersion) return;
                 const tag = event.data.tagName || "element";
                 const text = event.data.textSnippet ? ` "${event.data.textSnippet}"` : "";
                 const label = event.data.componentHint
@@ -220,7 +219,7 @@ export function CodePanel({
 
         window.addEventListener("message", handleMessage);
         return () => window.removeEventListener("message", handleMessage);
-    }, [onInspectElement, clearPostFixReloadTimer, setIsIframeLoading, iframeRef, reportPreviewSize]);
+    }, [isOldVersion, onInspectElement, clearPostFixReloadTimer, setIsIframeLoading, iframeRef, reportPreviewSize]);
 
     const handleToggleInspector = useCallback(() => {
         setIsInspectorActive((prev) => {
@@ -247,11 +246,13 @@ export function CodePanel({
     }, [iframeRef]);
 
     const activeError = useMemo(() => {
+        // Fixing works on the current version, so errors of an older one aren't offered.
+        if (isOldVersion) return null;
         if (previewError) return previewError;
         if (backendError) return parseRawError(backendError);
         if (sandboxError) return parseRawError(sandboxError);
         return null;
-    }, [previewError, backendError, sandboxError]);
+    }, [isOldVersion, previewError, backendError, sandboxError]);
 
     const handleFixActiveError = useCallback(async () => {
         if (!activeError || !realFileData) return;
@@ -375,7 +376,7 @@ export function CodePanel({
     );
 
     const handleCodeChange = (newCode: string) => {
-        if (!realFileData || !activeFile || isGenerating || isImproving) return;
+        if (!realFileData || !activeFile || isGenerating || isImproving || isOldVersion) return;
 
         let targetKey = activeFile;
         const baseFiles = realFileData.files || {};
@@ -600,13 +601,15 @@ export function CodePanel({
         ? { tone: "working", label: codeProcessState.step || codeProcessState.ringLabel }
         : isStartingSandbox
           ? { tone: "working", label: "Starting the preview" }
-          : isSyncing
-            ? { tone: "working", label: "Syncing changes" }
-            : activeError
-              ? { tone: "error", label: "Needs a fix" }
-              : previewUrl
-                ? { tone: "live", label: "Live" }
-                : { tone: "idle", label: fileList.length > 0 ? "Preview is off" : "No app yet" };
+          : viewedVersion !== null
+            ? { tone: "idle", label: `Viewing V${viewedVersion}, read only` }
+            : isSyncing
+              ? { tone: "working", label: "Syncing changes" }
+              : activeError
+                ? { tone: "error", label: "Needs a fix" }
+                : previewUrl
+                  ? { tone: "live", label: "Live" }
+                  : { tone: "idle", label: fileList.length > 0 ? "Preview is off" : "No app yet" };
     const stack = files["/main.py"] || files["/app.py"]
         ? "Python"
         : fileList.length > 0
@@ -635,15 +638,12 @@ export function CodePanel({
                     onViewportChange={setViewport}
                     isInspecting={isInspectorActive}
                     onToggleInspect={handleToggleInspector}
-                    canPolish={Boolean(previewUrl && sandboxId && workspaceId)}
+                    canPolish={Boolean(previewUrl && sandboxId && workspaceId) && !isOldVersion}
                     isPolishing={isPolishingUi}
                     onPolish={handlePolishUi}
                     onRestart={() => realFileData && startSandbox(realFileData, sandboxId)}
                     isBusy={isBusy}
-                    plan={plan}
-                    snapshots={workspaceId ? snapshots : []}
-                    onRevert={onRevertSnapshot}
-                    isReverting={isRevertingSnapshot}
+                    canInspect={!isOldVersion}
                     canExport={fileList.length > 0}
                     isExporting={isExporting}
                     onExport={handleExportZip}
@@ -651,7 +651,6 @@ export function CodePanel({
                 <StatusStrip
                     state={stripState}
                     errorCount={errorCount}
-                    version={currentVersion}
                     fileCount={fileList.length}
                     lineCount={lineCount}
                     packageCount={Object.keys(realFileData?.dependencies ?? {}).length}
@@ -694,7 +693,7 @@ export function CodePanel({
                         isFixingError={isFixingError}
                         hasFiles={Boolean(realFileData)}
                         onRetryStart={() => realFileData && startSandbox(realFileData)}
-                        onFixError={handleFixActiveError}
+                        onFixError={isOldVersion ? undefined : handleFixActiveError}
                         onDismissError={handleDismissError}
                     />
                 </TabsContent>
@@ -729,6 +728,7 @@ export function CodePanel({
                             readOnly={
                                 isGenerating ||
                                 isImproving ||
+                                isOldVersion ||
                                 Boolean(streamingPaths?.has(activeFile))
                             }
                             isSyncing={isSyncing && !isGenerating && !isImproving}
@@ -766,7 +766,7 @@ export function CodePanel({
                 </TabsContent>
             </Tabs>
 
-            {isProUser && (
+            {isProUser && !isOldVersion && (
                 <ImproveDrawer
                     showImproveInput={showImproveInput}
                     onOpen={() => setShowImproveInput(true)}

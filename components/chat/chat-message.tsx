@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
-import { CheckIcon, Code2Icon, CopyIcon, EyeIcon, FileCodeIcon, GaugeIcon, GlobeIcon, LayersIcon, WrenchIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, FileCodeIcon, GaugeIcon, GlobeIcon, WrenchIcon } from "lucide-react";
 import { toast } from "sonner";
 import { FinishedRun, SourceLink } from "@/components/chat/run-activity";
 import { RunBreakdown } from "@/components/chat/run-breakdown";
@@ -17,7 +17,6 @@ import {
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
 import { Message, MessageContent } from "@/components/ui/message";
 import { Popover, PopoverContent, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -153,20 +152,13 @@ function CopyReply({ text }: { text: string }) {
     );
 }
 
-export interface VersionSummary {
-    version: number;
-    fileCount: number;
-}
-
 interface AssistantMessageProps {
     message: ChatMessage;
-    /** Set on the newest reply only, where the version matches what is on screen. */
-    version?: VersionSummary | null;
-    onOpenPreview: () => void;
-    onOpenCode: () => void;
+    /** The version this reply made. */
+    children?: ReactNode;
 }
 
-export function AssistantMessage({ message, version, onOpenPreview, onOpenCode }: AssistantMessageProps) {
+export function AssistantMessage({ message, children }: AssistantMessageProps) {
     const process = message.agentProcess;
     const sources = process?.sources ?? [];
     const text = stripSourcesLine(message.content, sources.length > 0);
@@ -205,29 +197,7 @@ export function AssistantMessage({ message, version, onOpenPreview, onOpenCode }
                         </TraceCollapsible>
                     </Trace>
                 ) : null}
-                {version ? (
-                    <Item variant="outline" size="xs" className="flex-nowrap bg-card">
-                        <ItemMedia variant="icon">
-                            <LayersIcon />
-                        </ItemMedia>
-                        <ItemContent className="min-w-0">
-                            <ItemTitle>Version {version.version}</ItemTitle>
-                            <ItemDescription className="line-clamp-1">
-                                {version.fileCount} file{version.fileCount === 1 ? "" : "s"}, current
-                            </ItemDescription>
-                        </ItemContent>
-                        <ItemActions className="gap-1">
-                            <Button size="sm" variant="ghost" onClick={onOpenCode}>
-                                <Code2Icon data-icon="inline-start" />
-                                Code
-                            </Button>
-                            <Button size="sm" variant="outline" onClick={onOpenPreview}>
-                                <EyeIcon data-icon="inline-start" />
-                                Preview
-                            </Button>
-                        </ItemActions>
-                    </Item>
-                ) : null}
+                {children}
                 <div className="-ml-1 flex items-center gap-0.5 p-1 text-muted-foreground">
                     <CopyReply text={text} />
                     {process?.stages || process?.modelUsed || process?.durationMs ? (

@@ -26,6 +26,8 @@ interface FollowOptions {
     start?: (signal: AbortSignal) => Promise<Response>;
     onEvent: (event: RunEvent) => void;
     onConnection?: (state: "lost" | "back") => void;
+    /** How long the run has been going, each time the server says so. */
+    onElapsed?: (elapsedMs: number) => void;
     signal: AbortSignal;
     fetcher?: typeof fetch;
     wait?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -91,7 +93,7 @@ export async function* readEvents(body: ReadableStream<Uint8Array>, silenceMs = 
 }
 
 export async function followRun(options: FollowOptions): Promise<RunEnd> {
-    const { requestId, start, onEvent, onConnection, signal, fetcher = fetch, wait = waitForChance } = options;
+    const { requestId, start, onEvent, onConnection, onElapsed, signal, fetcher = fetch, wait = waitForChance } = options;
     const giveUpAt = Date.now() + GIVE_UP_MS;
     let shouldSend = Boolean(start);
     let sends = 0;
@@ -103,6 +105,10 @@ export async function followRun(options: FollowOptions): Promise<RunEnd> {
     const lost = () => {
         if (!isLost) onConnection?.("lost");
         isLost = true;
+    };
+    const reportElapsed = (value: string | number | null | undefined) => {
+        const elapsedMs = Number(value ?? NaN);
+        if (elapsedMs >= 0) onElapsed?.(elapsedMs);
     };
     const back = () => {
         if (isLost) onConnection?.("back");
@@ -120,6 +126,7 @@ export async function followRun(options: FollowOptions): Promise<RunEnd> {
                 ? await start!(signal)
                 : await fetcher(`${runPath(requestId)}?after=${lastSeq}`, { cache: "no-store", signal });
 
+            reportElapsed(response.headers.get("x-run-elapsed-ms"));
             if (response.ok && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
                 for await (const event of readEvents(response.body)) {
                     back();
@@ -141,7 +148,7 @@ export async function followRun(options: FollowOptions): Promise<RunEnd> {
             } else if (response.status === 401) {
                 return { type: "refused", response };
             } else {
-                const outcome = (await response.json().catch(() => null)) as { status?: string; workspaceId?: string } | null;
+                const outcome = (await response.json().catch(() => null)) as { status?: string; workspaceId?: string; elapsedMs?: number } | null;
                 if (outcome?.status === "saved" && outcome.workspaceId) return { type: "saved", workspaceId: outcome.workspaceId };
                 if (outcome?.status === "lost") return { type: "lost" };
                 if (outcome?.status === "ended") return { type: "ended" };
@@ -157,6 +164,7 @@ export async function followRun(options: FollowOptions): Promise<RunEnd> {
                     else return { type: "error", message: "Zephyre can't be reached right now. Please try again in a minute." };
                 } else if (outcome?.status === "running") {
                     back();
+                    reportElapsed(outcome.elapsedMs);
                     await wait(POLL_MS, signal);
                     continue;
                 }

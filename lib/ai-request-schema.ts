@@ -54,6 +54,8 @@ export const GenAiCodeRequestSchema = z
         messages: z.array(ChatMessageSchema).max(80).optional(),
         fileData: LooseFileDataSchema.nullable().optional(),
         useWebSearch: z.boolean().optional(),
+        /** The save counter of the project the page shows. */
+        version: z.number().int().nonnegative().optional(),
     })
     .superRefine((data, ctx) => {
         const hasSingle = Boolean(data.message && data.message.content.trim().length > 0);
@@ -85,6 +87,7 @@ export const ImproveRequestSchema = z.object({
     requestId: RequestIdSchema.optional(),
     fileData: LooseFileDataSchema.optional(),
     useWebSearch: z.boolean().optional(),
+    version: z.number().int().nonnegative().optional(),
 });
 
 export const ResearchWorkspaceContextSchema = z.object({

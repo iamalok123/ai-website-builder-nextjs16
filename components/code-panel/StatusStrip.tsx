@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { BoxIcon, CircleAlertIcon, CpuIcon, FilesIcon, LayersIcon, PackageIcon, TimerIcon } from "lucide-react";
+import { BoxIcon, CircleAlertIcon, CpuIcon, FilesIcon, PackageIcon, TimerIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -20,7 +20,6 @@ export interface StripState {
 interface StatusStripProps {
     state: StripState;
     errorCount: number;
-    version?: number;
     fileCount: number;
     lineCount: number;
     packageCount: number;
@@ -66,7 +65,6 @@ function Fact({
 export function StatusStrip({
     state,
     errorCount,
-    version,
     fileCount,
     lineCount,
     packageCount,
@@ -106,11 +104,6 @@ export function StatusStrip({
                 ) : null}
             </div>
             <div className="flex shrink-0 items-center">
-                {version ? (
-                    <Fact icon={<LayersIcon />} label="Saved version">
-                        v{version}
-                    </Fact>
-                ) : null}
                 {fileCount > 0 ? (
                     <>
                         <Fact icon={<FilesIcon />} label="Open the code" onClick={onOpenCode}>

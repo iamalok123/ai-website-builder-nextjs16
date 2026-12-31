@@ -63,6 +63,7 @@ import type { RunEvent } from "@/lib/run-hub";
 import { classifyRun } from "@/lib/plans/catalog";
 import { PLAN_LIMITS } from "@/lib/plans/entitlements";
 import { denyWithoutFeature, hasImageAttachment, withProjectInstructions } from "@/lib/plans/guard";
+import { claimProject, ProjectChangedError, refuseOutdatedPage } from "@/lib/project-versions";
 import { QueueTimeoutError, runQueue, type RunSlot } from "@/lib/run-queue";
 import {
     commitWorkspaceTurn,
@@ -377,6 +378,7 @@ export async function POST(req: NextRequest) {
         messages,
         fileData,
         useWebSearch = false,
+        version: seen,
     } = parsedBody.data;
 
     // Only the newest message can bring new files into a run.
@@ -403,6 +405,8 @@ export async function POST(req: NextRequest) {
     if (workspaceId && !existingWorkspace) {
         return Response.json({ message: "Workspace not found" }, { status: 404 });
     }
+    const outdated = await refuseOutdatedPage({ userId, requestId, seen, current: existingWorkspace?.version });
+    if (outdated) return outdated;
 
     const priorMessages = existingWorkspace
         ? hydrateWorkspaceMessages(
@@ -476,14 +480,9 @@ export async function POST(req: NextRequest) {
             // Track active request on existing workspace, or create a draft workspace immediately
             // on first prompt so refreshing mid-stream never loses the prompt or attachments.
             if (activeWorkspaceId) {
-                try {
-                    await db.workspace.update({
-                        where: { id_userId: { id: activeWorkspaceId, userId } },
-                        data: { activeRequestId: pendingRunMarker(requestId) },
-                    });
-                } catch {
-                    // The marker only helps a reconnecting browser. Credits don't depend on it.
-                }
+                // When the database can't answer now, saving checks it again.
+                const isCurrent = await claimProject({ workspaceId: activeWorkspaceId, userId, requestId, version: existingWorkspace!.version }).catch(() => true);
+                if (!isCurrent) throw new ProjectChangedError();
             } else if (lastUserMessage.trim()) {
                 try {
                     const draft = await db.workspace.create({
@@ -1046,7 +1045,6 @@ export async function POST(req: NextRequest) {
             const committed = await commitWorkspaceTurn({
                 workspaceId: activeWorkspaceId,
                 userId,
-                existingVersion: existingWorkspace?.version,
                 priorMessageCount,
                 authoritativeMessages,
                 assistantMessage,
@@ -1098,7 +1096,7 @@ export async function POST(req: NextRequest) {
             enqueue(
                 event("error", {
                     message:
-                        err instanceof QueueTimeoutError ? err.message : formatUserFacingGeminiError(err),
+                        err instanceof QueueTimeoutError || err instanceof ProjectChangedError ? err.message : formatUserFacingGeminiError(err),
                 })
             );
         } finally {

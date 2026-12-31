@@ -45,7 +45,7 @@ export const PROCESS_LOADER_PRESETS: Record<
     },
     restoring: {
         ringLabel: "Restoring",
-        defaultStep: "Reverting workspace files to selected checkpoint…",
+        defaultStep: "Going back to the version you picked…",
     },
     booting: {
         ringLabel: "Booting",

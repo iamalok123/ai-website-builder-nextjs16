@@ -253,7 +253,7 @@ export function useSandbox({
         startSandboxRef.current = startSandbox;
     }, [startSandbox]);
 
-    const syncSandboxFiles = useCallback(
+    const sendFiles = useCallback(
         async (
             id: string,
             changedFiles: Record<string, { code: string }>,
@@ -308,6 +308,13 @@ export function useSandbox({
             }
         },
         [clearPostFixReloadTimer]
+    );
+
+    // One after another, because an older set of files that arrives last would stay on screen.
+    const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
+    const syncSandboxFiles = useCallback(
+        (...args: Parameters<typeof sendFiles>) => (syncQueueRef.current = syncQueueRef.current.then(() => sendFiles(...args))),
+        [sendFiles]
     );
 
     // Speculatively pre-warm an E2B sandbox in parallel while initial AI generation streams
@@ -415,7 +422,8 @@ export function useSandbox({
 
         const currentFiles = fileData.files;
         if (!sandboxId) {
-            if (restoringSandboxRef.current) return;
+            // Once it runs, this is called again and sends what has changed since.
+            if (restoringSandboxRef.current || isStartingRef.current) return;
 
             const cached = workspaceId ? readSandboxSession(workspaceId) : null;
             const candidateSandboxId = cached?.sandboxId || workspaceSandboxId || null;
@@ -490,6 +498,8 @@ export function useSandbox({
 
         if (Object.keys(changedFiles).length > 0 || deletedPaths.length > 0) {
             prevFilesRef.current = currentFiles;
+            // Typing that is still waiting to be sent must not land on top of these.
+            for (const path of [...Object.keys(changedFiles), ...deletedPaths]) delete pendingDirtyFilesRef.current[path];
             queueMicrotask(() => {
                 syncSandboxFiles(sandboxId, changedFiles, deletedPaths);
             });

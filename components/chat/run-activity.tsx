@@ -217,13 +217,14 @@ function Phase({ phase }: { phase: ActivityPhase }) {
     );
 }
 
-function Elapsed() {
-    const [seconds, setSeconds] = useState(0);
+/** Counts from when the run really began, so a refresh or a second tab shows the same time. */
+function Elapsed({ since }: { since: number }) {
+    const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
-        const startedAt = Date.now();
-        const timer = setInterval(() => setSeconds(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+        const timer = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(timer);
     }, []);
+    const seconds = Math.max(0, Math.floor((now - since) / 1000));
     return <span className="tabular-nums">{formatDuration(seconds * 1000) ?? "0s"}</span>;
 }
 
@@ -236,7 +237,7 @@ const LIVE_TITLES: Record<AgentProcessData["mode"], string> = {
 };
 
 /** The to-do list shown while Zephyre works. Work appears under the step it belongs to. */
-export function LiveRun({ process }: { process: AgentProcessData }) {
+export function LiveRun({ process, startedAt }: { process: AgentProcessData; startedAt: number | null }) {
     const { phases, loose } = buildPhases(process, true);
     const { done, total } = countDone(process);
     return (
@@ -247,8 +248,9 @@ export function LiveRun({ process }: { process: AgentProcessData }) {
                         {LIVE_TITLES[process.mode]}
                     </span>
                     <span className="shrink-0 text-xs text-muted-foreground">
-                        {total > 0 ? `${Math.min(done + 1, total)} of ${total} · ` : null}
-                        <Elapsed />
+                        {total > 0 ? `${Math.min(done + 1, total)} of ${total}` : null}
+                        {total > 0 && startedAt !== null ? " · " : null}
+                        {startedAt !== null ? <Elapsed since={startedAt} /> : null}
                     </span>
                 </div>
                 {total > 0 ? <Progress value={(done / total) * 100} aria-label="Build progress" /> : null}

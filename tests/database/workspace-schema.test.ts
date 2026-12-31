@@ -117,12 +117,11 @@ describe("Workspace Data Schemas, Normalization & Snapshots", () => {
       expect(messages[1].role).toBe("assistant");
     });
 
-    it("compresses and restores workspace FileData round-trip and keeps as many versions as the plan includes", async () => {
+    it("compresses and restores workspace FileData round-trip", async () => {
       const {
         compressWorkspaceFileData,
         decompressWorkspaceFileData,
         hydrateWorkspaceMessages,
-        createPrunedWorkspaceSnapshot,
       } = await import("@/lib/workspace-persistence");
 
       const largeCode = "export default function App() {\n" + "  return <div>Hello World</div>;\n".repeat(40) + "}";
@@ -146,39 +145,10 @@ describe("Workspace Data Schemas, Normalization & Snapshots", () => {
       expect(hydrateWorkspaceMessages([{ role: "assistant", content: "fallback" }], [])).toEqual([
         { role: "assistant", content: "fallback" },
       ]);
-
-      mockWorkspaceSnapshotCreate.mockResolvedValueOnce({ id: "snap_7" });
-      mockWorkspaceSnapshotFindMany.mockResolvedValueOnce(
-        Array.from({ length: 7 }, (_, i) => ({
-          id: `snap_${7 - i}`,
-          version: 7 - i,
-          source: "generate",
-          summary: `Turn ${7 - i}`,
-          title: "App",
-          createdAt: new Date(Date.now() - i * 1000),
-        }))
-      );
-      mockWorkspaceSnapshotDeleteMany.mockResolvedValueOnce({ count: 2 });
-
-      const retained = await createPrunedWorkspaceSnapshot({
-        workspaceId: "ws_1",
-        version: 7,
-        source: "generate",
-        summary: "Turn 7",
-        fileData,
-        keep: 5,
-      });
-
-      expect(retained).toHaveLength(5);
-      // One at a time, so a smaller plan never wipes a history in a single save.
-      expect(mockWorkspaceSnapshotDeleteMany).toHaveBeenCalledWith({
-        where: { id: "snap_1" },
-      });
     });
 
-    it("enforces optimistic version locking in updateWorkspaceFileData and restores checkpoints via revertWorkspaceSnapshot", async () => {
-      const { updateWorkspaceFileData, revertWorkspaceSnapshot } = await import("@/actions/workspace");
-      const { compressWorkspaceFileData } = await import("@/lib/workspace-persistence");
+    it("enforces optimistic version locking in updateWorkspaceFileData", async () => {
+      const { updateWorkspaceFileData } = await import("@/actions/workspace");
 
       mockAuth.mockResolvedValue({ userId: "auth_owner" });
       mockUserFindUnique.mockResolvedValue({ id: "db_owner" });
@@ -192,40 +162,6 @@ describe("Workspace Data Schemas, Normalization & Snapshots", () => {
         3
       );
       expect(conflictResult).toEqual({ saved: false, conflict: true });
-
-      // Revert to snapshot v2
-      const savedFileData: FileData = {
-        title: "Restored App",
-        files: { "/src/App.jsx": { code: "export default function App() { return <main>v2</main>; }" } },
-        dependencies: { react: "^19.0.0" },
-      };
-      mockWorkspaceFindUnique.mockResolvedValueOnce({ id: "ws_1", title: "Restored App", version: 4 });
-      mockWorkspaceSnapshotFindMany.mockResolvedValueOnce([{ id: "snap_v2" }]);
-      mockWorkspaceSnapshotFindFirst.mockResolvedValueOnce({
-        id: "snap_v2",
-        version: 2,
-        title: "Restored App",
-        fileDataGzip: compressWorkspaceFileData(savedFileData),
-      });
-      mockWorkspaceUpdate.mockResolvedValueOnce({ version: 5, title: "Restored App" });
-      mockWorkspaceSnapshotCreate.mockResolvedValueOnce({ id: "snap_v5" });
-      mockWorkspaceSnapshotFindMany.mockResolvedValueOnce([
-        {
-          id: "snap_v5",
-          version: 5,
-          source: "revert",
-          summary: "Restored v2",
-          title: "Restored App",
-          createdAt: new Date(),
-        },
-      ]);
-
-      const reverted = await revertWorkspaceSnapshot("ws_1", "snap_v2");
-      expect(mockWorkspaceSnapshotFindMany.mock.calls.at(-2)?.[0]).toMatchObject({ take: 5 });
-      expect(reverted.success).toBe(true);
-      expect(reverted.version).toBe(5);
-      expect(reverted.fileData?.files["/src/App.jsx"].code).toContain("v2");
-      expect(mockRevalidatePath).toHaveBeenCalledWith("/projects");
     });
   });
 });

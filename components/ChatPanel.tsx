@@ -6,7 +6,9 @@ import { toast } from "sonner";
 import { ChatComposer } from "@/components/chat/chat-composer";
 import { ChatHeader } from "@/components/chat/chat-header";
 import { AssistantMessage, FixRequest, UserMessage } from "@/components/chat/chat-message";
+import { GoBackDialog, type GoBackPlan } from "@/components/chat/go-back-dialog";
 import { LiveRun } from "@/components/chat/run-activity";
+import { VersionRow, type VersionInfo } from "@/components/chat/version-row";
 import { PricingModal } from "@/components/PricingModal";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -29,6 +31,7 @@ import { hasFeature } from "@/lib/plans/entitlements";
 import { openPricing } from "@/lib/pricing-dialog";
 import { PENDING_PROJECT_KEY } from "@/lib/run-client";
 import { refuseForCredits } from "@/lib/run-refusal";
+import { countVersions, versionLabel } from "@/lib/versions";
 import type {
     AgentPlanData,
     AgentProcessData,
@@ -36,6 +39,7 @@ import type {
     AttachedFile,
     FileData,
     Message,
+    SavedVersion,
     StatusStep,
 } from "@/types/workspace";
 
@@ -63,15 +67,24 @@ interface ChatPanelProps {
     appTitle: string | null;
     onToggleView: () => void;
     onToggleCollapse?: () => void;
-    onOpenPreview: () => void;
-    onOpenCode: () => void;
     selectedTarget?: string | null;
     onClearTarget?: () => void;
     plan: Plan;
     workspaceFilePaths?: string[];
     files?: FileData["files"];
-    /** Newest saved version number, when there is one. */
-    currentVersion?: number;
+    /** When the running build began, in this computer's time. Null until the server has said so. */
+    runStartedAt: number | null;
+    /** The versions that can still be opened. */
+    versions: SavedVersion[];
+    /** The older version on screen, if any. */
+    viewedVersion: number | null;
+    openingVersion: number | null;
+    /** The current version was changed by hand since it was built. */
+    isEdited: boolean;
+    isGoingBack: boolean;
+    onOpenVersion: (number: number, tab: "preview" | "code") => void;
+    onCloseVersion: () => void;
+    onGoBack: (number: number) => Promise<void>;
 }
 
 const LOW_CREDIT_KEY = "zephyre_low_credit_reminder";
@@ -118,14 +131,20 @@ export function ChatPanel({
     appTitle,
     onToggleView,
     onToggleCollapse,
-    onOpenPreview,
-    onOpenCode,
     selectedTarget,
     onClearTarget,
     plan,
     workspaceFilePaths,
     files,
-    currentVersion,
+    runStartedAt,
+    versions,
+    viewedVersion,
+    openingVersion,
+    isEdited,
+    isGoingBack,
+    onOpenVersion,
+    onCloseVersion,
+    onGoBack,
 }: ChatPanelProps) {
     const [input, setInput] = useState("");
     const [pendingFiles, setPendingFiles] = useState<AttachedFile[]>([]);
@@ -148,6 +167,21 @@ export function ChatPanel({
     // While improving, the last message is a placeholder that fills with the reply.
     const isStreamingReply = isImproving && messages[lastIndex]?.role === "assistant";
     const fileCount = Object.keys(files ?? {}).length;
+    const [goBackPlan, setGoBackPlan] = useState<GoBackPlan | null>(null);
+    const latestVersion = countVersions(isStreamingReply ? messages.slice(0, -1) : messages);
+    const askToGoBack = (number: number) => setGoBackPlan({ number, latest: latestVersion });
+    const versionOf = (index: number): VersionInfo => {
+        const number = countVersions(messages.slice(0, index + 1));
+        return {
+            number,
+            label: versionLabel(number, messages[index]),
+            isCurrent: number === latestVersion,
+            isViewed: number === viewedVersion,
+            isOpening: number === openingVersion,
+            isKept: versions.some((version) => version.number === number),
+            isEdited: isEdited && number === latestVersion,
+        };
+    };
     // The server sets the real price. This only avoids sending something that will be refused.
     const nextCost = fileCount > 0 ? ACTION_COST.change : ACTION_COST.new_site;
     const noCredits = credits < nextCost;
@@ -272,7 +306,7 @@ export function ChatPanel({
     const liveRun = (
         <MessageRow>
             <MessageContent className="gap-3">
-                <LiveRun process={liveProcess} />
+                <LiveRun process={liveProcess} startedAt={runStartedAt} />
                 {isStreamingReply && messages[lastIndex].content ? (
                     <p className="text-sm leading-relaxed whitespace-pre-wrap wrap-break-word">{messages[lastIndex].content}</p>
                 ) : null}
@@ -326,16 +360,16 @@ export function ChatPanel({
                                         {isLast && isStreamingReply ? (
                                             liveRun
                                         ) : (
-                                            <AssistantMessage
-                                                message={message}
-                                                version={
-                                                    isLast && !isBusy && currentVersion && fileCount > 0
-                                                        ? { version: currentVersion, fileCount }
-                                                        : null
-                                                }
-                                                onOpenPreview={onOpenPreview}
-                                                onOpenCode={onOpenCode}
-                                            />
+                                            <AssistantMessage message={message}>
+                                                {fileCount > 0 ? (
+                                                    <VersionRow
+                                                        version={versionOf(index)}
+                                                        disabled={isBusy || isGoingBack}
+                                                        onOpen={onOpenVersion}
+                                                        onGoBack={askToGoBack}
+                                                    />
+                                                ) : null}
+                                            </AssistantMessage>
                                         )}
                                     </MessageScrollerItem>
                                 );
@@ -367,7 +401,26 @@ export function ChatPanel({
                         </AlertDescription>
                     </Alert>
                 ) : null}
-                {suggestions.length > 0 && !input && !noCredits && !research.isResearching ? (
+                {viewedVersion !== null && !isBusy ? (
+                    <div
+                        role="status"
+                        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-md border bg-card py-1.5 pr-1.5 pl-3 text-[13px]"
+                    >
+                        <p>
+                            <span className="font-medium">Viewing V{viewedVersion}.</span>{" "}
+                            <span className="text-muted-foreground">New changes build on V{latestVersion}.</span>
+                        </p>
+                        <div className="flex gap-1">
+                            <Button variant="ghost" size="sm" disabled={isGoingBack} onClick={onCloseVersion}>
+                                Back to V{latestVersion}
+                            </Button>
+                            <Button variant="outline" size="sm" disabled={isGoingBack} onClick={() => askToGoBack(viewedVersion)}>
+                                Go to V{viewedVersion}
+                            </Button>
+                        </div>
+                    </div>
+                ) : null}
+                {suggestions.length > 0 && viewedVersion === null && !input && !noCredits && !research.isResearching ? (
                     <div
                         role="group"
                         aria-label="Suggested next steps"
@@ -404,6 +457,15 @@ export function ChatPanel({
                     onToggleResearch={handleToggleResearch}
                 />
             </div>
+            <GoBackDialog
+                plan={goBackPlan}
+                isWorking={isGoingBack}
+                onClose={() => setGoBackPlan(null)}
+                onConfirm={async () => {
+                    if (goBackPlan) await onGoBack(goBackPlan.number);
+                    setGoBackPlan(null);
+                }}
+            />
         </section>
     );
 }

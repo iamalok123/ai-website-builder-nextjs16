@@ -87,6 +87,9 @@ model WorkspaceSnapshot {
   id           String    @id @default(cuid())
   workspaceId  String
   workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  /// V1, V2, V3 in the chat: which finished build this is.
+  number       Int?
+  /// The project's save counter when this was stored. A higher counter means edits by hand since then.
   version      Int
   source       String    @default("generate")
   summary      String    @default("")
@@ -94,6 +97,7 @@ model WorkspaceSnapshot {
   fileDataGzip Bytes
   createdAt    DateTime  @default(now())
 
+  @@unique([workspaceId, number])
   @@index([workspaceId, createdAt])
 }
 

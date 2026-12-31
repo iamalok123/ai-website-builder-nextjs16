@@ -4,12 +4,14 @@ import { db } from "@/lib/prisma";
 import { captureReservation } from "@/lib/credits/reservations";
 import type { Plan } from "@/lib/plans/catalog";
 import { PLAN_LIMITS } from "@/lib/plans/entitlements";
-import type { AgentProcessData, FileData, Message, WorkspaceSnapshotSummary } from "@/types/workspace";
+import type { AgentProcessData, FileData, Message, SavedVersion } from "@/types/workspace";
 import { BUILTIN_SAFE_PACKAGES, validateDependencies } from "@/lib/npm-validator";
 import { collectBareImports, runAutofixers, type AutofixChange } from "@/lib/autofix";
 import { findUndeclaredNames } from "@/lib/missing-imports";
 import { formatPhotosForPrompt } from "@/lib/photo-library";
 import { findMissingSeedData, seedRepairContext } from "@/lib/seed-check";
+import { holdForSaving, listVersions, ProjectChangedError, storeVersion } from "@/lib/project-versions";
+import { countVersions } from "@/lib/versions";
 import { ensureStarterKitFiles, STARTER_KIT_DEPENDENCIES } from "@/lib/starter-kit";
 import { restoreStarterKitFiles } from "@/lib/kit-enforcer";
 import { parseTaggedOutput } from "@/lib/llm-protocol";
@@ -32,11 +34,7 @@ import {
     extractWorkspaceMessageMeta,
     sanitizeMessagesForPersistence,
 } from "@/lib/message-sanitizer";
-import {
-    createPrunedWorkspaceSnapshot,
-    keepCurrentVersion,
-    syncWorkspaceMessages,
-} from "@/lib/workspace-persistence";
+import { compressWorkspaceFileData, syncWorkspaceMessages } from "@/lib/workspace-persistence";
 
 /**
  * Validates newly added dependencies inside a modified `/package.json`, preserving
@@ -372,7 +370,6 @@ export async function verifyAndSelfHealWorkspaceFiles(options: VerifyHealOptions
 export interface CommitWorkspaceTurnOptions {
     workspaceId?: string | null;
     userId: string;
-    existingVersion?: number;
     priorMessageCount: number;
     authoritativeMessages: Message[];
     assistantMessage: string;
@@ -395,8 +392,8 @@ async function saveWithRetries<T>(save: () => Promise<T>): Promise<T> {
         try {
             return await save();
         } catch (err) {
-            // The project was deleted meanwhile. Trying again can't bring it back.
-            if ((err as { code?: string })?.code === "P2025") throw err;
+            // The project was deleted or changed meanwhile. Trying again can't help.
+            if (err instanceof ProjectChangedError || (err as { code?: string })?.code === "P2025") throw err;
             console.warn(`[commitWorkspaceTurn] Save failed, trying again in ${wait} ms:`, err);
             await new Promise((resolve) => setTimeout(resolve, wait));
         }
@@ -411,13 +408,12 @@ async function saveWithRetries<T>(save: () => Promise<T>): Promise<T> {
 export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): Promise<{
     workspaceId: string;
     version: number;
-    snapshots: WorkspaceSnapshotSummary[];
+    snapshots: SavedVersion[];
     creditsRemaining: number;
 }> {
     const {
         workspaceId,
         userId,
-        existingVersion,
         priorMessageCount,
         authoritativeMessages,
         assistantMessage,
@@ -451,10 +447,20 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
     };
     const workspaceSelect = { id: true, version: true, title: true } as const;
 
-    // The project, its chat and the credits are saved together or not at all.
+    const number = countVersions(updatedMessages);
+    const fileDataGzip = compressWorkspaceFileData(newFileData);
+
+    // The project, its chat, its new version and the credits are saved together or not at all.
     const save = () =>
         db.$transaction(
             async (tx) => {
+                if (workspaceId) {
+                    const state = await holdForSaving(tx, { workspaceId, requestId, priorMessageCount, number: number - 1 });
+                    if (state === "saved") {
+                        const saved = await tx.workspace.findUniqueOrThrow({ where: { id: workspaceId }, select: workspaceSelect });
+                        return { saved, snapshots: await listVersions(tx, workspaceId, PLAN_LIMITS[plan].versions) };
+                    }
+                }
                 await captureReservation(tx, reservationId);
                 const saved = workspaceId
                     ? await tx.workspace.update({
@@ -471,33 +477,23 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
                           select: workspaceSelect,
                       });
                 await syncWorkspaceMessages(saved.id, updatedMessages, workspaceId ? priorMessageCount : 0, tx);
-                return saved;
+                const snapshots = await storeVersion(tx, {
+                    workspaceId: saved.id,
+                    number,
+                    version: saved.version,
+                    source,
+                    summary: assistantMessage,
+                    title: saved.title ?? title,
+                    fileDataGzip,
+                    keep: PLAN_LIMITS[plan].versions,
+                });
+                return { saved, snapshots };
             },
             { maxWait: 10_000, timeout: 20_000 }
         );
-    if (workspaceId) await keepCurrentVersion(workspaceId, userId, PLAN_LIMITS[plan].versions);
-    const savedWorkspace = await saveWithRetries(save);
+    const { saved: savedWorkspace, snapshots } = await saveWithRetries(save);
 
     const finalWorkspaceId = savedWorkspace.id;
-    const savedVersion =
-        savedWorkspace.version ?? (existingVersion ? existingVersion + 1 : 1);
-
-    // A missing restore point is not worth failing a saved run.
-    let snapshots: WorkspaceSnapshotSummary[] = [];
-    try {
-        snapshots = await createPrunedWorkspaceSnapshot({
-            workspaceId: finalWorkspaceId,
-            version: savedVersion,
-            source,
-            summary: assistantMessage,
-            title: savedWorkspace.title ?? title,
-            fileData: newFileData,
-            keep: PLAN_LIMITS[plan].versions,
-        });
-    } catch (snapErr) {
-        console.error("[commitWorkspaceTurn] createPrunedWorkspaceSnapshot failed after workspace commit:", snapErr);
-    }
-
     const updatedUser = await db.user
         .findUnique({
             where: { id: userId },
@@ -513,7 +509,7 @@ export async function commitWorkspaceTurn(options: CommitWorkspaceTurnOptions): 
 
     return {
         workspaceId: finalWorkspaceId,
-        version: savedVersion,
+        version: savedWorkspace.version,
         snapshots,
         creditsRemaining:
             updatedUser?.credits ?? fallbackCredits,

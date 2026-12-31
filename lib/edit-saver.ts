@@ -19,6 +19,11 @@ export class EditSaver<T> {
     /** Starts with the version the project had when it was loaded. */
     constructor(private version: number) {}
 
+    /** The version of the project that this page knows. */
+    get knownVersion(): number {
+        return this.version;
+    }
+
     /** The server has a newer version than the last save here. */
     setVersion(version: number): void {
         this.version = version;

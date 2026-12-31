@@ -9,16 +9,13 @@ import { storable } from "@/lib/storable";
 import { getIdentity, getViewer, requireViewer } from "@/lib/auth/viewer";
 import { SIGNED_OUT } from "@/lib/auth/signed-out";
 import { hasFeature, MAX_INSTRUCTIONS_LENGTH, PLAN_LIMITS, upgradeMessage } from "@/lib/plans/entitlements";
-import {
-    createPrunedWorkspaceSnapshot,
-    decompressWorkspaceFileData,
-    hydrateWorkspaceMessages,
-    keepCurrentVersion,
-} from "@/lib/workspace-persistence";
+import { asSavedVersions, goBack, savedVersions } from "@/lib/project-versions";
+import { allowRequest } from "@/lib/rate-limit";
+import { hydrateWorkspaceMessages } from "@/lib/workspace-persistence";
 import type {
     WorkspaceUser,
     WorkspaceData,
-    WorkspaceSnapshotSummary,
+    SavedVersion,
     FileData,
 } from "@/types/workspace";
 
@@ -82,18 +79,7 @@ export async function getWorkspaceById(
                         agentProcess: true,
                     },
                 },
-                snapshots: {
-                    orderBy: [{ createdAt: "desc" }, { version: "desc" }],
-                    take: PLAN_LIMITS[viewer.plan].versions,
-                    select: {
-                        id: true,
-                        version: true,
-                        source: true,
-                        summary: true,
-                        title: true,
-                        createdAt: true,
-                    },
-                },
+                snapshots: savedVersions(PLAN_LIMITS[viewer.plan].versions),
             },
         });
     } catch (err) {
@@ -117,7 +103,7 @@ export async function getWorkspaceById(
         version: workspace.version ?? 1,
         messages: hydratedMessages,
         fileData: workspace.fileData,
-        snapshots: workspace.snapshots ?? [],
+        snapshots: asSavedVersions(workspace.snapshots ?? []),
         sandboxId: workspace.sandboxId,
         activeRequestId: workspace.activeRequestId,
         userId: workspace.userId,
@@ -173,103 +159,58 @@ export async function updateWorkspaceFileData(
     }
 }
 
-// ─── Revert workspace codebase to a stored compressed snapshot checkpoint ────
+// ─── Go back to an earlier version ───────────────────────────────────────────
 
-export async function revertWorkspaceSnapshot(
+const GO_BACK_LIMIT = [{ max: 20, windowMs: 60_000 }];
+const GoBackSchema = z.object({
+    workspaceId: z.string().min(1).max(128),
+    number: z.number().int().min(1).max(100_000),
+    expectedVersion: z.number().int().nonnegative(),
+});
+const GO_BACK_REFUSALS = {
+    missing: "Project not found.",
+    building: "A build is running. Wait for it to finish or stop it first.",
+    changed: "This project was changed in another tab, so nothing was deleted. Reload to see the newest version.",
+    "not-kept": "This version is no longer saved.",
+    damaged: "This version can't be opened, so nothing was changed.",
+} as const;
+
+/** Makes an earlier version the newest one. Everything after it is deleted: versions, code and chat. */
+export async function goBackToVersion(
     workspaceId: string,
-    snapshotId: string
+    number: number,
+    expectedVersion: number
 ): Promise<{
     success: boolean;
     error?: string;
     signedOut?: boolean;
+    conflict?: boolean;
     fileData?: FileData;
     version?: number;
-    snapshots?: WorkspaceSnapshotSummary[];
+    snapshots?: SavedVersion[];
 }> {
     try {
         const viewer = await getViewer();
-        if (!viewer) {
-            return SIGNED_OUT;
+        if (!viewer) return SIGNED_OUT;
+        const asked = GoBackSchema.safeParse({ workspaceId, number, expectedVersion });
+        if (!asked.success) return { success: false, error: GO_BACK_REFUSALS["not-kept"] };
+        if (!allowRequest(`go-back:${viewer.userId}`, GO_BACK_LIMIT)) {
+            return { success: false, error: "Too many requests. Please wait a moment." };
         }
-        const { userId } = viewer;
-        const keep = PLAN_LIMITS[viewer.plan].versions;
-        if (!workspaceId || !snapshotId) {
-            return { success: false, error: "Workspace ID and Snapshot ID are required" };
-        }
-
-        const workspace = await db.workspace.findUnique({
-            where: { id_userId: { id: workspaceId, userId } },
-            select: { id: true, title: true, version: true },
+        const result = await goBack({
+            ...asked.data,
+            userId: viewer.userId,
+            keep: PLAN_LIMITS[viewer.plan].versions,
+            read: (stored) => WorkspaceFileDataSchema.safeParse(stored).data ?? null,
         });
-        if (!workspace) {
-            return { success: false, error: "Workspace not found" };
+        if (!result.ok) {
+            return { success: false, conflict: result.reason === "changed", error: GO_BACK_REFUSALS[result.reason] };
         }
-
-        // Only the versions this plan includes can be restored.
-        const available = await db.workspaceSnapshot.findMany({
-            where: { workspaceId },
-            orderBy: [{ createdAt: "desc" }, { version: "desc" }],
-            take: keep,
-            select: { id: true },
-        });
-        if (!available.some((s) => s.id === snapshotId)) {
-            return { success: false, error: "This version is not available on your plan." };
-        }
-
-        const snapshot = await db.workspaceSnapshot.findFirst({
-            where: { id: snapshotId, workspaceId },
-            select: {
-                id: true,
-                version: true,
-                title: true,
-                fileDataGzip: true,
-            },
-        });
-        if (!snapshot) {
-            return { success: false, error: "Snapshot not found" };
-        }
-
-        const restoredRaw = decompressWorkspaceFileData(snapshot.fileDataGzip);
-        const validated = WorkspaceFileDataSchema.safeParse(restoredRaw);
-        if (!validated.success) {
-            return { success: false, error: "Snapshot data is corrupted" };
-        }
-
-        const restoredFileData: FileData = validated.data;
-        await keepCurrentVersion(workspaceId, userId, keep);
-        const updatedWorkspace = await db.workspace.update({
-            where: { id_userId: { id: workspaceId, userId } },
-            data: {
-                fileData: restoredFileData as never,
-                version: { increment: 1 },
-            },
-            select: { version: true, title: true },
-        });
-
-        const nextVersion = updatedWorkspace.version ?? workspace.version + 1;
-        const snapshots = await createPrunedWorkspaceSnapshot({
-            workspaceId,
-            version: nextVersion,
-            source: "revert",
-            summary: `Restored v${snapshot.version}`,
-            title: updatedWorkspace.title ?? snapshot.title,
-            fileData: restoredFileData,
-            keep,
-        });
-
         revalidatePath("/projects");
-        return {
-            success: true,
-            fileData: restoredFileData,
-            version: nextVersion,
-            snapshots,
-        };
+        return { success: true, fileData: result.fileData, version: result.version, snapshots: result.snapshots };
     } catch (err) {
-        console.error("[revertWorkspaceSnapshot] failed:", err);
-        return {
-            success: false,
-            error: "Couldn't restore this version. Please try again.",
-        };
+        console.error("[goBackToVersion] failed:", err);
+        return { success: false, error: "Couldn't go back to this version. Please try again." };
     }
 }
 

@@ -10,7 +10,7 @@ import { pendingRunMarker, RUN_SILENT_MS, runStatusFor } from "@/lib/run-state";
  *   ended     it failed or was stopped
  *   unknown   the request never arrived
  */
-export type RunOutcome = { status: "saved" | "running" | "lost" | "ended" | "unknown"; workspaceId: string | null };
+export type RunOutcome = { status: "saved" | "running" | "lost" | "ended" | "unknown"; workspaceId: string | null; elapsedMs?: number };
 
 /** What became of a run this server doesn't have. Cleans up after a dead one, so nobody waits for the clean-up job. */
 export async function findRunOutcome(userId: string, requestId: string, now = Date.now()): Promise<RunOutcome> {
@@ -35,7 +35,7 @@ export async function findRunOutcome(userId: string, requestId: string, now = Da
 
     if (reservation.status === "reserved" || marker === "running") {
         const lastSign = Math.max(reservation.createdAt.getTime(), marker === "running" ? workspace!.updatedAt.getTime() : 0);
-        if (now - lastSign < RUN_SILENT_MS) return { status: "running", workspaceId };
+        if (now - lastSign < RUN_SILENT_MS) return { status: "running", workspaceId, elapsedMs: now - reservation.createdAt.getTime() };
         await settleUnsavedRun({
             reservationId: reservation.id,
             reason: "stale",

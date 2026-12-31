@@ -8,7 +8,6 @@ import {
     EllipsisIcon,
     ExternalLinkIcon,
     EyeIcon,
-    HistoryIcon,
     MessageSquareIcon,
     MonitorIcon,
     MousePointerClickIcon,
@@ -28,7 +27,6 @@ import {
     DropdownMenuContent,
     DropdownMenuGroup,
     DropdownMenuItem,
-    DropdownMenuLabel,
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -38,9 +36,7 @@ import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { PLANS, type Plan } from "@/lib/plans/catalog";
-import { PLAN_LIMITS } from "@/lib/plans/entitlements";
-import type { CodePanelTab, WorkspaceSnapshotSummary } from "@/types/workspace";
+import type { CodePanelTab } from "@/types/workspace";
 
 const VIEWPORTS: Array<{ value: Viewport; label: string; icon: typeof MonitorIcon }> = [
     { value: "desktop", label: "Full width", icon: MonitorIcon },
@@ -53,15 +49,6 @@ const TABS: Array<{ value: CodePanelTab; label: string; icon: typeof EyeIcon }> 
     { value: "code", label: "Code", icon: Code2Icon },
     { value: "logs", label: "Logs", icon: TerminalIcon },
 ];
-
-function snapshotTime(createdAt: Date | string): string {
-    const date = new Date(createdAt);
-    if (Number.isNaN(date.getTime())) return "";
-    const sameDay = date.toDateString() === new Date().toDateString();
-    return sameDay
-        ? date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        : date.toLocaleDateString([], { day: "numeric", month: "short" });
-}
 
 interface CodeToolbarProps {
     activeTab: CodePanelTab;
@@ -81,10 +68,8 @@ interface CodeToolbarProps {
     onPolish: () => void;
     onRestart: () => void;
     isBusy: boolean;
-    plan: Plan;
-    snapshots: WorkspaceSnapshotSummary[];
-    onRevert?: (id: string) => void;
-    isReverting: boolean;
+    /** False while an older version is on screen: what is picked there may not exist in the current one. */
+    canInspect: boolean;
     canExport: boolean;
     isExporting: boolean;
     onExport: () => void;
@@ -108,10 +93,7 @@ export function CodeToolbar({
     onPolish,
     onRestart,
     isBusy,
-    plan,
-    snapshots,
-    onRevert,
-    isReverting,
+    canInspect,
     canExport,
     isExporting,
     onExport,
@@ -188,22 +170,24 @@ export function CodeToolbar({
                                 </ToggleGroupItem>
                             ))}
                         </ToggleGroup>
-                        <Tooltip>
-                            <TooltipTrigger
-                                render={
-                                    <Toggle
-                                        size="sm"
-                                        pressed={isInspecting}
-                                        onPressedChange={onToggleInspect}
-                                        aria-label="Select an element"
-                                        className="hidden aria-pressed:bg-z-accent/15 aria-pressed:text-z-accent-text @md:inline-flex"
-                                    />
-                                }
-                            >
-                                <MousePointerClickIcon />
-                            </TooltipTrigger>
-                            <TooltipContent side="bottom">Pick an element to change it from the chat</TooltipContent>
-                        </Tooltip>
+                        {canInspect ? (
+                            <Tooltip>
+                                <TooltipTrigger
+                                    render={
+                                        <Toggle
+                                            size="sm"
+                                            pressed={isInspecting}
+                                            onPressedChange={onToggleInspect}
+                                            aria-label="Select an element"
+                                            className="hidden aria-pressed:bg-z-accent/15 aria-pressed:text-z-accent-text @md:inline-flex"
+                                        />
+                                    }
+                                >
+                                    <MousePointerClickIcon />
+                                </TooltipTrigger>
+                                <TooltipContent side="bottom">Pick an element to change it from the chat</TooltipContent>
+                            </Tooltip>
+                        ) : null}
                     </>
                 ) : null}
 
@@ -218,48 +202,6 @@ export function CodeToolbar({
                         {isPolishing ? <Spinner data-icon="inline-start" /> : <SparklesIcon data-icon="inline-start" />}
                         <span className="hidden @5xl:inline">{isPolishing ? "Checking" : "Polish"}</span>
                     </TooltipButton>
-                ) : null}
-
-                {snapshots.length > 0 && onRevert ? (
-                    <DropdownMenu>
-                        <DropdownMenuTrigger
-                            disabled={isBusy}
-                            render={<Button variant="ghost" size="sm" aria-label="History" title="Version history" />}
-                        >
-                            {isReverting ? <Spinner data-icon="inline-start" /> : <HistoryIcon data-icon="inline-start" />}
-                            <span className="hidden @5xl:inline">History</span>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-80 max-w-[calc(100vw-1rem)]">
-                            <DropdownMenuGroup>
-                                <DropdownMenuLabel>
-                                    Restore a saved version
-                                    <span className="block font-normal text-muted-foreground">
-                                        {PLANS[plan].label} keeps your last {PLAN_LIMITS[plan].versions}
-                                    </span>
-                                </DropdownMenuLabel>
-                                <DropdownMenuSeparator />
-                                {snapshots.map((snapshot) => (
-                                    <DropdownMenuItem
-                                        key={snapshot.id}
-                                        onClick={() => onRevert(snapshot.id)}
-                                        className="flex-col items-start gap-0.5"
-                                    >
-                                        <span className="flex w-full items-center justify-between gap-3">
-                                            <span className="font-medium">
-                                                v{snapshot.version} · {snapshot.source}
-                                            </span>
-                                            <span className="text-xs text-muted-foreground tabular-nums">
-                                                {snapshotTime(snapshot.createdAt)}
-                                            </span>
-                                        </span>
-                                        {snapshot.summary ? (
-                                            <span className="line-clamp-2 text-xs text-muted-foreground">{snapshot.summary}</span>
-                                        ) : null}
-                                    </DropdownMenuItem>
-                                ))}
-                            </DropdownMenuGroup>
-                        </DropdownMenuContent>
-                    </DropdownMenu>
                 ) : null}
 
                 {previewUrl ? (
@@ -285,7 +227,7 @@ export function CodeToolbar({
                                     <RefreshCwIcon />
                                     Reload preview
                                 </DropdownMenuItem>
-                                {activeTab === "preview" ? (
+                                {activeTab === "preview" && canInspect ? (
                                     <DropdownMenuItem onClick={onToggleInspect}>
                                         <MousePointerClickIcon />
                                         {isInspecting ? "Stop selecting" : "Select an element"}

@@ -104,3 +104,20 @@ describe("following a run", () => {
         expect(fetcher).toHaveBeenCalledTimes(2);
     });
 });
+
+it("passes on how long a run has been going, from its stream and from another server", async () => {
+    const joined = stream([frame(1, DONE)]);
+    joined.headers.set("x-run-elapsed-ms", "61000");
+    const answers = [json({ status: "running", workspaceId: "w", elapsedMs: 58_000 }), joined];
+    const elapsed: number[] = [];
+    const end = await followRun({
+        requestId: "r1",
+        onEvent: () => {},
+        onElapsed: (ms) => void elapsed.push(ms),
+        signal: new AbortController().signal,
+        fetcher: async () => answers.shift()!,
+        wait: async () => {},
+    });
+    expect(end.type).toBe("done");
+    expect(elapsed).toEqual([58_000, 61_000]);
+});

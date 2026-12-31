@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { pendingRunMarker } from "@/lib/run-state";
 import { settleUnsavedRun } from "@/lib/run-reconcile";
 import { NextRequest } from "next/server";
 import { GoogleGenAI } from "@google/genai";
@@ -26,6 +25,7 @@ import { startAiRun } from "@/lib/ai-run";
 import type { RunEvent } from "@/lib/run-hub";
 import { PLAN_LIMITS } from "@/lib/plans/entitlements";
 import { denyWithoutFeature, withProjectInstructions } from "@/lib/plans/guard";
+import { claimProject, ProjectChangedError, refuseOutdatedPage } from "@/lib/project-versions";
 import { QueueTimeoutError, runQueue, type RunSlot } from "@/lib/run-queue";
 import {
     commitWorkspaceTurn,
@@ -100,6 +100,7 @@ export async function POST(request: NextRequest) {
         displayContent,
         requestId = randomUUID(),
         useWebSearch = false,
+        version: seen,
     } = parsedBody.data;
 
     // The ownership lookup and the security check don't depend on each other.
@@ -138,6 +139,8 @@ export async function POST(request: NextRequest) {
     if (!existingWorkspace) {
         return Response.json({ message: "Workspace not found" }, { status: 404 });
     }
+    const outdated = await refuseOutdatedPage({ userId, requestId, seen, current: existingWorkspace.version });
+    if (outdated) return outdated;
 
     const fileData =
         (existingWorkspace.fileData ?? null) as FileData | null;
@@ -173,14 +176,9 @@ export async function POST(request: NextRequest) {
         const improveStartedAt = Date.now();
 
         try {
-            try {
-                await db.workspace.update({
-                    where: { id_userId: { id: workspaceId, userId } },
-                    data: { activeRequestId: pendingRunMarker(requestId) },
-                });
-            } catch {
-                // The marker only helps a reconnecting browser. Credits don't depend on it.
-            }
+            // When the database can't answer now, saving checks it again.
+            const isCurrent = await claimProject({ workspaceId: workspaceId, userId, requestId, version: existingWorkspace.version }).catch(() => true);
+            if (!isCurrent) throw new ProjectChangedError();
             slot = await runQueue.acquire({
                 priority: PLAN_LIMITS[account.plan].queuePriority,
                 signal: run.signal,
@@ -413,7 +411,6 @@ export async function POST(request: NextRequest) {
             const committed = await commitWorkspaceTurn({
                 workspaceId,
                 userId,
-                existingVersion: existingWorkspace.version,
                 priorMessageCount,
                 authoritativeMessages: [
                     ...existingMessages,
@@ -452,7 +449,7 @@ export async function POST(request: NextRequest) {
             if (err instanceof QueueTimeoutError) releaseReason = "queue_timeout";
 
             const errorMessage =
-                err instanceof QueueTimeoutError ? err.message : formatUserFacingGeminiError(err);
+                err instanceof QueueTimeoutError || err instanceof ProjectChangedError ? err.message : formatUserFacingGeminiError(err);
 
             enqueue(event("error", { message: errorMessage }));
         } finally {

@@ -6,6 +6,9 @@
  * ends a run early.
  */
 
+/** How long the run has been going when a page starts watching. A duration, because the clocks of two computers differ. */
+export const ELAPSED_HEADER = "X-Run-Elapsed-Ms";
+
 export interface RunEvent {
     type: string;
     [key: string]: unknown;
@@ -51,6 +54,7 @@ export class Run {
     private log: LoggedEvent[] = [];
     private seq = 0;
     private hasEnded = false;
+    private readonly startedAt = Date.now();
 
     constructor(options: { userId: string; requestId: string; workspaceId: string | null }) {
         this.userId = options.userId;
@@ -96,7 +100,7 @@ export class Run {
             },
             new ByteLengthQueuingStrategy({ highWaterMark: 0 })
         );
-        return new Response(stream, { headers: STREAM_HEADERS });
+        return new Response(stream, { headers: { ...STREAM_HEADERS, [ELAPSED_HEADER]: String(Date.now() - this.startedAt) } });
     }
 
     ping(): void {

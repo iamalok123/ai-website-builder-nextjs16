@@ -64,6 +64,14 @@ vi.mock("@/lib/credits/reservations", async (importOriginal) => ({
   attachReservationToWorkspace: vi.fn(),
 }));
 
+// So do versions (tests/integration/workspace.test.ts).
+vi.mock("@/lib/project-versions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/project-versions")>()),
+  claimProject: async () => true,
+  holdForSaving: async () => "open",
+  storeVersion: async () => [],
+}));
+
 vi.mock("@/lib/credits/usage", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/credits/usage")>()),
   claimDailyRun: async () => ({ ok: true, giveBack: async () => {} }),

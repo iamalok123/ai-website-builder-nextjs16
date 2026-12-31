@@ -106,13 +106,12 @@ export interface StatusStep {
     meta?: StatusStepMeta;
 }
 
-export interface WorkspaceSnapshotSummary {
-    id: string;
+/** A version in the chat that can still be opened. */
+export interface SavedVersion {
+    /** The 2 of V2. */
+    number: number;
+    /** The project's save counter when this was stored. When the project is ahead of it, its code was edited by hand since. */
     version: number;
-    source: string;
-    summary: string;
-    title: string | null;
-    createdAt: Date | string;
 }
 
 export interface WorkspaceData {
@@ -123,7 +122,7 @@ export interface WorkspaceData {
     messages: unknown;
     fileData: unknown;
     version?: number;
-    snapshots?: WorkspaceSnapshotSummary[];
+    snapshots?: SavedVersion[];
     sandboxId?: string | null;
     activeRequestId?: string | null;
 }

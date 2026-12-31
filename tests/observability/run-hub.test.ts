@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RunHub, type Run } from "@/lib/run-hub";
+import { ELAPSED_HEADER, RunHub, type Run } from "@/lib/run-hub";
 
 const ids = { userId: "u1", requestId: "r1", workspaceId: null };
 const events = (text: string) => [...text.matchAll(/^data: (.*)$/gm)].map((m) => JSON.parse(m[1]) as { type: string; n?: number });
@@ -16,6 +16,18 @@ function openRun(hub: RunHub, options = ids) {
 }
 
 describe("run hub", () => {
+    it("tells every page how long the run has been going", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        const hub = new RunHub();
+        const { run, finish } = openRun(hub);
+        const elapsed = () => run.watch().headers.get(ELAPSED_HEADER);
+        expect(elapsed()).toBe("0");
+        vi.setSystemTime(Date.now() + 42_000);
+        expect(elapsed()).toBe("42000");
+        finish();
+        vi.useRealTimers();
+    });
+
     beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
     afterEach(() => void vi.restoreAllMocks());
 

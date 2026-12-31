@@ -2,6 +2,7 @@ import { getViewer } from "@/lib/auth/viewer";
 import { PLAN_LIMITS } from "@/lib/plans/entitlements";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/prisma";
+import { asSavedVersions, savedVersions } from "@/lib/project-versions";
 import { hydrateWorkspaceMessages } from "@/lib/workspace-persistence";
 
 export const dynamic = "force-dynamic";
@@ -44,18 +45,7 @@ export async function GET(
                     agentProcess: true,
                 },
             },
-            snapshots: {
-                orderBy: [{ createdAt: "desc" }, { version: "desc" }],
-                take: PLAN_LIMITS[viewer.plan].versions,
-                select: {
-                    id: true,
-                    version: true,
-                    source: true,
-                    summary: true,
-                    title: true,
-                    createdAt: true,
-                },
-            },
+            snapshots: savedVersions(PLAN_LIMITS[viewer.plan].versions),
         },
     });
 
@@ -70,7 +60,7 @@ export async function GET(
             version: workspace.version ?? 1,
             messages: hydrateWorkspaceMessages(workspace.messages, workspace.messageRecords),
             fileData: workspace.fileData,
-            snapshots: workspace.snapshots ?? [],
+            snapshots: asSavedVersions(workspace.snapshots ?? []),
             sandboxId: workspace.sandboxId,
             activeRequestId: workspace.activeRequestId,
         },

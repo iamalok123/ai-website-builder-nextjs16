@@ -34,11 +34,11 @@ import type {
     StatusStep,
     StatusStepMeta,
     WorkspaceData,
-    WorkspaceSnapshotSummary,
+    SavedVersion,
     AttachedFile,
 } from "@/types/workspace";
 import {
-    revertWorkspaceSnapshot,
+    goBackToVersion,
     updateWorkspaceFileData,
 } from "@/actions/workspace";
 import { buildErrorFixPrompt, formatErrorFixDisplay, parseRawError } from "@/lib/error-fixer";
@@ -48,6 +48,7 @@ import { pendingRequestId } from "@/lib/run-state";
 import { followRun, forgetRun, rememberedRun, rememberRun, stopRun } from "@/lib/run-client";
 import type { RunEvent } from "@/lib/run-hub";
 import { EditSaver } from "@/lib/edit-saver";
+import { chatUpTo, countVersions } from "@/lib/versions";
 import { createRunTimer } from "@/lib/client-timing";
 
 
@@ -67,6 +68,8 @@ interface WorkspaceClientProps {
     userCredits: number;
     userId: string;
     userPlan: Plan;
+    /** Called once a new project is saved and has an id. */
+    onProjectCreated: (id: string) => void;
 }
 
 
@@ -99,6 +102,10 @@ const newRequestId = () =>
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
+/** Whether the code was typed in after the newest version was built. */
+const isEditedByHand = (messages: Message[], versions: SavedVersion[] = [], version = 0) =>
+    versions.some((saved) => saved.number === countVersions(messages) && saved.version < version);
+
 /** A prompt stays without an answer when its first build was stopped or failed. */
 const unanswered = (messages: Message[]) => (messages.at(-1)?.role === "user" ? messages.at(-1)! : null);
 const withoutUnanswered = (messages: Message[]) => (unanswered(messages) ? messages.slice(0, -1) : messages);
@@ -127,10 +134,14 @@ export function WorkspaceClient({
     userCredits,
     userId,
     userPlan,
+    onProjectCreated,
 }: WorkspaceClientProps) {
     const [workspaceId, setWorkspaceId] = useState<string | null>(
         workspace?.id ?? null
     );
+    useEffect(() => {
+        if (!workspace && workspaceId) onProjectCreated(workspaceId);
+    }, [workspace, workspaceId, onProjectCreated]);
     const [workspaceSandboxId, setWorkspaceSandboxId] = useState<string | null>(
         workspace?.sandboxId ?? null
     );
@@ -158,10 +169,17 @@ export function WorkspaceClient({
         applyManualFilePatch,
         setPauseVisualRepaints,
     } = useStreamingFileReveal(parseFileData(workspace?.fileData));
-    const [snapshots, setSnapshots] = useState<WorkspaceSnapshotSummary[]>(
+    const [snapshots, setSnapshots] = useState<SavedVersion[]>(
         Array.isArray(workspace?.snapshots) ? workspace.snapshots : []
     );
     const [isRevertingSnapshot, setIsRevertingSnapshot] = useState(false);
+    /** An older version on screen. The project itself stays as it is. */
+    const [viewed, setViewed] = useState<{ number: number; fileData: FileData } | null>(null);
+    const [openingVersion, setOpeningVersion] = useState<number | null>(null);
+    const lookRef = useRef(0);
+    const [isEdited, setIsEdited] = useState(() => isEditedByHand(parseMessages(workspace?.messages), workspace?.snapshots, workspace?.version));
+    /** When the running build began, in this computer's time. */
+    const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
 
 
     const { credits = userCredits, plan = userPlan } = useAccount();
@@ -412,6 +430,7 @@ export function WorkspaceClient({
                 snapToAuthoritative(parseFileData(data.workspace.fileData));
                 if (typeof data.workspace.version === "number") saverRef.current.setVersion(data.workspace.version);
                 if (Array.isArray(data.workspace.snapshots)) setSnapshots(data.workspace.snapshots);
+                setIsEdited(isEditedByHand(parseMessages(data.workspace.messages), data.workspace.snapshots, data.workspace.version));
                 if (typeof data.workspace.sandboxId === "string" || data.workspace.sandboxId === null) {
                     setWorkspaceSandboxId(data.workspace.sandboxId);
                 }
@@ -498,6 +517,7 @@ export function WorkspaceClient({
                 finalizeAuthoritative(event.fileData as FileData);
                 if (typeof event.version === "number") saverRef.current.setVersion(event.version);
                 if (Array.isArray(event.snapshots)) setSnapshots(event.snapshots);
+                setIsEdited(false);
                 publishAccount({ credits: event.creditsRemaining as number });
                 const agentProcess =
                     (event.agentProcess as AgentProcessData | undefined) ||
@@ -540,6 +560,11 @@ export function WorkspaceClient({
                     onEvent,
                     onConnection: (state) =>
                         pushStep(state === "lost" ? "Connection lost. Reconnecting…" : "Connected again", "status"),
+                    // The earliest answer is the truest: every delay makes a run look younger.
+                    onElapsed: (elapsedMs) => {
+                        const began = Date.now() - elapsedMs;
+                        setRunStartedAt((known) => (known === null ? began : Math.min(known, began)));
+                    },
                     signal: controller.signal,
                 });
                 // Leaving the page only stops watching. The build goes on and is there on return.
@@ -578,6 +603,7 @@ export function WorkspaceClient({
                 inFlightRunRef.current = false;
                 setIsGenerating(false);
                 setIsImproving(false);
+                setRunStartedAt(null);
                 updateStatusLog([]);
                 updateLivePlan(null);
                 updateLiveReasoning("");
@@ -585,6 +611,13 @@ export function WorkspaceClient({
         },
         [appendThoughtDetail, cancelRun, completeSteps, enqueueStreamedFile, finalizeAuthoritative, pushStep, refreshAccount, showSaved, updateLivePlan, updateLiveReasoning, updateStatusLog]
     );
+
+    /** Back to the newest version, for good or because a build is about to change it. */
+    const closeVersion = useCallback(() => {
+        lookRef.current++;
+        setOpeningVersion(null);
+        setViewed(null);
+    }, []);
 
     const handleGenerate = useCallback(
         async (
@@ -618,8 +651,10 @@ export function WorkspaceClient({
             const messagesBefore = messagesRef.current;
             const currentWorkspaceId = workspaceIdRef.current;
 
+            closeVersion();
             setMessages([...messagesBefore, userMessage]);
             setIsGenerating(true);
+            setRunStartedAt(Date.now());
             setLiveRunMode(mode);
             updateLivePlan(null);
             updateLiveReasoning("");
@@ -642,7 +677,7 @@ export function WorkspaceClient({
             const body = JSON.stringify({
                 requestId,
                 ...(currentWorkspaceId
-                    ? { workspaceId: currentWorkspaceId, message: userMessage }
+                    ? { workspaceId: currentWorkspaceId, version: saverRef.current.knownVersion, message: userMessage }
                     : { workspaceId: null, messages: [...messagesBefore, userMessage], fileData: filesBefore }),
                 ...(options?.useWebSearch ? { useWebSearch: true } : {}),
             });
@@ -661,7 +696,7 @@ export function WorkspaceClient({
                     }),
             });
         },
-        [beginRun, cancelRun, credits, fileDataRef, isGenerating, isImproving, saveEdits, updateLivePlan, updateLiveReasoning, updateStatusLog, watchRun]
+        [beginRun, cancelRun, closeVersion, credits, fileDataRef, isGenerating, isImproving, saveEdits, updateLivePlan, updateLiveReasoning, updateStatusLog, watchRun]
     );
 
     const handleImprove = useCallback(
@@ -680,6 +715,8 @@ export function WorkspaceClient({
             if (!currentWorkspaceId || !filesBefore) return false;
 
             inFlightRunRef.current = true;
+            closeVersion();
+            setRunStartedAt(Date.now());
             setIsImproving(true);
             setLiveRunMode("improve");
             updateLivePlan(null);
@@ -709,6 +746,7 @@ export function WorkspaceClient({
             rememberRun({ requestId, workspaceId: currentWorkspaceId, text });
             const body = JSON.stringify({
                 workspaceId: currentWorkspaceId,
+                version: saverRef.current.knownVersion,
                 requestId,
                 userRequest,
                 ...(cleanDisplay ? { displayContent: cleanDisplay } : {}),
@@ -729,7 +767,7 @@ export function WorkspaceClient({
                     }),
             });
         },
-        [beginRun, cancelRun, credits, fileDataRef, isGenerating, isImproving, saveEdits, updateLivePlan, updateLiveReasoning, updateStatusLog, watchRun]
+        [beginRun, cancelRun, closeVersion, credits, fileDataRef, isGenerating, isImproving, saveEdits, updateLivePlan, updateLiveReasoning, updateStatusLog, watchRun]
     );
 
     // Opened while a build is going, for example after a refresh: join it instead of losing sight of it.
@@ -785,6 +823,7 @@ export function WorkspaceClient({
     const handleFilePatch = useCallback(
         (patches: FileData, options?: { replaceFiles?: boolean }) => {
             saverRef.current.touch();
+            setIsEdited(true);
             applyManualFilePatch((prev) => {
                 if (!prev) return patches;
                 return {
@@ -807,37 +846,6 @@ export function WorkspaceClient({
     );
 
 
-    const handleRevertSnapshot = useCallback(
-        async (snapshotId: string) => {
-            const currentId = workspaceIdRef.current;
-            if (!currentId || isGenerating || isImproving || isRevertingSnapshot) return;
-            setIsRevertingSnapshot(true);
-            try {
-                // Keeps the last edit as a version of its own.
-                if (!(await saveEdits())) return;
-                const res = await revertWorkspaceSnapshot(currentId, snapshotId);
-                if (!res.success || !res.fileData) {
-                    explainFailure(res, "Failed to restore snapshot");
-                    return;
-                }
-                saverRef.current.reset();
-                snapToAuthoritative(res.fileData);
-                if (typeof res.version === "number") {
-                    saverRef.current.setVersion(res.version);
-                }
-                if (Array.isArray(res.snapshots)) {
-                    setSnapshots(res.snapshots);
-                }
-                toast.success("Restored version checkpoint and synced preview.");
-            } catch {
-                toast.error("Failed to restore checkpoint");
-            } finally {
-                setIsRevertingSnapshot(false);
-            }
-        },
-        [isGenerating, isImproving, isRevertingSnapshot, saveEdits, snapToAuthoritative]
-    );
-
     const toggleMobileView = useCallback(() => {
         setMobileView((prev) => (prev === "chat" ? "preview" : "chat"));
     }, [setMobileView]);
@@ -847,11 +855,77 @@ export function WorkspaceClient({
         setMobileView("preview");
     }, []);
 
+    const openVersion = useCallback(
+        async (number: number, tab: "preview" | "code") => {
+            if (number === countVersions(messagesRef.current)) {
+                closeVersion();
+                openCodePanel(tab);
+                return;
+            }
+            if (number === viewed?.number) return openCodePanel(tab);
+            // Only the version asked for last is shown.
+            const look = ++lookRef.current;
+            setOpeningVersion(number);
+            try {
+                const res = await fetch(`/api/workspace/${encodeURIComponent(workspaceIdRef.current ?? "")}/versions/${number}`, { cache: "no-store" });
+                if (look !== lookRef.current) return;
+                if (res.status === 401) return sessionEnded();
+                const data = await res.json();
+                if (look !== lookRef.current) return;
+                const files = res.ok ? parseFileData(data) : null;
+                if (!files) {
+                    toast.error(data?.message || "This version can't be opened.");
+                    return;
+                }
+                setViewed({ number, fileData: files });
+                openCodePanel(tab);
+            } catch {
+                if (look === lookRef.current) toast.error("This version couldn't be loaded. Check your connection and try again.");
+            } finally {
+                if (look === lookRef.current) setOpeningVersion(null);
+            }
+        },
+        [closeVersion, openCodePanel, viewed?.number]
+    );
+
+    const handleGoBack = useCallback(
+        async (number: number) => {
+            const currentId = workspaceIdRef.current;
+            if (!currentId || inFlightRunRef.current || isRevertingSnapshot) return;
+            setIsRevertingSnapshot(true);
+            try {
+                if (!(await saveEdits())) return;
+                const res = await goBackToVersion(currentId, number, saverRef.current.knownVersion);
+                if (res.conflict) {
+                    toast.error(res.error, { duration: 10_000, action: { label: "Reload", onClick: () => window.location.reload() } });
+                    return;
+                }
+                if (!res.success || !res.fileData) return explainFailure(res, "Couldn't go back to this version.");
+                saverRef.current.reset();
+                if (typeof res.version === "number") saverRef.current.setVersion(res.version);
+                snapToAuthoritative(res.fileData);
+                setSnapshots(res.snapshots ?? []);
+                setMessages((chat) => chatUpTo(chat, number) ?? chat);
+                setIsEdited(false);
+                closeVersion();
+                toast.success(`You're on V${number} now.`);
+            } catch {
+                // The answer got lost, so only the server knows whether it happened.
+                if (await showSaved(currentId)) {
+                    closeVersion();
+                    toast.info("The connection dropped. This is your project as it is saved now.");
+                } else toast.error("Zephyre can't be reached. Reload the page to see your project as it is saved.");
+            } finally {
+                setIsRevertingSnapshot(false);
+            }
+        },
+        [closeVersion, isRevertingSnapshot, saveEdits, showSaved, snapToAuthoritative]
+    );
+
     const lastRun = useMemo(
         () => messages.findLast((message) => message.agentProcess)?.agentProcess ?? null,
         [messages]
     );
-    const currentVersion = snapshots.length > 0 ? Math.max(...snapshots.map((s) => s.version)) : undefined;
 
     const workspaceFilePaths = useMemo(
         () => (fileData?.files ? Object.keys(fileData.files).slice(0, 40) : undefined),
@@ -895,10 +969,16 @@ export function WorkspaceClient({
                             appTitle={fileData?.title ?? workspace?.title ?? null}
                             onToggleView={toggleMobileView}
                             onToggleCollapse={() => setIsChatOpen(false)}
-                            onOpenPreview={() => openCodePanel("preview")}
-                            onOpenCode={() => openCodePanel("code")}
                             files={fileData?.files}
-                            currentVersion={currentVersion}
+                            runStartedAt={runStartedAt}
+                            versions={snapshots}
+                            viewedVersion={viewed?.number ?? null}
+                            openingVersion={openingVersion}
+                            isEdited={isEdited}
+                            isGoingBack={isRevertingSnapshot}
+                            onOpenVersion={openVersion}
+                            onCloseVersion={closeVersion}
+                            onGoBack={handleGoBack}
                             selectedTarget={selectedTarget}
                             onClearTarget={() => setSelectedTarget(null)}
                             plan={plan}
@@ -923,11 +1003,11 @@ export function WorkspaceClient({
                         activeTab={codeTab}
                         onTabChange={setCodeTab}
                         lastRun={lastRun}
-                        currentVersion={currentVersion}
+                        viewedVersion={viewed?.number ?? null}
                         workspaceId={workspaceId}
                         workspaceSandboxId={workspaceSandboxId}
-                        fileData={visualFileData}
-                        authoritativeFileData={fileData}
+                        fileData={viewed?.fileData ?? visualFileData}
+                        authoritativeFileData={viewed?.fileData ?? fileData}
                         streamingPaths={streamingPaths}
                         activeStreamingFile={activeStreamingFile}
                         streamRunId={streamRunId}
@@ -961,8 +1041,6 @@ export function WorkspaceClient({
                             setSelectedTarget(target);
                             setMobileView("chat");
                         }}
-                        snapshots={snapshots}
-                        onRevertSnapshot={handleRevertSnapshot}
                         isRevertingSnapshot={isRevertingSnapshot}
                     />
                 </div>

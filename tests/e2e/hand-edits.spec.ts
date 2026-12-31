@@ -1,5 +1,4 @@
 import { randomUUID } from "crypto";
-import { gzipSync } from "zlib";
 import { expect, test } from "@playwright/test";
 import { signUp } from "./account";
 import { APP, newProject, openCode, query, stored, type } from "./project";
@@ -29,31 +28,6 @@ test("closing the tab with unsaved code asks first, and saves", async ({ page })
     await page.close({ runBeforeUnload: true });
     await expect.poll(() => asked).toEqual(["beforeunload"]);
     await expect.poll(async () => (await stored(id)).code, { timeout: 10_000 }).toContain("// closing");
-});
-
-test("restoring an old version from the menu keeps the code just typed", async ({ page }) => {
-    const id = await newProject(page);
-    const first = { title: "Hand", dependencies: { react: "^19.0.0" }, files: { "/src/App.jsx": { code: APP } } };
-    await query(
-        `INSERT INTO "WorkspaceSnapshot" (id, "workspaceId", version, source, summary, "fileDataGzip") VALUES ($1, $2, 1, 'generate', 'First build', $3)`,
-        [randomUUID(), id, gzipSync(JSON.stringify(first))]
-    );
-    await openCode(page, id);
-    await type(page, "// typed by hand");
-
-    // At once, before the automatic save.
-    const restore = async (label: string) => {
-        await page.getByRole("button", { name: "History" }).click();
-        await page.getByRole("menuitem").filter({ hasText: label }).click();
-    };
-    await restore("First build");
-    await expect.poll(() => stored(id)).toEqual({ version: 3, code: APP });
-    await expect(page.locator(".cm-content")).not.toContainText("typed by hand");
-
-    await restore("Your project before the next change");
-    await expect.poll(async () => (await stored(id)).version).toBe(4);
-    expect((await stored(id)).code).toContain("// typed by hand");
-    await expect(page.locator(".cm-content")).toContainText("// typed by hand");
 });
 
 test("offline: the person is told, and the edit is saved when the connection is back", async ({ page }) => {
@@ -116,6 +90,7 @@ test("someone else's project can't be opened, read or built on", async ({ page, 
         const status = (await post(path, data)).status();
         expect([400, 403, 404], `${path} answered ${status}`).toContain(status);
     }
+    expect((await other.request.get(`/api/workspace/${id}/versions/1`)).status()).toBe(404);
     expect(await stored(id)).toEqual({ version: 1, code: APP });
     const accounts = await query<{ credits: number }>(
         `SELECT credits FROM "User" WHERE email = $1 OR id = (SELECT "userId" FROM "Workspace" WHERE id = $2)`,
@@ -123,4 +98,33 @@ test("someone else's project can't be opened, read or built on", async ({ page, 
     );
     expect(accounts).toEqual([{ credits: 100 }, { credits: 100 }]);
     await other.close();
+});
+
+test("a new project: saving an edit doesn't throw away the message being typed", async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.context().route("**/api/sandbox", (route) => route.fulfill({ status: 503, json: { error: "off in this test" } }));
+    await signUp(page);
+    await page.goto("/");
+    await page.locator("section#hero textarea").first().fill("A shop NAME=TypingShop");
+    await page.locator("section#hero").getByRole("button", { name: /^Generate$/i }).click();
+    await expect(page.getByText("Built TypingShop.")).toBeVisible({ timeout: 25_000 });
+    await page.getByRole("tab", { name: /code/i }).click();
+    // The editor first replays the new code, and can be typed in after that.
+    await expect(async () => {
+        await type(page, "// by hand");
+        await expect(page.getByRole("group", { name: "Version 1" })).toContainText("edited", { timeout: 500 });
+    }).toPass({ timeout: 20_000 });
+    await page.locator("textarea").first().fill("Now add a");
+    const id = new URL(page.url()).searchParams.get("id")!;
+    await expect.poll(async () => (await stored(id)).code, { timeout: 10_000 }).toContain("// by hand");
+    await page.waitForTimeout(1000);
+    await expect(page.locator("textarea").first()).toHaveValue("Now add a");
+    await expect(page.locator(".cm-content")).toContainText("// by hand");
+
+    // Another project from here does start with an empty page.
+    await page.goto("/workspace");
+    await expect(page.getByText("What should we build?")).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(id));
+    await expect(page.getByText("Built TypingShop.")).toBeVisible();
 });
