@@ -87,6 +87,15 @@ describe("fonts of a new site", () => {
         expect(performance.now() - started).toBeLessThan(1_500);
     });
 
+    it.each(["x ".repeat(20_000), `a cursive font ${"x ".repeat(20_000)}`])("copes with a site that names thousands of fonts", (request) => {
+        const letters = (i: number) => [...String(i)].map((digit) => String.fromCharCode(97 + Number(digit))).join("");
+        const code = Array.from({ length: 10_000 }, (_, i) => `.a${i}{font-family:"Foo${letters(i)}",serif}`).join("\n");
+        const started = performance.now();
+        const fitted = fitSiteFonts({ "/index.html": { code: "<head></head>" }, "/src/index.css": { code } }, { request });
+        expect(performance.now() - started).toBeLessThan(400);
+        expect(fitted["/index.html"].code.length).toBeLessThan(5_000);
+    });
+
     it("is stable when it runs twice", () => {
         const once = fitSiteFonts(site(theme('"Syne"', '"Figtree"')), {});
         expect(fitSiteFonts(once, {})).toEqual(once);

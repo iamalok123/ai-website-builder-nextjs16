@@ -43,7 +43,7 @@ import {
 } from "@/actions/workspace";
 import { buildErrorFixPrompt, formatErrorFixDisplay, parseRawError } from "@/lib/error-fixer";
 import { sanitizeMessagesForPersistence } from "@/lib/message-sanitizer";
-import { AUTO_REPAIR_LABEL, isAutoRepair, recallFreshBuild, rememberFreshBuild, type FreshBuild } from "@/lib/auto-repair";
+import { AUTO_REPAIR_LABEL, isAutoRepair, recallFreshBuild, rememberFreshBuild, type FreshBuild, type RepairOptions } from "@/lib/auto-repair";
 import { useStreamingFileReveal } from "@/hooks/useStreamingFileReveal";
 import { pendingRequestId } from "@/lib/run-state";
 import { followRun, forgetRun, rememberedRun, rememberRun, stopRun } from "@/lib/run-client";
@@ -90,6 +90,8 @@ interface WatchedRun {
     start?: (signal: AbortSignal) => Promise<Response>;
     /** Nobody asked for this run, so nobody is told when it doesn't work out. */
     isAutomatic?: boolean;
+    /** The free repair, but started with the button, so its problems are explained like those of any other run. */
+    isClicked?: boolean;
     /** The message of a joined run. */
     onMessage?: (message: Message) => void;
 }
@@ -585,7 +587,7 @@ export function WorkspaceClient({
                 // Leaving the page only stops watching. The build goes on and is there on return.
                 if (end.type === "left" && hasLeftRef.current) return true;
                 if (end.type === "refused") {
-                    if (!isAutomatic) await explainRefusal(end.response, "This can't run right now. Please try again.");
+                    if (!isAutomatic || run.isClicked) await explainRefusal(end.response, "This can't run right now. Please try again.");
                     takeBack();
                     return false;
                 }
@@ -609,7 +611,7 @@ export function WorkspaceClient({
                 takeBack();
                 if (end.type === "left") return true;
                 // The error and its button are still there.
-                if (isAutomatic) return false;
+                if (isAutomatic && !run.isClicked) return false;
                 if (end.type === "error") toast.error(end.message);
                 else if (end.type === "lost") {
                     toast.error("The server restarted during this build. Your credits are back and so is your message, so you can send it again.");
@@ -643,7 +645,7 @@ export function WorkspaceClient({
             prompt: string,
             attachmentOrUrl?: AttachedFile[] | string,
             displayContent?: string,
-            options?: { useWebSearch?: boolean; requestId?: string; automatic?: true }
+            options?: { useWebSearch?: boolean; requestId?: string } & RepairOptions
         ): Promise<boolean> => {
             if (inFlightRunRef.current || isGenerating || isImproving) return false;
             const filesBefore = fileDataRef.current;
@@ -705,6 +707,7 @@ export function WorkspaceClient({
                 requestId,
                 mode,
                 isAutomatic: options?.automatic,
+                isClicked: options?.isClicked,
                 text,
                 filesBefore,
                 messagesBefore,

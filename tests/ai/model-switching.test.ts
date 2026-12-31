@@ -58,6 +58,17 @@ describe("a model that never answers", () => {
         expect(attempts.map(({ ms }) => ms).slice(0, 2)).toEqual([25_000, 20_000]);
     });
 
+    it.each([
+        ["a huge text", [{ role: "user", parts: [{ text: "x".repeat(170_000) }] }]],
+        ["a picture", [{ role: "user", parts: [{ text: "Build" }, { inlineData: { mimeType: "image/png", data: "AAAA" } }] }]],
+    ])("isn't paused for everybody when one person sent %s", async (_, contents) => {
+        const { client } = clientWhere(["gemini-4-hydrogen"]);
+        const run = streamGeminiWithFallback({ client, preferredModel: "gemini-4-hydrogen", contents, config: {}, retryDelayMs: 0 });
+        await vi.advanceTimersByTimeAsync(16_000);
+        expect((await run).modelUsed).toBe("gemini-3.8-flash");
+        expect(getModelCooldown("gemini-4-hydrogen")).toBeNull();
+    });
+
     it("is not asked again by a build that starts a minute later", async () => {
         const { client, tried } = clientWhere(["gemini-4-hydrogen"]);
         const first = build(client);

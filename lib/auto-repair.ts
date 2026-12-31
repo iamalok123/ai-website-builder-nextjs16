@@ -9,6 +9,13 @@ import type { FileData } from "@/types/workspace";
 /** Begins the chat message of a repair, which is also how a repair is told from a fix someone asked for. */
 export const AUTO_REPAIR_LABEL = "🔧 Automatic free repair:";
 
+export interface RepairOptions {
+    /** The free repair of a fresh build. */
+    automatic?: true;
+    /** Someone pressed the button and waits for an answer, so a refusal is explained. */
+    isClicked?: true;
+}
+
 export const isAutoRepair = (message: { displayContent?: string } | undefined): boolean =>
     Boolean(message?.displayContent?.startsWith(AUTO_REPAIR_LABEL));
 

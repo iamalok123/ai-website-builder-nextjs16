@@ -78,6 +78,11 @@ export function fontsHref(families: string[]): string {
     return `https://fonts.googleapis.com/css2?${query.join("&")}&display=swap`;
 }
 
+/** No real site has more. Above that every other name gets the calm font without a closer look. */
+const MAX_FAMILIES = 12;
+/** Fonts are named early in a request, and every name is looked up in it. */
+const MAX_REQUEST_CHARS = 20_000;
+
 type Files = Record<string, { code: string }>;
 
 const IN_CSS = /(--font-[\w-]{1,40}|font-family)(\s{0,5}:\s{0,5})([^;{}]{1,400})/g;
@@ -152,7 +157,8 @@ const isRelevant = (path: string) => /\.(css|scss|html|jsx|tsx)$/.test(path);
  * `before` is the project that was changed. What it used already stays, whatever it is.
  */
 export function fitSiteFonts(files: Files, options: { request?: string; before?: Files | null }): Files {
-    const { request = "", before } = options;
+    const { before } = options;
+    const request = (options.request ?? "").slice(0, MAX_REQUEST_CHARS);
     const page = files["/index.html"] ? "/index.html" : null;
     if (!page) return files;
 
@@ -164,12 +170,19 @@ export function fitSiteFonts(files: Files, options: { request?: string; before?:
     }
 
     const used = new Set<string>();
+    const picked = new Map<string, string>();
+    const pickOnce = (name: string, role: Role) => {
+        const key = `${role}:${name}`;
+        const font = picked.get(key) ?? pickFont(name, role, picked.size < MAX_FAMILIES * 4 && used.size < MAX_FAMILIES ? request : "");
+        picked.set(key, font);
+        return font;
+    };
     const out: Files = { ...files };
     for (const [path, { code }] of Object.entries(files)) {
         if (!isRelevant(path)) continue;
         const next = mapFonts(path, code, (name, role) => {
             if (own.has(name)) return name;
-            const font = kept.has(name) ? name : pickFont(name, role, request);
+            const font = kept.has(name) ? name : pickOnce(name, role);
             used.add(font);
             return font;
         });

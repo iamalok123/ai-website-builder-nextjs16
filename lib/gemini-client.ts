@@ -387,6 +387,24 @@ const AGENT_FIRST_WORD_MS = 20_000;
 /** Less time than this is not worth a request. */
 const MIN_UNARY_MS = 10_000;
 
+/** The most that an ordinary change to a big project sends. */
+const ORDINARY_CHARS = 160_000;
+
+/** Whether this much could keep a healthy model silent, which says nothing about how it treats others. */
+function isHeavy(contents: GenerateContentParameters["contents"]): boolean {
+    let chars = 0;
+    for (const turn of [contents].flat()) {
+        if (typeof turn === "string") chars += turn.length;
+        else {
+            for (const part of "parts" in turn ? (turn.parts ?? []) : [turn as Part]) {
+                if (part.inlineData || part.fileData) return true;
+                chars += part.text?.length ?? 0;
+            }
+        }
+    }
+    return chars > ORDINARY_CHARS;
+}
+
 /** One model asked during a run. Saved with the run, so slow builds can be explained later. */
 export interface ModelAttempt {
     model: string;
@@ -626,7 +644,7 @@ export async function streamGeminiWithFallback(
                     // The model works; this prompt just doesn't lead to a usable app. More models rarely help.
                     if (++incompleteAnswers >= MAX_INCOMPLETE_ANSWERS) throw err;
                 } else if (stalled) {
-                    recordModelStalled(model);
+                    if (!isHeavy(contents)) recordModelStalled(model);
                 } else {
                     noteGeminiModelFailure(model, classified);
                 }
@@ -1046,7 +1064,8 @@ export async function runGeminiImproveAgent(
                     externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
                     const turnTimer = setTimeout(() => turnController.abort(), turnTimeoutMs);
                     let idleTimer = setTimeout(() => {
-                        stalled = true;
+                        // Later turns carry everything that was read so far, so only the first one is comparable.
+                        stalled = turn === 0 && !isHeavy(initialPrompt);
                         turnController.abort();
                     }, AGENT_FIRST_WORD_MS);
                     const resetIdleTimer = () => {

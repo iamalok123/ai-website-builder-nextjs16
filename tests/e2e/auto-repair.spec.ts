@@ -115,6 +115,21 @@ test("clicking the button before the repair starts doesn't cost anything either"
     expect(await account(email)).toEqual({ credits: 90, runs: "new_site:captured auto_fix:captured" });
 });
 
+test("a click that can't be free any more says so, and the next one is an ordinary fix", async ({ page, context }) => {
+    await withPreview(context, { error: CRASH });
+    await context.route("**/api/gen-ai-code", (route) =>
+        route.request().postDataJSON().automatic
+            ? route.fulfill({ status: 409, json: { code: "NO_AUTO_FIX", message: "This build was already repaired once. Click Fix it to try again." } })
+            : route.continue()
+    );
+    const email = await build(page, "A shop NAME=UsedShop");
+    await page.getByRole("button", { name: "Fix it" }).click();
+    await expect(page.getByText("This build was already repaired once")).toBeVisible();
+    await page.getByRole("button", { name: "Fix it" }).click();
+    await expect(version(page, 2)).toBeVisible({ timeout: 25_000 });
+    expect(await account(email)).toEqual({ credits: 88, runs: "new_site:captured fix:captured" });
+});
+
 test("an error on a page that works doesn't start anything", async ({ page, context }) => {
     test.setTimeout(60_000);
     await withPreview(context, { error: { category: "runtime", message: "Failed to load asset or script: a.png" } });
